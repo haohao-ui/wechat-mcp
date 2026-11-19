@@ -3860,3 +3860,19 @@ fn test_rollback_ui_omits_installation_time() {
     assert!(!source.contains("原安装时间:"));
     assert!(!source.contains("info.formattedInstalledAt"));
 }
+
+/// 验收要求：联系人页在内容区宽 760 时，横幅、按钮行、表格、详情卡的 frame 都在内容区内（maxX ≤ 内容区宽度），名字随意用假数据。
+#[test]
+fn test_contacts_page_narrow_layout_within_760() {
+    if !has_swiftc() {
+        eprintln!("swiftc not available, skipping test");
+        return;
+    }
+    let res = run_task6_cmd("contacts_layout_760", &serde_json::json!({}))
+        .expect("contacts_layout_760 command failed");
+    assert_eq!(res["ok"], true, "contacts_layout_760 returned not ok: {res}");
+    assert_eq!(
+        res["all_within_760"], true,
+        "Components exceeded 760 pt width: {res}"
+    );
+}

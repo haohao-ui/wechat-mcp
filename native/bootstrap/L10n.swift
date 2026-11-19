@@ -67,7 +67,7 @@ public enum L10nKey: String, CaseIterable {
     // UI 对齐：设置页分组标题
     case uiSettings047, uiSettings048, uiSettings049, uiSettings050, uiSettings051, uiSettings052
     // UI 对齐：联系人来源与同步原因、MCP 分组
-    case contactsSourcePresetTag, contactsPresetBannerMessageFmt, contactsSyncStatusIncomplete, contactsSyncStatusFailed, contactsSyncReasonUserInput, contactsSyncReasonDesktopBusy, contactsSyncReasonLayoutMismatch, contactsSyncReasonTargetNotReached, contactsSyncReasonImageChanged, contactsSyncReasonStopped, contactsSyncReasonUnreadableFmt, contactsSyncReasonReviewFmt, contactsSyncReasonCategoriesFmt, contactsSyncReasonGeneric, mcpSectionTimeoutPolicy, mcpSectionDeveloperTools, mcpLabelStatus, mcpColEntry, mcpColEndpoint, mcpStatusEnabled, mcpStatusDisabled, mcpTechDetailsTitle, mcpTechDetailsHint, mcpCopyTechDetails, mcpTechDetailsCopied
+    case contactsSourcePresetTag, contactsPresetBannerMessageFmt, contactsSyncStatusIncomplete, contactsSyncStatusFailed, contactsSyncReasonUserInput, contactsSyncReasonDesktopBusy, contactsSyncReasonLayoutMismatch, contactsSyncReasonTargetNotReached, contactsSyncReasonImageChanged, contactsSyncReasonStopped, contactsSyncReasonUnreadableFmt, contactsSyncReasonReviewFmt, contactsSyncReasonCategoriesFmt, contactsSyncReasonGeneric, contactsBannersMore, contactsBannersCollapse, contactsBannerExpand, contactsBannerCollapseInline, mcpSectionTimeoutPolicy, mcpSectionDeveloperTools, mcpLabelStatus, mcpColEntry, mcpColEndpoint, mcpStatusEnabled, mcpStatusDisabled, mcpTechDetailsTitle, mcpTechDetailsHint, mcpCopyTechDetails, mcpTechDetailsCopied
     // 通用
     case loadMore, unreadCount, recordedOnlyNote
     case appName, quitApp, cancel, loading, valueUnavailable
@@ -2008,6 +2008,14 @@ public enum L10n {
             return e("部分分组未同步完整：%@", "Some groups didn’t finish syncing: %@", "Certains groupes n’ont pas été entièrement synchronisés : %@", "Alcuni gruppi non sono stati sincronizzati completamente: %@", "Niektóre grupy nie zostały w pełni zsynchronizowane: %@")
         case .contactsSyncReasonGeneric:
             return e("本次同步未完成，稍后自动重试", "This sync didn’t finish; it will retry automatically.", "Cette synchronisation ne s’est pas terminée ; elle sera relancée automatiquement.", "Questa sincronizzazione non è terminata; verrà ritentata automaticamente.", "Ta synchronizacja nie została ukończona; zostanie automatycznie ponowiona.")
+        case .contactsBannersMore:
+            return e("另有 %d 条提示 ▾", "%d more notices ▾", "%d autre(s) avis ▾", "Altri %d avvisi ▾", "Jeszcze %d powiadomień ▾")
+        case .contactsBannersCollapse:
+            return e("收起提示 ▴", "Collapse notices ▴", "Réduire les avis ▴", "Comprimi avvisi ▴", "Zwiń powiadomienia ▴")
+        case .contactsBannerExpand:
+            return e("展开", "Expand", "Développer", "Espandi", "Rozwiń")
+        case .contactsBannerCollapseInline:
+            return e("收起", "Collapse", "Réduire", "Comprimi", "Zwiń")
         case .mcpSectionTimeoutPolicy:
             return e("超时策略", "Timeout policy", "Politique de délai", "Politica di timeout", "Polityka limitów czasu")
         case .mcpSectionDeveloperTools:

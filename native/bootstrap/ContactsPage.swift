@@ -252,11 +252,6 @@ public struct ContactsPageLogic {
     }
 
     /// 该行是否只是配置（授权名单）预置、从未由微信通讯录同步过。
-    ///
-    /// contacts-list 用 `contacts LEFT JOIN contact_profiles`：预置行只有 contacts 记录，没有
-    /// contact_profiles 资料行，因此 wechat_id 及各资料字段全空（identity 回退为 weak、
-    /// category 回退为 personal）。真实同步过的联系人至少有一行 profile（nickname NOT NULL），
-    /// 所以用「微信号为空 且 所有资料字段为空」判定，避免把合法没有微信号的企业微信联系人误标。
     public static func isUnsyncedPreset(_ item: ContactProfileItem) -> Bool {
         let wechat = (item.wechatId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !wechat.isEmpty { return false }
@@ -293,6 +288,7 @@ public struct ContactsPageLogic {
     }
 
     /// 同步未完成时列出人能看懂的原因（不再只写"同步未完整"）。
+    /// 注意：禁止改写/解析 incompleteReasons 文字（问题 3 要求）。
     public static func incompleteSyncReasons(_ sync: ContactsSyncInfo) -> String {
         var parts: [String] = []
         // 后端已给可读原因时优先用它（含分类与计数，最贴近实情）。
@@ -380,7 +376,7 @@ public struct ContactsPageLogic {
 
 // MARK: - Page-local controls (all colors come from Theme tokens)
 
-/// 次要按钮：白底、1px 描边、深色字（设计稿的「刷新 / 忽略 / 复制」类按钮）。
+/// 次要按钮：白底、1px 描边、深色字（设计稿的「刷新 / 忽略 / 初始化通讯录」类按钮）。
 private final class ContactsSecondaryButton: NSButton {
     public init(title: String, target: AnyObject? = nil, action: Selector? = nil) {
         super.init(frame: .zero)
@@ -404,7 +400,7 @@ private final class ContactsSecondaryButton: NSButton {
         setButtonType(.momentaryPushIn)
         focusRingType = .none
         wantsLayer = true
-        layer?.cornerRadius = 6
+        layer?.cornerRadius = 8
         layer?.borderWidth = 1
         layer?.masksToBounds = true
         updateTitle()
@@ -412,16 +408,87 @@ private final class ContactsSecondaryButton: NSButton {
 
     private func updateTitle() {
         layer?.backgroundColor = ContactsPageTokens.cardBackground.cgColor
-        layer?.borderColor = Theme.Colors.inputBorder.cgColor
+        layer?.borderColor = Theme.Colors.cardBorder.cgColor
         attributedTitle = NSAttributedString(string: title, attributes: [
             .foregroundColor: ContactsPageTokens.textPrimary,
-            .font: NSFont.systemFont(ofSize: 13)
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium)
         ])
     }
 
     public override var intrinsicContentSize: NSSize {
         let base = super.intrinsicContentSize
-        return NSSize(width: max(base.width + 28, 64), height: 32)
+        return NSSize(width: max(base.width + 24, 64), height: 36)
+    }
+}
+
+/// 详情卡底部操作按钮：根据处理方式切换主按钮与次要按钮样式（问题 4：设为忽略必须为次要按钮）。
+private final class DetailActionButton: NSButton {
+    public enum Style {
+        case primary
+        case secondary
+        case disabled
+    }
+
+    public var buttonStyle: Style = .secondary {
+        didSet { updateAppearance() }
+    }
+
+    public init() {
+        super.init(frame: .zero)
+        setup()
+    }
+
+    public required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public override var title: String {
+        didSet { updateAppearance() }
+    }
+
+    private func setup() {
+        isBordered = false
+        bezelStyle = .regularSquare
+        setButtonType(.momentaryPushIn)
+        focusRingType = .none
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.masksToBounds = true
+        updateAppearance()
+    }
+
+    public func updateAppearance() {
+        switch buttonStyle {
+        case .primary:
+            isEnabled = true
+            layer?.backgroundColor = ContactsPageTokens.primary.cgColor
+            layer?.borderWidth = 0
+            attributedTitle = NSAttributedString(string: title, attributes: [
+                .foregroundColor: ContactsPageTokens.primaryText,
+                .font: NSFont.systemFont(ofSize: 13, weight: .semibold)
+            ])
+        case .secondary:
+            isEnabled = true
+            layer?.backgroundColor = ContactsPageTokens.cardBackground.cgColor
+            layer?.borderColor = Theme.Colors.cardBorder.cgColor
+            layer?.borderWidth = 1
+            attributedTitle = NSAttributedString(string: title, attributes: [
+                .foregroundColor: ContactsPageTokens.textPrimary,
+                .font: NSFont.systemFont(ofSize: 13, weight: .medium)
+            ])
+        case .disabled:
+            isEnabled = false
+            layer?.backgroundColor = ContactsPageTokens.inactiveBg.cgColor
+            layer?.borderWidth = 0
+            attributedTitle = NSAttributedString(string: title, attributes: [
+                .foregroundColor: ContactsPageTokens.inactiveText,
+                .font: NSFont.systemFont(ofSize: 13)
+            ])
+        }
+    }
+
+    public override var intrinsicContentSize: NSSize {
+        return NSSize(width: NSView.noIntrinsicMetric, height: 36)
     }
 }
 
@@ -610,7 +677,9 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
     // UI elements
     private let syncInfoLabel = NSTextField(labelWithString: L10n.t(.contactsSyncLoading))
     private let syncInfoIcon = NSImageView()
+    private var syncStatusRow = NSStackView()
     private var contentRow: NSStackView!
+    private var tableCard: NSBox!
     private var detailWidthConstraint: NSLayoutConstraint!
     private var detailHeightConstraint: NSLayoutConstraint!
     private var stackedDetailWidthConstraint: NSLayoutConstraint!
@@ -619,13 +688,23 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
     private var stackedTableHeightConstraint: NSLayoutConstraint!
     private var contentRowMinHeightConstraint: NSLayoutConstraint!
     private var lastLayoutWidth: CGFloat = 0
-    private var reviewBanner: ThemeStatusBanner!
+
+    // Banners container & banners (问题 2: 顺序 syncBanner > reviewBanner > presetBanner)
+    private var bannersStackView: NSStackView!
+    private var bannersCollapseButton: NSButton!
+    private var isBannersExpanded: Bool = false
     private var syncBanner: ThemeStatusBanner!
+    private var reviewBanner: ThemeStatusBanner!
     private var presetBanner: ThemeStatusBanner!
+    private var syncBannerExpanded: Bool = false
+    private var reviewBannerExpanded: Bool = false
+    private var presetBannerExpanded: Bool = false
+
     private var segmentBar: ContactsSegmentBar!
-    /// 顶部操作行：无 Shell 时右对齐显示；接入 Shell 时按钮与同步状态被移到页标题行。
+
+    /// 顶部操作行：无 Shell 时在内容区顶部展示；接入 Shell 时三个按钮移到 Shell 标题行右侧。
     private var actionRow: NSStackView!
-    private var initSyncButton: ThemePrimaryButton!
+    private var initSyncButton: ContactsSecondaryButton!
     private var quickSyncButton: ThemePrimaryButton!
     private var refreshButton: ContactsSecondaryButton!
     private let contactsTable = NSTableView()
@@ -643,11 +722,11 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
     private let detailTagsLabel = NSTextField(labelWithString: "—")
     private let detailEnterpriseLabel = NSTextField(labelWithString: "—")
     private let detailHandlingLabel = NSTextField(labelWithString: "—")
-    private let detailActionBtn: ThemePrimaryButton
+    private let detailActionBtn: DetailActionButton
 
     public init(context: StatusPanelController) {
         self.context = context
-        self.detailActionBtn = ThemePrimaryButton(title: L10n.t(.contactsChangeHandling))
+        self.detailActionBtn = DetailActionButton()
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -656,7 +735,7 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
     }
 
     public override func loadView() {
-        self.view = NSView(frame: NSRect(x: 0, y: 0, width: 720, height: 720))
+        self.view = NSView(frame: NSRect(x: 0, y: 0, width: 760, height: 720))
     }
 
     public override func viewDidLoad() {
@@ -669,34 +748,70 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         super.viewDidLayout()
         guard let contentRow = contentRow else { return }
         let width = view.bounds.width
-        guard abs(width - lastLayoutWidth) > 1 else { return }
-        lastLayoutWidth = width
-        let stacked = width < 780
-        let isStacked = (contentRow.orientation == .vertical)
-        guard stacked != isStacked else { return }
-
-        // 窄窗口：表格与详情上下排列，表格占满宽度；宽窗口：恢复左表右详情。
-        contentRow.orientation = stacked ? .vertical : .horizontal
-        contentRow.alignment = stacked ? .leading : .top
-        if stacked {
-            detailWidthConstraint.isActive = false
-            detailHeightConstraint.isActive = false
-            tableHeightConstraint.isActive = false
-            contentRowMinHeightConstraint.isActive = false
-            stackedDetailWidthConstraint.isActive = true
-            stackedDetailHeightConstraint.isActive = true
-            stackedTableHeightConstraint.isActive = true
-        } else {
-            stackedDetailWidthConstraint.isActive = false
-            stackedDetailHeightConstraint.isActive = false
-            stackedTableHeightConstraint.isActive = false
-            contentRowMinHeightConstraint.isActive = true
-            detailWidthConstraint.isActive = true
-            detailHeightConstraint.isActive = true
-            tableHeightConstraint.isActive = true
+        guard abs(width - lastLayoutWidth) > 0.5 else {
+            adjustTableColumnWidths()
+            return
         }
+        lastLayoutWidth = width
+
+        // 内容区在 760–1400 宽时左右分栏；当极窄（< 700）时切为上下堆叠
+        let stacked = width < 700
+        let isStacked = (contentRow.orientation == .vertical)
+        if stacked != isStacked {
+            contentRow.orientation = stacked ? .vertical : .horizontal
+            contentRow.alignment = stacked ? .leading : .top
+            if stacked {
+                detailWidthConstraint.isActive = false
+                detailHeightConstraint.isActive = false
+                tableHeightConstraint.isActive = false
+                contentRowMinHeightConstraint.isActive = false
+                stackedDetailWidthConstraint.isActive = true
+                stackedDetailHeightConstraint.isActive = true
+                stackedTableHeightConstraint.isActive = true
+            } else {
+                stackedDetailWidthConstraint.isActive = false
+                stackedDetailHeightConstraint.isActive = false
+                stackedTableHeightConstraint.isActive = false
+                contentRowMinHeightConstraint.isActive = true
+                detailWidthConstraint.isActive = true
+                detailHeightConstraint.isActive = true
+                tableHeightConstraint.isActive = true
+            }
+        }
+
+        // 内容区 < 980 时详情卡收窄到 260；>= 980 时宽度恢复到 300（问题 1 取舍：保持与效果图一致的左右分栏）
+        if !stacked {
+            detailWidthConstraint.constant = (width < 980) ? 260 : 300
+        }
+
+        adjustTableColumnWidths()
     }
 
+    /// 动态分配表格列宽：微信号/消息数/处理方式占固定宽度，名字列优先拉伸并占满剩余空间（问题 1）
+    private func adjustTableColumnWidths() {
+        guard let tableCard = tableCard else { return }
+        let tableWidth = tableCard.bounds.width
+        guard tableWidth > 200 else { return }
+
+        let wxWidth: CGFloat = 90
+        let msgsWidth: CGFloat = 55
+        let handlingWidth: CGFloat = 95
+        let fixedTotal = wxWidth + msgsWidth + handlingWidth + 24
+        let remainingForName = max(tableWidth - fixedTotal, 130)
+
+        if let colName = contactsTable.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("NameCol")) {
+            colName.width = remainingForName
+        }
+        if let colWx = contactsTable.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("WxCol")) {
+            colWx.width = wxWidth
+        }
+        if let colMsgs = contactsTable.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("MsgsCol")) {
+            colMsgs.width = msgsWidth
+        }
+        if let colHandling = contactsTable.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("HandlingCol")) {
+            colHandling.width = handlingWidth
+        }
+    }
 
     // MARK: - Layout
 
@@ -704,8 +819,6 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         view.wantsLayer = true
         view.layer?.backgroundColor = ContactsPageTokens.pageBackground.cgColor
 
-        // 整页可纵向滚动：窗口很小时（三条横幅 + 表格最小高度）不会撑破视口；
-        // 空间足够时 document 高度等于视口，表格仍然占满剩余高度。
         let scrollView = NSScrollView()
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
@@ -743,28 +856,20 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         fillViewport.priority = .defaultLow
         fillViewport.isActive = true
 
-        // 1. 顶部操作行：无 Shell 时右上角显示；接入 Shell 时按钮与同步状态移到页标题行。
+        // 1. 顶部操作行（无 Shell 时在右上方显示；接入 Shell 时三个按钮移到 Shell 标题行右侧，见 shellPageActionViews）
         actionRow = makeActionRow()
         mainStack.addArrangedSubview(actionRow)
         actionRow.widthAnchor.constraint(equalTo: mainStack.widthAnchor).isActive = true
 
-        // 2. 横幅区：待确认项 / 同步失败原因 / 授权名单预置联系人
-        reviewBanner = ThemeStatusBanner(status: .warning, title: L10n.t(.contactsReviewNoticeTitle), message: "")
-        reviewBanner.isHidden = true
-        mainStack.addArrangedSubview(reviewBanner)
-        reviewBanner.widthAnchor.constraint(equalTo: mainStack.widthAnchor).isActive = true
+        // 2. 状态条（按钮行下方独立显示同步状态，在窄窗口下绝不被截断，问题 1）
+        setupSyncStatusRow()
+        mainStack.addArrangedSubview(syncStatusRow)
+        syncStatusRow.widthAnchor.constraint(equalTo: mainStack.widthAnchor).isActive = true
 
-        syncBanner = ThemeStatusBanner(status: .warning, title: L10n.t(.contactsSyncStatusIncomplete), message: "")
-        syncBanner.isHidden = true
-        mainStack.addArrangedSubview(syncBanner)
-        syncBanner.widthAnchor.constraint(equalTo: mainStack.widthAnchor).isActive = true
+        // 3. 横幅容器（问题 2：优先级排序、折叠其余横幅，最多两行支持展开）
+        setupBanners(in: mainStack)
 
-        presetBanner = ThemeStatusBanner(status: .inactive, title: ContactsPageStrings.presetTag, message: "")
-        presetBanner.isHidden = true
-        mainStack.addArrangedSubview(presetBanner)
-        presetBanner.widthAnchor.constraint(equalTo: mainStack.widthAnchor).isActive = true
-
-        // 3. 分类分段标签（选中绿底白字）
+        // 4. 分类分段标签（选中绿底白字）
         let initialTitles = [
             L10n.t(.contactsTabPersonalCount, 0),
             L10n.t(.contactsTabWorkCount, 0),
@@ -777,15 +882,15 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         mainStack.addArrangedSubview(segmentBar)
         segmentBar.widthAnchor.constraint(equalTo: mainStack.widthAnchor).isActive = true
 
-        // 4. 下方：左侧表格卡片 + 右侧详情卡片。窗口太窄时改为上下排列（页内可滚动）。
+        // 5. 下方：左侧表格卡片 + 右侧详情卡片（可伸缩布局，问题 1、6）
         contentRow = NSStackView()
         contentRow.orientation = .horizontal
         contentRow.alignment = .top
         contentRow.distribution = .fill
-        contentRow.spacing = 20
+        contentRow.spacing = 16
         contentRow.translatesAutoresizingMaskIntoConstraints = false
 
-        let tableCard = makeTableCard()
+        tableCard = makeTableCard()
         setupDetailBox()
         contentRow.addArrangedSubview(tableCard)
         contentRow.addArrangedSubview(detailBox)
@@ -800,7 +905,7 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         stackedTableHeightConstraint = tableCard.heightAnchor.constraint(greaterThanOrEqualToConstant: 320)
         detailHeightConstraint = detailBox.heightAnchor.constraint(equalTo: contentRow.heightAnchor)
         detailHeightConstraint.isActive = true
-        detailWidthConstraint = detailBox.widthAnchor.constraint(equalToConstant: 300)
+        detailWidthConstraint = detailBox.widthAnchor.constraint(equalToConstant: 260)
         detailWidthConstraint.isActive = true
 
         stackedDetailWidthConstraint = detailBox.widthAnchor.constraint(equalTo: contentRow.widthAnchor)
@@ -808,9 +913,8 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
 
         detailBox.isHidden = true
 
-        // 顶部行、横幅、标签栏保持自身高度，剩余高度全部给列表
-        for view in [mainStack.arrangedSubviews[0], reviewBanner!, syncBanner!, presetBanner!, segmentBar!] {
-            view.setContentHuggingPriority(.required, for: .vertical)
+        for view in [actionRow, syncStatusRow, bannersStackView, segmentBar] {
+            view?.setContentHuggingPriority(.required, for: .vertical)
         }
         tableCard.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .vertical)
         tableCard.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
@@ -829,11 +933,23 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
         spacer.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
 
-        initSyncButton = ThemePrimaryButton(title: L10n.t(.contactsInitSync), target: self, action: #selector(handleInitSync))
-        initSyncButton.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        // 问题 5: 立即同步为主按钮，初始化通讯录与刷新为次要按钮
+        initSyncButton = ContactsSecondaryButton(title: L10n.t(.contactsInitSync), target: self, action: #selector(handleInitSync))
         quickSyncButton = ThemePrimaryButton(title: L10n.t(.contactsQuickSync), target: self, action: #selector(handleQuickSync))
-        quickSyncButton.heightAnchor.constraint(equalToConstant: 36).isActive = true
         refreshButton = ContactsSecondaryButton(title: L10n.t(.actionRefresh), target: self, action: #selector(handleRefresh))
+
+        row.addArrangedSubview(spacer)
+        row.addArrangedSubview(initSyncButton)
+        row.addArrangedSubview(quickSyncButton)
+        row.addArrangedSubview(refreshButton)
+        return row
+    }
+
+    private func setupSyncStatusRow() {
+        syncStatusRow.orientation = .horizontal
+        syncStatusRow.alignment = .centerY
+        syncStatusRow.spacing = 6
+        syncStatusRow.translatesAutoresizingMaskIntoConstraints = false
 
         syncInfoIcon.translatesAutoresizingMaskIntoConstraints = false
         syncInfoIcon.imageScaling = .scaleProportionallyDown
@@ -847,27 +963,73 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         syncInfoLabel.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
         syncInfoLabel.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
 
-        row.addArrangedSubview(spacer)
-        row.addArrangedSubview(initSyncButton)
-        row.addArrangedSubview(quickSyncButton)
-        row.addArrangedSubview(refreshButton)
-        row.addArrangedSubview(syncInfoIcon)
-        row.addArrangedSubview(syncInfoLabel)
-        return row
+        syncStatusRow.addArrangedSubview(syncInfoIcon)
+        syncStatusRow.addArrangedSubview(syncInfoLabel)
+    }
+
+    private func setupBanners(in mainStack: NSStackView) {
+        bannersStackView = NSStackView()
+        bannersStackView.orientation = .vertical
+        bannersStackView.alignment = .leading
+        bannersStackView.spacing = 8
+        bannersStackView.distribution = .fill
+        bannersStackView.translatesAutoresizingMaskIntoConstraints = false
+        mainStack.addArrangedSubview(bannersStackView)
+        bannersStackView.widthAnchor.constraint(equalTo: mainStack.widthAnchor).isActive = true
+
+        // 优先级 1: 同步未完成 / 失败
+        syncBanner = ThemeStatusBanner(status: .warning, title: L10n.t(.contactsSyncStatusIncomplete), message: "")
+        syncBanner.translatesAutoresizingMaskIntoConstraints = false
+        syncBanner.isHidden = true
+        bannersStackView.addArrangedSubview(syncBanner)
+        syncBanner.widthAnchor.constraint(equalTo: bannersStackView.widthAnchor).isActive = true
+
+        // 优先级 2: 待确认项
+        reviewBanner = ThemeStatusBanner(status: .warning, title: L10n.t(.contactsReviewNoticeTitle), message: "")
+        reviewBanner.translatesAutoresizingMaskIntoConstraints = false
+        reviewBanner.isHidden = true
+        bannersStackView.addArrangedSubview(reviewBanner)
+        reviewBanner.widthAnchor.constraint(equalTo: bannersStackView.widthAnchor).isActive = true
+
+        // 优先级 3: 授权名单未同步
+        presetBanner = ThemeStatusBanner(status: .inactive, title: ContactsPageStrings.presetTag, message: "")
+        presetBanner.translatesAutoresizingMaskIntoConstraints = false
+        presetBanner.isHidden = true
+        bannersStackView.addArrangedSubview(presetBanner)
+        presetBanner.widthAnchor.constraint(equalTo: bannersStackView.widthAnchor).isActive = true
+
+        // 折叠控制条（显示「另有 N 条提示 ▾」/「收起提示 ▴」）
+        bannersCollapseButton = NSButton(title: "", target: self, action: #selector(toggleBannersExpanded))
+        bannersCollapseButton.isBordered = false
+        bannersCollapseButton.bezelStyle = .regularSquare
+        bannersCollapseButton.setButtonType(.momentaryPushIn)
+        bannersCollapseButton.focusRingType = .none
+        bannersCollapseButton.wantsLayer = true
+        bannersCollapseButton.layer?.cornerRadius = 6
+        bannersCollapseButton.layer?.borderWidth = 1
+        bannersCollapseButton.layer?.borderColor = Theme.Colors.cardBorder.cgColor
+        bannersCollapseButton.layer?.backgroundColor = ContactsPageTokens.cardBackground.cgColor
+        bannersCollapseButton.translatesAutoresizingMaskIntoConstraints = false
+        bannersCollapseButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        bannersCollapseButton.isHidden = true
+        bannersStackView.addArrangedSubview(bannersCollapseButton)
+        bannersCollapseButton.widthAnchor.constraint(equalTo: bannersStackView.widthAnchor).isActive = true
+
+        bannersStackView.isHidden = true
     }
 
     private func makeTableCard() -> NSBox {
-        let tableCard = NSBox()
-        tableCard.boxType = .custom
-        tableCard.fillColor = ContactsPageTokens.cardBackground
-        tableCard.borderColor = ContactsPageTokens.cardBorder
-        tableCard.borderWidth = 1
-        tableCard.cornerRadius = 12
-        tableCard.titlePosition = .noTitle
-        tableCard.translatesAutoresizingMaskIntoConstraints = false
-        tableCard.wantsLayer = true
-        tableCard.layer?.cornerRadius = 12
-        tableCard.layer?.masksToBounds = true
+        let card = NSBox()
+        card.boxType = .custom
+        card.fillColor = ContactsPageTokens.cardBackground
+        card.borderColor = ContactsPageTokens.cardBorder
+        card.borderWidth = 1
+        card.cornerRadius = 12
+        card.titlePosition = .noTitle
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.wantsLayer = true
+        card.layer?.cornerRadius = 12
+        card.layer?.masksToBounds = true
 
         let tableScroll = NSScrollView()
         tableScroll.hasVerticalScroller = true
@@ -877,26 +1039,26 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
 
         let colName = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("NameCol"))
         colName.title = L10n.t(.contactsColName)
-        colName.width = 200
-        colName.minWidth = 160
+        colName.width = 180
+        colName.minWidth = 120
         contactsTable.addTableColumn(colName)
 
         let colWx = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("WxCol"))
         colWx.title = L10n.t(.contactsColWechat)
-        colWx.width = 110
+        colWx.width = 90
         colWx.minWidth = 60
         contactsTable.addTableColumn(colWx)
 
         let colMsgs = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("MsgsCol"))
         colMsgs.title = L10n.t(.contactsColMsgs)
-        colMsgs.width = 70
-        colMsgs.minWidth = 50
+        colMsgs.width = 55
+        colMsgs.minWidth = 45
         contactsTable.addTableColumn(colMsgs)
 
         let colHandling = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("HandlingCol"))
         colHandling.title = L10n.t(.contactsColHandling)
-        colHandling.width = 170
-        colHandling.minWidth = 160
+        colHandling.width = 95
+        colHandling.minWidth = 85
         contactsTable.addTableColumn(colHandling)
 
         for column in contactsTable.tableColumns {
@@ -909,9 +1071,10 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
             column.headerCell = header
         }
 
+        // 问题 6: 行高 40，表头 26 高度自绘次要色 12pt 文字
         contactsTable.headerView = ContactsTableHeaderView(frame: NSRect(x: 0, y: 0, width: 0, height: 26))
-        contactsTable.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
-        contactsTable.intercellSpacing = NSSize(width: 10, height: 0)
+        contactsTable.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        contactsTable.intercellSpacing = NSSize(width: 8, height: 0)
         contactsTable.dataSource = self
         contactsTable.delegate = self
         contactsTable.rowHeight = 40
@@ -934,8 +1097,8 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
             emptyLabel.widthAnchor.constraint(lessThanOrEqualTo: tableScroll.widthAnchor, constant: -48)
         ])
 
-        tableCard.setContent(tableScroll, inset: 1)
-        return tableCard
+        card.setContent(tableScroll, inset: 1)
+        return card
     }
 
     private func setupDetailBox() {
@@ -956,6 +1119,15 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         stack.alignment = .leading
         stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
+        detailBox.addSubview(stack)
+
+        // 问题 6: 详情卡标题与左侧表格第一行选中高亮背景对齐 (左侧第一行在 y=26，此处顶边距设为 26)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: detailBox.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: detailBox.trailingAnchor, constant: -20),
+            stack.topAnchor.constraint(equalTo: detailBox.topAnchor, constant: 26),
+            stack.bottomAnchor.constraint(equalTo: detailBox.bottomAnchor, constant: -20)
+        ])
 
         let title = NSTextField(labelWithString: L10n.t(.contactsDetailBoxTitle))
         title.font = NSFont.systemFont(ofSize: 17, weight: .semibold)
@@ -1000,15 +1172,15 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         fieldsStack.alignment = .leading
         fieldsStack.spacing = 10
         fieldsStack.translatesAutoresizingMaskIntoConstraints = false
-        for (title, valueLabel) in fieldRows {
+        for (fTitle, valueLabel) in fieldRows {
             let row = NSStackView()
             row.orientation = .horizontal
             row.alignment = .centerY
-            row.spacing = 12
+            row.spacing = 10
             row.translatesAutoresizingMaskIntoConstraints = false
 
-            let titleLabel = makeDetailFieldLabel(title)
-            titleLabel.widthAnchor.constraint(equalToConstant: 84).isActive = true
+            let titleLabel = makeDetailFieldLabel(fTitle)
+            titleLabel.widthAnchor.constraint(equalToConstant: 76).isActive = true
 
             valueLabel.font = NSFont.systemFont(ofSize: 13)
             valueLabel.textColor = ContactsPageTokens.textPrimary
@@ -1035,11 +1207,8 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         detailActionBtn.action = #selector(handleDetailAction)
         detailActionBtn.isEnabled = false
         detailActionBtn.translatesAutoresizingMaskIntoConstraints = false
-        detailActionBtn.heightAnchor.constraint(equalToConstant: 36).isActive = true
         stack.addArrangedSubview(detailActionBtn)
         detailActionBtn.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-
-        detailBox.setContent(stack, inset: 20)
     }
 
     private func makeDetailFieldLabel(_ text: String) -> NSTextField {
@@ -1090,6 +1259,7 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         renderSyncStatus(payload.sync)
         renderReviewBanner()
         renderPresetBanner()
+        updateBannersDisplay()
         filterDisplayedContacts()
     }
 
@@ -1111,7 +1281,7 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
             syncBanner.status = .error
             syncBanner.titleText = L10n.t(.contactsSyncStatusFailed)
             syncBanner.messageText = ContactsPageLogic.humanizedSyncError(raw)
-            syncBanner.isHidden = false
+            configureBannerTruncation(syncBanner, isExpanded: syncBannerExpanded)
             return
         }
 
@@ -1129,8 +1299,9 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
             syncInfoIcon.image = symbolImage("exclamationmark.triangle.fill", tint: ContactsPageTokens.warningDot)
             syncBanner.status = .warning
             syncBanner.titleText = L10n.t(.contactsSyncStatusIncomplete)
+            // 完整传入 incompleteSyncReasons，不要解析或改写内部分类键（问题 3）
             syncBanner.messageText = ContactsPageLogic.incompleteSyncReasons(sync)
-            syncBanner.isHidden = false
+            configureBannerTruncation(syncBanner, isExpanded: syncBannerExpanded)
         }
     }
 
@@ -1140,9 +1311,10 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
             return
         }
         let names = reviews.map { $0.name }.joined(separator: ", ")
+        reviewBanner.status = .warning
         reviewBanner.titleText = L10n.t(.contactsReviewNoticeTitle)
         reviewBanner.messageText = L10n.t(.contactsReviewPrompt, reviews.count, names)
-        reviewBanner.isHidden = false
+        configureBannerTruncation(reviewBanner, isExpanded: reviewBannerExpanded)
     }
 
     private func renderPresetBanner() {
@@ -1151,9 +1323,94 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
             presetBanner.isHidden = true
             return
         }
+        presetBanner.status = .inactive
         presetBanner.titleText = ContactsPageStrings.presetTag
         presetBanner.messageText = L10n.t(.contactsPresetBannerMessageFmt, String(describing: presetCount))
-        presetBanner.isHidden = false
+        configureBannerTruncation(presetBanner, isExpanded: presetBannerExpanded)
+    }
+
+    /// 限制每条横幅最多两行，超出部分省略并支持展开（问题 2）
+    private func configureBannerTruncation(_ banner: ThemeStatusBanner, isExpanded: Bool) {
+        func configureLabels(in view: NSView) {
+            for sub in view.subviews {
+                if let tf = sub as? NSTextField, tf.font?.pointSize == 12 {
+                    tf.maximumNumberOfLines = isExpanded ? 0 : 2
+                    tf.lineBreakMode = isExpanded ? .byWordWrapping : .byTruncatingTail
+                }
+                configureLabels(in: sub)
+            }
+        }
+        configureLabels(in: banner)
+    }
+
+    /// 更新三条横幅的展示与折叠：同步未完成 > 待确认 > 授权名单未同步（问题 2）
+    private func updateBannersDisplay() {
+        var active: [ThemeStatusBanner] = []
+
+        // 优先级 1: 同步未完成 / 失败
+        let syncNeedsShow = (syncBanner.status == .error || syncBanner.status == .warning) && !syncBanner.messageText.isEmpty
+        if syncNeedsShow { active.append(syncBanner) }
+
+        // 优先级 2: 待确认项
+        if !reviews.isEmpty && !reviewBanner.messageText.isEmpty { active.append(reviewBanner) }
+
+        // 优先级 3: 授权名单未同步
+        let presetCount = allContacts.filter { ContactsPageLogic.isUnsyncedPreset($0) }.count
+        if presetCount > 0 && !presetBanner.messageText.isEmpty { active.append(presetBanner) }
+
+        // 先把不在 active 里的全部隐藏
+        if !active.contains(where: { $0 === syncBanner }) { syncBanner.isHidden = true }
+        if !active.contains(where: { $0 === reviewBanner }) { reviewBanner.isHidden = true }
+        if !active.contains(where: { $0 === presetBanner }) { presetBanner.isHidden = true }
+
+        if active.isEmpty {
+            bannersStackView.isHidden = true
+            bannersCollapseButton.isHidden = true
+            return
+        }
+
+        bannersStackView.isHidden = false
+
+        if active.count == 1 {
+            active[0].isHidden = false
+            bannersCollapseButton.isHidden = true
+            return
+        }
+
+        // 大于 1 条：第一条最重要始终显示，其余根据 isBannersExpanded 折叠
+        active[0].isHidden = false
+        let hiddenCount = active.count - 1
+
+        if isBannersExpanded {
+            for b in active.dropFirst() {
+                b.isHidden = false
+            }
+            bannersCollapseButton.isHidden = false
+            bannersCollapseButton.attributedTitle = NSAttributedString(
+                string: L10n.t(.contactsBannersCollapse),
+                attributes: [
+                    .foregroundColor: ContactsPageTokens.textSecondary,
+                    .font: NSFont.systemFont(ofSize: 12, weight: .medium)
+                ]
+            )
+        } else {
+            for b in active.dropFirst() {
+                b.isHidden = true
+            }
+            bannersCollapseButton.isHidden = false
+            bannersCollapseButton.attributedTitle = NSAttributedString(
+                string: L10n.t(.contactsBannersMore, hiddenCount),
+                attributes: [
+                    .foregroundColor: ContactsPageTokens.textSecondary,
+                    .font: NSFont.systemFont(ofSize: 12, weight: .medium)
+                ]
+            )
+        }
+    }
+
+    @objc private func toggleBannersExpanded() {
+        isBannersExpanded.toggle()
+        updateBannersDisplay()
     }
 
     private func symbolImage(_ name: String, tint: NSColor) -> NSImage? {
@@ -1171,6 +1428,7 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         syncBanner.isHidden = true
         reviewBanner.isHidden = true
         presetBanner.isHidden = true
+        bannersStackView.isHidden = true
         let counts = ContactsCategoryCounts(personal: 0, work: 0, group: 0, official: 0, ignored: 0)
         updateTabs(counts: counts)
         self.allContacts = []
@@ -1217,6 +1475,7 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         detailEnterpriseLabel.stringValue = "—"
         detailHandlingLabel.stringValue = "—"
         detailActionBtn.isEnabled = false
+        detailActionBtn.buttonStyle = .disabled
     }
 
     private func showDetail(for item: ContactProfileItem) {
@@ -1243,24 +1502,25 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
             label.toolTip = label.stringValue
         }
 
+        // 问题 4: 「设为忽略」用次要按钮（白底描边），不用绿色主按钮（降级操作）；「加入自动回复」使用绿色主按钮
         switch item.handling {
         case "auto_reply":
             detailHandlingLabel.stringValue = L10n.t(.termAutoReply)
             detailActionBtn.title = L10n.t(.contactsActionSetIgnore)
-            detailActionBtn.isEnabled = true
+            detailActionBtn.buttonStyle = .secondary
         case "ignored":
             detailHandlingLabel.stringValue = L10n.t(.contactsHandlingIgnored)
             detailActionBtn.title = L10n.t(.contactsActionUnignore)
-            detailActionBtn.isEnabled = true
+            detailActionBtn.buttonStyle = .secondary
         default:
             if item.category == "official" {
                 detailHandlingLabel.stringValue = L10n.t(.contactsHandlingNeverReply)
                 detailActionBtn.title = L10n.t(.contactsActionImmutable)
-                detailActionBtn.isEnabled = false
+                detailActionBtn.buttonStyle = .disabled
             } else {
                 detailHandlingLabel.stringValue = L10n.t(.contactsHandlingRecordOnly)
                 detailActionBtn.title = L10n.t(.contactsActionAddAutoReply)
-                detailActionBtn.isEnabled = true
+                detailActionBtn.buttonStyle = .primary
             }
         }
     }
@@ -1304,7 +1564,6 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         syncInfoIcon.isHidden = true
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            // 只提交同步请求（由核心在后台执行），不等待同步完成；同步结果由 contacts-list 的 sync 字段反映
             _ = runControlCommand(executable: controlBinaryPath(), arguments: full ? ["control", "contacts-sync", "--full"] : ["control", "contacts-sync"], timeout: 30)
 
             DispatchQueue.main.async {
@@ -1370,7 +1629,6 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
 
         switch colId {
         case "NameCol":
-            // 名字放不下时末尾显示"…"并可悬停看全名（不能直接裁掉：用户会以为名字只有这么长）
             let nameLabel = NSTextField(labelWithString: item.displayName)
             nameLabel.font = NSFont.systemFont(ofSize: 13)
             nameLabel.textColor = ContactsPageTokens.textPrimary
@@ -1383,7 +1641,6 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
             cell.spacing = 2
             cell.addArrangedSubview(nameLabel)
 
-            // 需求修复：把「授权名单预置」的行和微信通讯录同步来的联系人区分开
             if ContactsPageLogic.isUnsyncedPreset(item) {
                 let tag = ContactsTagView(
                     text: ContactsPageStrings.presetTag,
@@ -1408,14 +1665,15 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
             cell.textColor = ContactsPageTokens.textPrimary
             return cell
         case "HandlingCol":
+            // 问题 4: 行内只保留「自动回复」开关，移除「忽略」按钮；已忽略展示标签，公众号展示不可回复
             let container = NSStackView()
             container.orientation = .horizontal
-            container.spacing = 10
+            container.spacing = 6
             container.alignment = .centerY
 
             if item.category == "official" {
                 let lbl = NSTextField(labelWithString: L10n.t(.contactsHandlingNeverReply))
-                lbl.font = NSFont.systemFont(ofSize: 13)
+                lbl.font = NSFont.systemFont(ofSize: 12)
                 lbl.textColor = ContactsPageTokens.textSecondary
                 container.addArrangedSubview(lbl)
             } else if item.handling == "ignored" {
@@ -1424,11 +1682,7 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
                     textColor: ContactsPageTokens.textSecondary,
                     background: ContactsPageTokens.inactiveBg
                 )
-                let unignoreBtn = ContactsSecondaryButton(title: L10n.t(.contactsActionUnignore), target: self, action: #selector(handleTableAction(_:)))
-                unignoreBtn.tag = row
-                unignoreBtn.identifier = NSUserInterfaceItemIdentifier("unignore")
                 container.addArrangedSubview(tag)
-                container.addArrangedSubview(unignoreBtn)
             } else {
                 let chk = NSButton(checkboxWithTitle: L10n.t(.termAutoReply), target: self, action: #selector(handleTableAction(_:)))
                 chk.state = (item.handling == "auto_reply") ? .on : .off
@@ -1436,13 +1690,7 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
                 chk.contentTintColor = ContactsPageTokens.primary
                 chk.tag = row
                 chk.identifier = NSUserInterfaceItemIdentifier("toggle_auto_reply")
-
-                let ignoreBtn = ContactsSecondaryButton(title: L10n.t(.contactsActionIgnore), target: self, action: #selector(handleTableAction(_:)))
-                ignoreBtn.tag = row
-                ignoreBtn.identifier = NSUserInterfaceItemIdentifier("ignore")
-
                 container.addArrangedSubview(chk)
-                container.addArrangedSubview(ignoreBtn)
             }
             return container
         default:
@@ -1479,13 +1727,37 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         }
     }
 
+    // MARK: - Testing support
+
+    public func applyMockPayload(json: String) throws {
+        let (payload, counts) = try ContactsPageLogic.parseContactsPayload(json: json)
+        applyPayload(payload, counts: counts)
+    }
+
+    public func checkLayoutWithinWidth(_ maxWidth: CGFloat) -> [String: CGFloat] {
+        view.layoutSubtreeIfNeeded()
+        var frames: [String: CGFloat] = [:]
+        func recordMaxX(_ name: String, _ v: NSView?) {
+            guard let v = v, !v.isHidden else { return }
+            let rect = v.convert(v.bounds, to: view)
+            frames[name] = rect.maxX
+        }
+        recordMaxX("actionRow", actionRow)
+        recordMaxX("syncStatusRow", syncStatusRow)
+        recordMaxX("bannersStackView", bannersStackView)
+        recordMaxX("segmentBar", segmentBar)
+        recordMaxX("tableCard", tableCard)
+        recordMaxX("detailBox", detailBox)
+        return frames
+    }
+
     // MARK: - ShellPageActionProviding
 
-    /// 「初始化通讯录 / 立即同步 / 刷新 + 同步状态」交给 Shell 标题行右侧；
-    /// 页面内动作行保留空容器（无 Shell 的单页测试仍能遍历到这些控件）。
+    /// 顶部三操作按钮交给 Shell 标题行右侧（初始化通讯录 / 立即同步 / 刷新）；
+    /// 同步状态留存在内容区顶部的 syncStatusRow，避免在窄窗口下截断（问题 1、5）。
     public func shellPageActionViews() -> [NSView] {
         guard actionRow != nil else { return [] }
-        let actionViews: [NSView] = [initSyncButton, quickSyncButton, refreshButton, syncInfoIcon, syncInfoLabel]
+        let actionViews: [NSView] = [initSyncButton, quickSyncButton, refreshButton]
         for actionView in actionViews {
             if actionRow.arrangedSubviews.contains(actionView) {
                 actionRow.removeArrangedSubview(actionView)
