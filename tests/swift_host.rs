@@ -3861,6 +3861,86 @@ fn test_rollback_ui_omits_installation_time() {
     assert!(!source.contains("info.formattedInstalledAt"));
 }
 
+#[test]
+fn theme_text_field_background_ignores_dark_current_appearance() {
+    if !has_swiftc() {
+        eprintln!("swiftc not available, skipping theme_text_field_background_ignores_dark_current_appearance");
+        return;
+    }
+
+    let root = repo_root();
+    let temp = TempDir::new("theme_dark_appearance");
+    let test_src = temp.path.join("main.swift");
+    let test_bin = temp.path.join("theme_dark_appearance_bin");
+
+    let swift_code = r##"
+import Foundation
+import AppKit
+
+func testDarkAppearance() -> Int32 {
+    if let darkAppearance = NSAppearance(named: .darkAqua) {
+        NSAppearance.current = darkAppearance
+    }
+
+    let field = ThemeTextField(placeholder: "Search")
+    guard let bg = field.layer?.backgroundColor else {
+        fputs("Expected non-nil layer background\n", stderr)
+        return 1
+    }
+    let color = NSColor(cgColor: bg)
+    let hex = color?.hexString ?? ""
+    if hex != "#FFFFFF" {
+        fputs("Expected background #FFFFFF, got \(hex)\n", stderr)
+        return 2
+    }
+
+    let textColor = field.textField.textColor?.hexString ?? ""
+    let expectedText = Theme.Colors.textPrimaryHex
+    if textColor != expectedText {
+        fputs("Expected text color \(expectedText), got \(textColor)\n", stderr)
+        return 3
+    }
+
+    print("THEME_TEXT_FIELD_DARK_OK")
+    return 0
+}
+
+exit(testDarkAppearance())
+"##;
+
+    fs::write(&test_src, swift_code).expect("write test script");
+
+    let files = [
+        root.join("native/bootstrap/L10n.swift"),
+        root.join("native/bootstrap/Theme.swift"),
+        test_src,
+    ];
+
+    let mut cmd = Command::new("swiftc");
+    cmd.arg("-O");
+    for f in &files {
+        cmd.arg(f);
+    }
+    cmd.arg("-o").arg(&test_bin);
+    let comp = cmd.output().expect("compile swiftc test_bin");
+    assert!(
+        comp.status.success(),
+        "swiftc failed: {}",
+        String::from_utf8_lossy(&comp.stderr)
+    );
+
+    let run_res = Command::new(&test_bin).output().expect("run test_bin");
+    assert!(
+        run_res.status.success(),
+        "test_bin failed with exit code {:?}: {}",
+        run_res.status.code(),
+        String::from_utf8_lossy(&run_res.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&run_res.stdout);
+    assert!(stdout.contains("THEME_TEXT_FIELD_DARK_OK"));
+}
+
 /// 验收要求：联系人页在内容区宽 760 时，横幅、按钮行、表格、详情卡的 frame 都在内容区内（maxX ≤ 内容区宽度），名字随意用假数据。
 #[test]
 fn test_contacts_page_narrow_layout_within_760() {

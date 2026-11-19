@@ -190,10 +190,10 @@ public final class ShellViewController: NSViewController, NSTableViewDataSource,
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let entry = pages[row]
         let symbols = ["overview": "square.grid.2x2", "sessions": "bubble.left.and.bubble.right",
-                       "contacts": "person.2", "brain": "brain", "mcp": "link",
+                       "contacts": "person.2", "brain": "brain", "model": "cpu", "mcp": "link",
                        "settings": "gearshape", "logs": "doc.text", "update": "arrow.down.circle"]
         let icon = NSImageView(image: NSImage(systemSymbolName: symbols[entry.id] ?? "square", accessibilityDescription: nil) ?? NSImage())
-        icon.contentTintColor = .secondaryLabelColor
+        icon.contentTintColor = Theme.Colors.textSecondary
         icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
         icon.heightAnchor.constraint(equalToConstant: 16).isActive = true
         let label = NSTextField(labelWithString: entry.title)

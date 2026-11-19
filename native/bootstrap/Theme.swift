@@ -56,13 +56,17 @@ public enum Theme {
         public static let brand      = NSColor(hex: brandHex)
         public static let brandLight = NSColor(hex: brandLightHex)
 
-        // 输入框描边与状态 (Input Border & States)
+        // 输入框背景与状态 (Input Backgrounds & Borders)
+        public static let inputBackgroundHex            = "#FFFFFF"
+        public static let inputDisabledBackgroundHex    = "#F7F8FA"
         public static let inputBorderHex        = "#C9CDD4"
         public static let inputErrorBorderHex   = "#E5484D"
         public static let inputErrorTextHex     = "#B73A3E"
         public static let inputDisabledBgHex    = "#F4F5F7"
         public static let inputDisabledTextHex  = "#6B7280"
 
+        public static let inputBackground       = NSColor(hex: inputBackgroundHex)
+        public static let inputDisabledBackground = NSColor(hex: inputDisabledBackgroundHex)
         public static let inputBorder       = NSColor(hex: inputBorderHex)
         public static let inputErrorBorder  = NSColor(hex: inputErrorBorderHex)
         public static let inputErrorText    = NSColor(hex: inputErrorTextHex)
@@ -576,7 +580,19 @@ public final class ThemeTextField: NSView {
 
     public var placeholderString: String? {
         get { textField.placeholderString }
-        set { textField.placeholderString = newValue }
+        set {
+            if let text = newValue {
+                textField.placeholderAttributedString = NSAttributedString(
+                    string: text,
+                    attributes: [
+                        .foregroundColor: Theme.Colors.textSecondary,
+                        .font: NSFont.systemFont(ofSize: 13)
+                    ]
+                )
+            } else {
+                textField.placeholderAttributedString = nil
+            }
+        }
     }
 
     public var isEditable: Bool {
@@ -612,6 +628,7 @@ public final class ThemeTextField: NSView {
         textField.drawsBackground = false
         textField.focusRingType = .none
         textField.font = NSFont.systemFont(ofSize: 13)
+        textField.textColor = Theme.Colors.textPrimary
         textField.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(textField)
@@ -631,17 +648,17 @@ public final class ThemeTextField: NSView {
         switch state {
         case .normal:
             layer?.borderColor = Theme.Colors.inputBorder.cgColor
-            layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
-            textField.textColor = NSColor.controlTextColor
+            layer?.backgroundColor = Theme.Colors.inputBackground.cgColor
+            textField.textColor = Theme.Colors.textPrimary
             textField.isEditable = true
         case .error:
             layer?.borderColor = Theme.Colors.inputErrorBorder.cgColor
-            layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+            layer?.backgroundColor = Theme.Colors.inputBackground.cgColor
             textField.textColor = Theme.Colors.inputErrorText
             textField.isEditable = true
         case .disabled:
             layer?.borderColor = Theme.Colors.inputBorder.cgColor
-            layer?.backgroundColor = Theme.Colors.inputDisabledBg.cgColor
+            layer?.backgroundColor = Theme.Colors.inputDisabledBackground.cgColor
             textField.textColor = Theme.Colors.inputDisabledText
             textField.isEditable = false
         }
@@ -671,11 +688,11 @@ public final class ThemeFormField: NSView {
 
     private func setup() {
         label.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        label.textColor = NSColor.controlTextColor
+        label.textColor = Theme.Colors.textPrimary
         label.translatesAutoresizingMaskIntoConstraints = false
 
         helperLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
-        helperLabel.textColor = NSColor.secondaryLabelColor
+        helperLabel.textColor = Theme.Colors.textSecondary
         helperLabel.translatesAutoresizingMaskIntoConstraints = false
 
         errorLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
@@ -688,7 +705,7 @@ public final class ThemeFormField: NSView {
         let stack = NSStackView(views: [label, input, errorLabel, helperLabel])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 5
+        stack.spacing = 6
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(stack)
@@ -728,6 +745,48 @@ public final class ThemeFormField: NSView {
     }
 }
 
+
+// 7. 自定义绘制分段单元（选中绿底白字，未选中白底深字，高 28，圆角 8）
+public final class ThemeSegmentedCell: NSSegmentedCell {
+    public override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
+        Theme.Colors.cardBackground.setFill()
+        cellFrame.fill()
+        super.draw(withFrame: cellFrame, in: controlView)
+    }
+
+    public override func drawSegment(_ segment: Int, inFrame frame: NSRect, with controlView: NSView) {
+        let isSel = isSelected(forSegment: segment)
+        let bg = isSel ? Theme.Colors.primaryButtonDefault : Theme.Colors.cardBackground
+        bg.setFill()
+        frame.fill()
+
+        if !isSel && segment < segmentCount - 1 && !isSelected(forSegment: segment + 1) {
+            let divRect = NSRect(x: frame.maxX - 1, y: frame.minY, width: 1, height: frame.height)
+            Theme.Colors.cardBorder.setFill()
+            divRect.fill()
+        }
+
+        let labelText = label(forSegment: segment) ?? ""
+        let textColor = isSel ? NSColor.white : Theme.Colors.textPrimary
+        let font = self.font ?? NSFont.systemFont(ofSize: 13, weight: .medium)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        let attrs: [NSAttributedString.Key: Any] = [
+            .foregroundColor: textColor,
+            .font: font,
+            .paragraphStyle: paragraph
+        ]
+        let attrString = NSAttributedString(string: labelText, attributes: attrs)
+        let textSize = attrString.size()
+        let textRect = NSRect(
+            x: frame.minX,
+            y: frame.minY + (frame.height - textSize.height) / 2,
+            width: frame.width,
+            height: textSize.height
+        )
+        attrString.draw(in: textRect)
+    }
+}
 
 // MARK: - 页面级复用样式（客服角色/模型等页共享）
 
@@ -777,11 +836,38 @@ public enum ThemePageStyle {
         return button
     }
 
-    /// 分段控件的选中色统一成品牌绿
+    /// 分段控件统一风格：选中段绿底白字、未选中白底深字、整体圆角 8、高 28
     public static func styleSegmented(_ control: NSSegmentedControl) {
-        control.segmentStyle = .rounded
+        if !(control.cell is ThemeSegmentedCell) {
+            let oldCell = control.cell as? NSSegmentedCell
+            let newCell = ThemeSegmentedCell()
+            if let old = oldCell {
+                newCell.segmentCount = old.segmentCount
+                newCell.trackingMode = old.trackingMode
+                for i in 0..<old.segmentCount {
+                    newCell.setLabel(old.label(forSegment: i) ?? "", forSegment: i)
+                    newCell.setWidth(old.width(forSegment: i), forSegment: i)
+                    newCell.setSelected(old.isSelected(forSegment: i), forSegment: i)
+                    newCell.setEnabled(old.isEnabled(forSegment: i), forSegment: i)
+                    if let img = old.image(forSegment: i) {
+                        newCell.setImage(img, forSegment: i)
+                    }
+                }
+                newCell.selectedSegment = old.selectedSegment
+                newCell.target = old.target
+                newCell.action = old.action
+            }
+            control.cell = newCell
+        }
+        control.segmentStyle = .separated
         control.selectedSegmentBezelColor = Theme.Colors.primaryButtonDefault
         control.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        control.wantsLayer = true
+        control.layer?.cornerRadius = 8
+        control.layer?.masksToBounds = true
+        control.layer?.borderWidth = 1
+        control.layer?.borderColor = Theme.Colors.cardBorder.cgColor
+        control.heightAnchor.constraint(equalToConstant: 28).isActive = true
     }
 
     /// 卡片盒子统一：白底/12 圆角/1px 描边（内容请用 NSBox.setContent 装入）

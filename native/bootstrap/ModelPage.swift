@@ -22,6 +22,8 @@ public enum ModelPageStrings {
 
     // 卡片 1: 接入方式
     public static var sectionBackend: String { L10n.t(.modelPageSectionBackend) }
+    public static var backendCodexLabel: String { L10n.t(.modelPageBackendCodexLabel) }
+    public static var backendOpenAILabel: String { L10n.t(.modelPageBackendOpenAILabel) }
     public static let backendCodex = "codex-exec"
     public static let backendOpenAI = "openai-compatible"
     public static var backendCodexDesc: String { L10n.t(.modelPageBackendCodexDesc) }
@@ -466,13 +468,14 @@ public final class ModelPageController: NSViewController {
     private var activeBanners: [NSView] = []
 
     // UI - Section 1: 接入方式
-    private let backendSegment = NSSegmentedControl(labels: [ModelPageStrings.backendCodex, ModelPageStrings.backendOpenAI], trackingMode: .selectOne, target: nil, action: nil)
+    private let backendSegment = NSSegmentedControl(labels: [ModelPageStrings.backendCodexLabel, ModelPageStrings.backendOpenAILabel], trackingMode: .selectOne, target: nil, action: nil)
     private let backendDescLabel = NSTextField(wrappingLabelWithString: "")
 
     // UI - Section 2: 连接 (Connection Card)
     private let connectionBox = NSBox()
     private let baseUrlField = ThemeFormField(label: ModelPageStrings.fieldBaseUrl, placeholder: ModelPageStrings.fieldBaseUrlPlaceholder, helper: ModelPageStrings.fieldBaseUrlHelper)
     private let modelField = ThemeFormField(label: ModelPageStrings.fieldModel, placeholder: ModelPageStrings.fieldModelPlaceholder)
+    private let keySourceTitleLabel = NSTextField(labelWithString: ModelPageStrings.fieldKeySource)
     private let keySourceSegment = NSSegmentedControl(labels: [ModelPageStrings.keySourceEnv, ModelPageStrings.keySourceFile], trackingMode: .selectOne, target: nil, action: nil)
     private let keyInputField = ThemeFormField(label: ModelPageStrings.fieldKeySource, placeholder: "OPENAI_API_KEY", helper: ModelPageStrings.keySourceEnvHelper)
     private let keyStatusTag = ThemeStatusTag(status: .normal, customText: ModelPageStrings.keyStatusConfigured)
@@ -568,10 +571,10 @@ public final class ModelPageController: NSViewController {
             rootStack.widthAnchor.constraint(equalTo: docView.widthAnchor, constant: -48)
         ])
 
-        // 1. 顶部 Header
+        // 1. 顶部 Header (副标题行：说明 + 状态胶囊，去掉重复的大标题)
         let headerRow = NSStackView()
         headerRow.orientation = .horizontal
-        headerRow.alignment = .firstBaseline
+        headerRow.alignment = .centerY
         headerRow.spacing = 10
         headerRow.translatesAutoresizingMaskIntoConstraints = false
 
@@ -580,7 +583,6 @@ public final class ModelPageController: NSViewController {
         scopeLabel.font = NSFont.systemFont(ofSize: 12)
         scopeLabel.textColor = Theme.Colors.textSecondary
 
-        headerRow.addArrangedSubview(titleLabel)
         headerRow.addArrangedSubview(scopeLabel)
         headerRow.addArrangedSubview(topStatusTag)
         headerRow.addArrangedSubview(topDefaultTag)
@@ -606,11 +608,10 @@ public final class ModelPageController: NSViewController {
         backendSegment.action = #selector(handleBackendChanged(_:))
         backendDescLabel.font = NSFont.systemFont(ofSize: 12)
         backendDescLabel.textColor = Theme.Colors.textSecondary
-        backendDescLabel.textColor = NSColor.secondaryLabelColor
 
         backendContent.addArrangedSubview(backendSegment)
         backendContent.addArrangedSubview(backendDescLabel)
-        backendBox.setContent(backendContent)
+        backendBox.setContent(backendContent, inset: 16)
         rootStack.addArrangedSubview(backendBox)
         backendBox.widthAnchor.constraint(equalTo: rootStack.widthAnchor).isActive = true
 
@@ -631,19 +632,25 @@ public final class ModelPageController: NSViewController {
         modelField.input.textField.target = self
         modelField.input.textField.action = #selector(handleFieldChanged)
 
-        // 密钥来源与输入
+        // 密钥来源与输入 (顺序：标签「密钥来源」→ 分段切换 → 对应输入框 → 说明)
         let keyRow = NSStackView()
         keyRow.orientation = .vertical
         keyRow.alignment = .leading
         keyRow.spacing = 6
         keyRow.translatesAutoresizingMaskIntoConstraints = false
 
+        keySourceTitleLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        keySourceTitleLabel.textColor = Theme.Colors.textPrimary
+
         keySourceSegment.target = self
         keySourceSegment.action = #selector(handleKeySourceChanged(_:))
+
         keyInputField.translatesAutoresizingMaskIntoConstraints = false
         keyInputField.input.textField.target = self
         keyInputField.input.textField.action = #selector(handleFieldChanged)
+        keyInputField.label.isHidden = true
 
+        keyRow.addArrangedSubview(keySourceTitleLabel)
         keyRow.addArrangedSubview(keySourceSegment)
         keyRow.addArrangedSubview(keyInputField)
         keyInputField.widthAnchor.constraint(equalTo: keyRow.widthAnchor).isActive = true
@@ -656,9 +663,9 @@ public final class ModelPageController: NSViewController {
 
         let keyStatusLabel = NSTextField(labelWithString: ModelPageStrings.fieldKeyStatus)
         keyStatusLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        keyStatusLabel.textColor = Theme.Colors.textPrimary
         keyStatusNoteLabel.font = NSFont.systemFont(ofSize: 12)
         keyStatusNoteLabel.textColor = Theme.Colors.textSecondary
-        keyStatusNoteLabel.textColor = NSColor.secondaryLabelColor
 
         keyStatusRow.addArrangedSubview(keyStatusLabel)
         keyStatusRow.addArrangedSubview(keyStatusTag)
@@ -677,7 +684,7 @@ public final class ModelPageController: NSViewController {
         modelField.widthAnchor.constraint(equalTo: connContent.widthAnchor).isActive = true
         keyRow.widthAnchor.constraint(equalTo: connContent.widthAnchor).isActive = true
 
-        connectionBox.setContent(connContent)
+        connectionBox.setContent(connContent, inset: 16)
         rootStack.addArrangedSubview(connectionBox)
         connectionBox.widthAnchor.constraint(equalTo: rootStack.widthAnchor).isActive = true
 
@@ -699,7 +706,6 @@ public final class ModelPageController: NSViewController {
         supportsImagesCheck.action = #selector(handleSupportsImagesChanged(_:))
         supportsImagesDesc.font = NSFont.systemFont(ofSize: 12)
         supportsImagesDesc.textColor = Theme.Colors.textSecondary
-        supportsImagesDesc.textColor = NSColor.secondaryLabelColor
 
         let imagesCheckStack = NSStackView(views: [supportsImagesCheck, supportsImagesDesc])
         imagesCheckStack.orientation = .vertical
@@ -714,7 +720,7 @@ public final class ModelPageController: NSViewController {
         jsonOutputCheck.target = self
         jsonOutputCheck.action = #selector(handleJsonOutputChanged(_:))
         jsonOutputDesc.font = NSFont.systemFont(ofSize: 11)
-        jsonOutputDesc.textColor = NSColor.secondaryLabelColor
+        jsonOutputDesc.textColor = Theme.Colors.textSecondary
 
         let jsonCheckStack = NSStackView(views: [jsonOutputCheck, jsonOutputDesc])
         jsonCheckStack.orientation = .vertical
@@ -727,8 +733,9 @@ public final class ModelPageController: NSViewController {
         maxTokRow.alignment = .firstBaseline
         maxTokRow.spacing = 8
         maxTokensLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        maxTokensLabel.textColor = Theme.Colors.textPrimary
         maxTokensValueLabel.font = NSFont.systemFont(ofSize: 13)
-        maxTokensValueLabel.textColor = NSColor.secondaryLabelColor
+        maxTokensValueLabel.textColor = Theme.Colors.textSecondary
         maxTokRow.addArrangedSubview(maxTokensLabel)
         maxTokRow.addArrangedSubview(maxTokensValueLabel)
 
@@ -741,7 +748,7 @@ public final class ModelPageController: NSViewController {
         timeoutField.widthAnchor.constraint(equalTo: paramContent.widthAnchor).isActive = true
         imagesPerCallField.widthAnchor.constraint(equalTo: paramContent.widthAnchor).isActive = true
 
-        parametersBox.setContent(paramContent)
+        parametersBox.setContent(paramContent, inset: 16)
         rootStack.addArrangedSubview(parametersBox)
         parametersBox.widthAnchor.constraint(equalTo: rootStack.widthAnchor).isActive = true
 
@@ -793,6 +800,8 @@ public final class ModelPageController: NSViewController {
 
     private func syncDraftToUI() {
         let isCodex = currentDraft.backend == "codex-exec"
+        backendSegment.setLabel(ModelPageStrings.backendCodexLabel, forSegment: 0)
+        backendSegment.setLabel(ModelPageStrings.backendOpenAILabel, forSegment: 1)
         backendSegment.selectedSegment = isCodex ? 0 : 1
         backendDescLabel.stringValue = isCodex ? ModelPageStrings.backendCodexDesc : ModelPageStrings.backendOpenAIDesc
 
@@ -803,7 +812,10 @@ public final class ModelPageController: NSViewController {
         modelField.input.stringValue = currentDraft.model
 
         let isEnv = currentDraft.keySource == "env"
+        keySourceSegment.setLabel(ModelPageStrings.keySourceEnv, forSegment: 0)
+        keySourceSegment.setLabel(ModelPageStrings.keySourceFile, forSegment: 1)
         keySourceSegment.selectedSegment = isEnv ? 0 : 1
+        keyInputField.label.isHidden = true
         if isEnv {
             keyInputField.label.stringValue = ModelPageStrings.fieldKeySource + " (" + ModelPageStrings.keySourceEnv + ")"
             keyInputField.input.placeholderString = "OPENAI_API_KEY"
