@@ -1656,6 +1656,7 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
     }
 
     private func setupUI() {
+        ThemePageStyle.applyPageBackground(view)
         splitView.isVertical = true
         splitView.dividerStyle = .thin
         splitView.translatesAutoresizingMaskIntoConstraints = false
@@ -1678,13 +1679,14 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
             splitView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             splitView.topAnchor.constraint(equalTo: view.topAnchor),
             splitView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            leftView.widthAnchor.constraint(equalToConstant: 168)
+            leftView.widthAnchor.constraint(equalToConstant: 200)
         ])
     }
 
     private func setupLeftSidebar(inside parent: NSView) {
         let titleLabel = NSTextField(labelWithString: L10n.t(.brainRoleListTitle))
-        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .bold)
+        titleLabel.font = NSFont.systemFont(ofSize: 17, weight: .semibold)
+        titleLabel.textColor = Theme.Colors.textPrimary
 
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
@@ -1729,16 +1731,24 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
 
     private func setupRightContent(inside parent: NSView) {
         let headerBox = NSBox()
-        headerBox.titlePosition = .noTitle
+        ThemePageStyle.styleCard(headerBox)
         let headerStack = NSStackView()
         headerStack.orientation = .vertical
         headerStack.alignment = .leading
         headerStack.spacing = 6
 
-        accountLabel.font = NSFont.systemFont(ofSize: 13, weight: .bold)
+        accountLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+        accountLabel.textColor = Theme.Colors.textPrimary
         modeLabel.font = NSFont.systemFont(ofSize: 12)
+        modeLabel.textColor = Theme.Colors.textSecondary
         toMcpButton.target = self
         toMcpButton.action = #selector(handleToMcp)
+        toMcpButton.isBordered = false
+        toMcpButton.wantsLayer = true
+        toMcpButton.layer?.backgroundColor = Theme.Colors.cardBackground.cgColor
+        toMcpButton.layer?.borderColor = Theme.Colors.cardBorder.cgColor
+        toMcpButton.layer?.borderWidth = 1
+        toMcpButton.layer?.cornerRadius = 8
 
         let topRow = NSStackView(views: [accountLabel, toMcpButton])
         topRow.orientation = .horizontal
@@ -1767,6 +1777,7 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
         // Bottom Action Bar: Two-line flexible layout (status on top, action buttons below)
         // Ensures buttons (save, activate, rollback) are never clipped at right edge in 720~760px windows.
         let bottomBar = NSBox()
+        ThemePageStyle.styleCard(bottomBar)
         bottomBar.titlePosition = .noTitle
         let bottomStack = NSStackView()
         bottomStack.orientation = .vertical

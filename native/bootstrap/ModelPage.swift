@@ -543,6 +543,7 @@ public final class ModelPageController: NSViewController {
         scrollView.hasVerticalScroller = true
         scrollView.drawsBackground = false
 
+        ThemePageStyle.applyPageBackground(view)
         let docView = ModelPageFlippedView()
         docView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.documentView = docView
@@ -574,9 +575,10 @@ public final class ModelPageController: NSViewController {
         headerRow.spacing = 10
         headerRow.translatesAutoresizingMaskIntoConstraints = false
 
-        titleLabel.font = NSFont.systemFont(ofSize: 20, weight: .bold)
+        titleLabel.font = NSFont.systemFont(ofSize: 17, weight: .semibold)
+        titleLabel.textColor = Theme.Colors.textPrimary
         scopeLabel.font = NSFont.systemFont(ofSize: 12)
-        scopeLabel.textColor = NSColor.secondaryLabelColor
+        scopeLabel.textColor = Theme.Colors.textSecondary
 
         headerRow.addArrangedSubview(titleLabel)
         headerRow.addArrangedSubview(scopeLabel)
@@ -603,6 +605,7 @@ public final class ModelPageController: NSViewController {
         backendSegment.target = self
         backendSegment.action = #selector(handleBackendChanged(_:))
         backendDescLabel.font = NSFont.systemFont(ofSize: 12)
+        backendDescLabel.textColor = Theme.Colors.textSecondary
         backendDescLabel.textColor = NSColor.secondaryLabelColor
 
         backendContent.addArrangedSubview(backendSegment)
@@ -613,7 +616,7 @@ public final class ModelPageController: NSViewController {
 
         // 4. Section 2: 连接 (Connection Card)
         connectionBox.title = ModelPageStrings.sectionConnection
-        connectionBox.titleFont = NSFont.systemFont(ofSize: 14, weight: .bold)
+        _ = connectionBox
         let connContent = NSStackView()
         connContent.orientation = .vertical
         connContent.alignment = .leading
@@ -653,7 +656,8 @@ public final class ModelPageController: NSViewController {
 
         let keyStatusLabel = NSTextField(labelWithString: ModelPageStrings.fieldKeyStatus)
         keyStatusLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        keyStatusNoteLabel.font = NSFont.systemFont(ofSize: 11)
+        keyStatusNoteLabel.font = NSFont.systemFont(ofSize: 12)
+        keyStatusNoteLabel.textColor = Theme.Colors.textSecondary
         keyStatusNoteLabel.textColor = NSColor.secondaryLabelColor
 
         keyStatusRow.addArrangedSubview(keyStatusLabel)
@@ -679,7 +683,7 @@ public final class ModelPageController: NSViewController {
 
         // 5. Section 3: 参数设置 (Parameters Card)
         parametersBox.title = ModelPageStrings.sectionParameters
-        parametersBox.titleFont = NSFont.systemFont(ofSize: 14, weight: .bold)
+        _ = parametersBox
         let paramContent = NSStackView()
         paramContent.orientation = .vertical
         paramContent.alignment = .leading
@@ -693,7 +697,8 @@ public final class ModelPageController: NSViewController {
         // 图片设置
         supportsImagesCheck.target = self
         supportsImagesCheck.action = #selector(handleSupportsImagesChanged(_:))
-        supportsImagesDesc.font = NSFont.systemFont(ofSize: 11)
+        supportsImagesDesc.font = NSFont.systemFont(ofSize: 12)
+        supportsImagesDesc.textColor = Theme.Colors.textSecondary
         supportsImagesDesc.textColor = NSColor.secondaryLabelColor
 
         let imagesCheckStack = NSStackView(views: [supportsImagesCheck, supportsImagesDesc])
@@ -749,14 +754,20 @@ public final class ModelPageController: NSViewController {
 
         testButton.target = self
         testButton.action = #selector(handleTestConnection)
-        testButton.bezelStyle = .rounded
+        ThemePageStyle.styleSegmented(backendSegment)
+        ThemePageStyle.styleSegmented(keySourceSegment)
 
         saveButton.target = self
         saveButton.action = #selector(handleSave)
 
         discardButton.target = self
         discardButton.action = #selector(handleDiscard)
-        discardButton.bezelStyle = .rounded
+        discardButton.isBordered = false
+        discardButton.wantsLayer = true
+        discardButton.layer?.backgroundColor = Theme.Colors.cardBackground.cgColor
+        discardButton.layer?.borderColor = Theme.Colors.cardBorder.cgColor
+        discardButton.layer?.borderWidth = 1
+        discardButton.layer?.cornerRadius = 8
 
         actionRow.addArrangedSubview(testButton)
         actionRow.addArrangedSubview(saveButton)
@@ -769,9 +780,13 @@ public final class ModelPageController: NSViewController {
 
     private func createSectionBox(title: String) -> NSBox {
         let box = NSBox()
-        box.title = title
-        box.titleFont = NSFont.systemFont(ofSize: 14, weight: .bold)
+        ThemePageStyle.styleCard(box, title: title)
         return box
+    }
+
+    private func applyThemeStyling() {
+        ThemePageStyle.styleSegmented(backendSegment)
+        ThemePageStyle.styleSegmented(keySourceSegment)
     }
 
     // MARK: - State & UI Sync

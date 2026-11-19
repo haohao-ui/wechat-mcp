@@ -727,3 +727,71 @@ public final class ThemeFormField: NSView {
         helperLabel.isHidden = helperLabel.stringValue.isEmpty
     }
 }
+
+
+// MARK: - 页面级复用样式（客服角色/模型等页共享）
+
+public enum ThemePageStyle {
+    /// 页面根视图背景 + 浅色底
+    public static func applyPageBackground(_ view: NSView) {
+        view.wantsLayer = true
+        view.layer?.backgroundColor = Theme.Colors.pageBackground.cgColor
+    }
+
+    public static func sectionTitle(_ text: String) -> NSTextField {
+        let label = NSTextField(labelWithString: text)
+        label.font = NSFont.systemFont(ofSize: 17, weight: .semibold)
+        label.textColor = Theme.Colors.textPrimary
+        return label
+    }
+
+    public static func body(_ text: String) -> NSTextField {
+        let label = NSTextField(labelWithString: text)
+        label.font = NSFont.systemFont(ofSize: 13)
+        label.textColor = Theme.Colors.textPrimary
+        return label
+    }
+
+    public static func caption(_ text: String) -> NSTextField {
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = NSFont.systemFont(ofSize: 12)
+        label.textColor = Theme.Colors.textSecondary
+        return label
+    }
+
+    /// 白底 1px 描边的次要按钮
+    public static func secondaryButton(title: String, target: AnyObject?, action: Selector?) -> NSButton {
+        let button = NSButton(title: title, target: target, action: action)
+        button.bezelStyle = .regularSquare
+        button.isBordered = false
+        button.wantsLayer = true
+        button.layer?.backgroundColor = Theme.Colors.cardBackground.cgColor
+        button.layer?.borderColor = Theme.Colors.cardBorder.cgColor
+        button.layer?.borderWidth = 1
+        button.layer?.cornerRadius = 8
+        button.attributedTitle = NSAttributedString(string: title, attributes: [
+            .foregroundColor: Theme.Colors.textPrimary,
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+        ])
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true
+        return button
+    }
+
+    /// 分段控件的选中色统一成品牌绿
+    public static func styleSegmented(_ control: NSSegmentedControl) {
+        control.segmentStyle = .rounded
+        control.selectedSegmentBezelColor = Theme.Colors.primaryButtonDefault
+        control.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+    }
+
+    /// 卡片盒子统一：白底/12 圆角/1px 描边（内容请用 NSBox.setContent 装入）
+    public static func styleCard(_ box: NSBox, title: String? = nil) {
+        box.boxType = .custom
+        box.titlePosition = .noTitle
+        box.fillColor = Theme.Colors.cardBackground
+        box.borderColor = Theme.Colors.cardBorder
+        box.borderWidth = 1
+        box.cornerRadius = 12
+        if let title = title { box.title = title }
+    }
+}
