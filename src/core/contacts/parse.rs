@@ -357,16 +357,49 @@ pub fn parse_group_headers(lines: &[OcrLine]) -> Vec<(String, u32, f64)> {
 
         // 分组标题必须与微信的分组名完全一致（只比较汉字：箭头各种字形、标点、空白、数量都去掉），
         // 否则名字里带"联系人""群聊"的联系人行会被误当成分组。
-        let normalized: String = clean
-            .chars()
-            .filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c))
-            .collect();
-        let category = match normalized.as_str() {
-            "公众号服务号" => Some("official"),
-            "企业微信联系人" => Some("work"),
-            "联系人" => Some("personal"),
-            "群聊" => Some("group"),
-            _ => None,
+        // 中文界面只比较汉字；英文界面（微信切英文后分组名是 Official Accounts / Wecom
+        // Contacts / Contacts / Group Chats）需要保留 ASCII 并小写，再把空白与标点去掉。
+        let mut normalized = String::new();
+        let mut has_ascii_alpha = false;
+        for c in clean.chars() {
+            if ('\u{4e00}'..='\u{9fff}').contains(&c) {
+                normalized.push(c);
+            } else if c.is_ascii_alphanumeric() {
+                has_ascii_alpha = true;
+                normalized.push(c.to_ascii_lowercase());
+            }
+        }
+        let category = if has_ascii_alpha {
+            // 英文分组名可能被 OCR 截断（"Official Accounts and S..."），所以用前缀匹配；
+            // 顺序很重要：wecomcontacts 含 contacts，必须先判 work。
+            if normalized.starts_with("officialaccounts")
+                || normalized.starts_with("officialaccount")
+            {
+                Some("official")
+            } else if normalized.starts_with("wecomcontacts")
+                || normalized.starts_with("wecomcontact")
+                || normalized.starts_with("enterprisecontacts")
+            {
+                Some("work")
+            } else if normalized.starts_with("groupchats")
+                || normalized.starts_with("groupchat")
+                || normalized == "groups"
+                || normalized == "group"
+            {
+                Some("group")
+            } else if normalized == "contacts" || normalized == "contact" {
+                Some("personal")
+            } else {
+                None
+            }
+        } else {
+            match normalized.as_str() {
+                "公众号服务号" => Some("official"),
+                "企业微信联系人" => Some("work"),
+                "联系人" => Some("personal"),
+                "群聊" => Some("group"),
+                _ => None,
+            }
         };
 
         if let Some(cat) = category {
@@ -587,6 +620,32 @@ mod tests {
             parsed.fields.enterprise.as_deref(),
             Some("测试企业有限公司")
         );
+    }
+
+    /// 实机 2026-11-19：微信客户端切英文后分组名变成
+    /// "Official Accounts and S..."（OCR 截断）/ "Wecom Contacts" / "Contacts" / "Group Chats"，
+    /// 旧解析器只认中文汉字，导致换号后同步「没有读到通讯录分组」。
+    #[test]
+    fn test_group_headers_english_ui() {
+        let lines = vec![
+            line("> Official Accounts and S...", 76.0, 113.0, 200.0, 15.0),
+            line("143", 272.0, 116.0, 20.0, 10.0),
+            line("> Wecom Contacts", 76.0, 149.0, 140.0, 15.0),
+            line("56", 272.0, 152.0, 18.0, 10.0),
+            line("> Contacts", 76.0, 185.0, 90.0, 15.0),
+            line("223", 272.0, 188.0, 22.0, 10.0),
+            line("> Group Chats", 76.0, 221.0, 100.0, 15.0),
+            line("12", 272.0, 224.0, 16.0, 10.0),
+        ];
+        let headers = parse_group_headers(&lines);
+        let cats: Vec<&str> = headers.iter().map(|h| h.0.as_str()).collect();
+        assert_eq!(
+            cats,
+            vec!["official", "work", "personal", "group"],
+            "{headers:?}"
+        );
+        // 「Wecom Contacts」不能被当成 Contacts（顺序依赖）
+        assert_eq!(headers[2].1, 223);
     }
 
     /// 联系人名字里含"联系人""群聊"等字样时不能被当成分组标题。
