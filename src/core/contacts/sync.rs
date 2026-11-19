@@ -1414,14 +1414,10 @@ async fn sync_group(
         let last_y = rows.last().map_or(400.0, |(y, _)| *y);
         let reliable_px = calibration.reliable_px();
         let px_per_tick = calibration.px_per_tick().unwrap_or(MAX_TICK_PX);
-        let step = scroll_step(last_y, px_per_tick);
-        if step == 0 {
-            break;
-        }
-        let ticks = if single_steps > 0 || reliable_px.is_none() {
+        let ticks = if single_steps > 0 {
             1
         } else {
-            step
+            reliable_px.map_or(1, |px| scroll_step(last_y, px).max(1))
         };
         let next = scroll_list(capture, retry, "down", ticks).await?;
         let next_rows = group_rows(&next, category).0;
@@ -1560,6 +1556,7 @@ mod tests {
         extra_scroll_once: Option<f64>,
         extra_on_down: Option<(usize, f64)>,
         scroll_moves: Vec<(String, u32, f64)>,
+        top_avatar_limit: Option<usize>,
     }
 
     impl VirtualContactsUi {
@@ -1588,6 +1585,7 @@ mod tests {
                 extra_scroll_once: None,
                 extra_on_down: None,
                 scroll_moves: Vec::new(),
+                top_avatar_limit: None,
             }
         }
 
@@ -1688,6 +1686,12 @@ mod tests {
                         }
                     }
                 }
+            }
+
+            if self.scroll_offset <= 0.0
+                && let Some(limit) = self.top_avatar_limit
+            {
+                avatars.truncate(limit);
             }
 
             // 真机识别结果的 y 是文字框上沿
@@ -3026,6 +3030,23 @@ mod tests {
             &rows(after),
             expected,
         )
+    }
+
+    #[tokio::test]
+    async fn test_uncalibrated_short_screen_does_not_end_group() {
+        let mut ui =
+            VirtualContactsUi::new(vec![letter_group("personal", "联系人", "人", &[("A", 30)])]);
+        ui.top_avatar_limit = Some(2);
+        ui.groups[0].expanded = true;
+        let (_, avatars) = ui.render_list();
+        assert_eq!(avatars.len(), 2);
+        assert!(avatars[1] < 290.0);
+        ui.groups[0].expanded = false;
+
+        assert_full_scroll_sync(&mut ui).await;
+        let mut downs = ui.scroll_moves.iter().filter(|(dir, _, _)| dir == "down");
+        assert_eq!(downs.next().map(|(_, ticks, _)| *ticks), Some(1));
+        assert!(downs.count() > 1);
     }
 
     #[tokio::test]
