@@ -776,70 +776,203 @@ fn lines_of(v: &serde_json::Value) -> Vec<OcrLine> {
         .unwrap_or_default()
 }
 
-/// 滚动后新屏相对旧屏移动了多少：
-/// 1. 用旧屏上识别出名字的行，在新屏找同名行；
-/// 2. 找不到时用头像位置对齐（旧屏头像整体平移 d 后与新屏头像重合最多的 d）；
-/// 3. 两屏完全一样 → 0（到底）。都不行返回 None（跟丢了）。
+type ScrollRow = (f64, Option<String>);
+
+const ANCHOR_TOLERANCE: f64 = 6.0;
+const MIN_TICK_PX: f64 = 40.0;
+const MAX_TICK_PX: f64 = 160.0;
+
+fn same_scroll_screen(prev: &Screen, next: &Screen) -> bool {
+    prev.avatars == next.avatars
+        && prev
+            .lines
+            .iter()
+            .map(|line| &line.text)
+            .eq(next.lines.iter().map(|line| &line.text))
+}
+
+fn scroll_row_keys(rows: &[ScrollRow]) -> Vec<(f64, String)> {
+    rows.iter()
+        .map(|(y, name)| {
+            (
+                *y,
+                name.as_deref().map_or_else(String::new, name_key_for_match),
+            )
+        })
+        .collect()
+}
+
+fn unique_key_y(rows: &[(f64, String)], key: &str) -> Option<f64> {
+    let mut matches = rows.iter().filter(|(_, other)| other == key);
+    let (y, _) = matches.next()?;
+    matches.next().is_none().then_some(*y)
+}
+
 fn measure_shift(
-    prev: &[(f64, Option<String>)],
+    prev: &[ScrollRow],
     prev_screen: &Screen,
     next: &Screen,
-    expect: f64,
+    next_rows: &[ScrollRow],
+    expected: Option<f64>,
 ) -> Option<f64> {
-    let same = prev_screen.avatars == next.avatars
-        && prev_screen
-            .lines
-            .iter()
-            .map(|l| l.text.as_str())
-            .collect::<Vec<_>>()
-            == next
-                .lines
-                .iter()
-                .map(|l| l.text.as_str())
-                .collect::<Vec<_>>();
-    if same {
+    if same_scroll_screen(prev_screen, next) {
         return Some(0.0);
     }
-    for (py, name) in prev.iter().rev() {
-        let Some(name) = name else { continue };
-        let cand = next
-            .lines
-            .iter()
-            .filter(|l| l.x >= 115.0 && names_match(name, &l.text))
-            .map(|l| py - line_center(l))
-            .filter(|d| *d >= -2.0)
-            .min_by(|a, b| {
-                (a - expect)
-                    .abs()
-                    .partial_cmp(&(b - expect).abs())
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
-        if let Some(d) = cand {
-            return Some(d.max(0.0));
+
+    let prior = scroll_row_keys(prev);
+    let current = scroll_row_keys(next_rows);
+    let mut named = Vec::new();
+    for (y, key) in &prior {
+        if !key.is_empty()
+            && unique_key_y(&prior, key).is_some()
+            && let Some(next_y) = unique_key_y(&current, key)
+        {
+            named.push(y - next_y);
         }
     }
-    let mut best: Option<(usize, f64)> = None;
-    for pa in &prev_screen.avatars {
-        for na in &next.avatars {
-            let d = pa - na;
-            if d < 1.0 {
-                continue;
-            }
-            let hits = prev_screen
-                .avatars
+
+    let shift = if let Some(&first) = named.first() {
+        if named.iter().any(|left| {
+            named
                 .iter()
-                .filter(|p| next.avatars.iter().any(|n| (*p - d - n).abs() < 3.0))
-                .count();
-            if hits >= 2
-                && best.map_or(true, |(h, bd)| {
-                    hits > h || (hits == h && (d - expect).abs() < (bd - expect).abs())
-                })
-            {
-                best = Some((hits, d));
+                .any(|right| (left - right).abs() > ANCHOR_TOLERANCE)
+        }) || (named.len() == 1 && avatar_shift_hits(&prior, &current, first) < 2)
+        {
+            return None;
+        }
+        first
+    } else {
+        let aim = expected.unwrap_or(90.0);
+        prior
+            .iter()
+            .flat_map(|(before, _)| current.iter().map(move |(after, _)| before - after))
+            .filter(|shift| *shift >= 1.0 && avatar_shift_hits(&prior, &current, *shift) >= 2)
+            .min_by(|left, right| (left - aim).abs().total_cmp(&(right - aim).abs()))?
+    };
+
+    if let Some(expect) = expected
+        && !(0.6 * expect..=1.4 * expect).contains(&shift)
+    {
+        info!(shift, expected = expect, "contacts_sync_shift_implausible");
+        return None;
+    }
+    Some(shift)
+}
+
+fn avatar_shift_hits(prior: &[(f64, String)], current: &[(f64, String)], shift: f64) -> usize {
+    let mut hits = 0;
+    let mut remaining = current;
+    for (before, key) in prior {
+        if let Some(index) = remaining
+            .iter()
+            .position(|(after, _)| (before - after - shift).abs() <= ANCHOR_TOLERANCE)
+        {
+            let (_, other) = &remaining[index];
+            if !key.is_empty() && !other.is_empty() && key != other {
+                return 0;
             }
+            remaining = &remaining[index + 1..];
+            hits += 1;
         }
     }
-    best.map(|(_, d)| d)
+    hits
+}
+
+#[derive(Default)]
+struct ScrollCalibration {
+    samples: Vec<f64>,
+    last_sample: Option<f64>,
+}
+
+impl ScrollCalibration {
+    fn record(&mut self, shift: f64, ticks: u32) {
+        let sample = shift / f64::from(ticks);
+        let index = self.samples.partition_point(|value| *value <= sample);
+        self.samples.insert(index, sample);
+        self.last_sample = Some(sample);
+    }
+
+    fn median(&self) -> Option<f64> {
+        let middle = self.samples.len() / 2;
+        let upper = *self.samples.get(middle)?;
+        Some(if self.samples.len().is_multiple_of(2) {
+            f64::midpoint(self.samples[middle - 1], upper)
+        } else {
+            upper
+        })
+    }
+
+    fn px_per_tick(&self) -> Option<f64> {
+        self.median().map(|px| px.clamp(MIN_TICK_PX, MAX_TICK_PX))
+    }
+
+    fn reliable_px(&self) -> Option<f64> {
+        let px = self.median()?;
+        let last = self.last_sample?;
+        ((MIN_TICK_PX..=MAX_TICK_PX).contains(&px) && (0.6 * px..=1.4 * px).contains(&last))
+            .then_some(px)
+    }
+}
+
+fn scroll_step(last_y: f64, px: f64) -> u32 {
+    let limit = (last_y - 130.0).min(480.0);
+    (1..=12)
+        .take_while(|ticks| f64::from(*ticks) * px <= limit)
+        .last()
+        .unwrap_or(0)
+}
+
+async fn scroll_list(
+    capture: &mut dyn CoordinatorCapture,
+    retry: &mut RetryBudget,
+    direction: &str,
+    ticks: u32,
+) -> Result<Screen> {
+    Ok(screen_of(
+        &call_resilient(
+            capture,
+            retry,
+            "contacts_scroll_list",
+            json!({"direction": direction, "ticks": ticks}),
+        )
+        .await?,
+    ))
+}
+
+async fn recover_scroll(
+    capture: &mut dyn CoordinatorCapture,
+    retry: &mut RetryBudget,
+    ticks: u32,
+    prev: &Screen,
+    rows: &[ScrollRow],
+    category: &str,
+) -> Result<(Screen, Option<f64>)> {
+    scroll_list(capture, retry, "up", ticks).await?;
+    let mut back = screen_of(&call_resilient(capture, retry, "contacts_headers", json!({})).await?);
+    let back_rows = group_rows(&back, category).0;
+    let back_shift = measure_shift(rows, prev, &back, &back_rows, None);
+    if back_shift.is_some_and(|shift| shift.abs() <= 2.0) {
+        return Ok((back, back_shift));
+    }
+
+    info!("contacts_sync_lost_track");
+    if back_shift.is_some_and(|shift| shift < 0.0) {
+        return Ok((back, back_shift));
+    }
+    for _ in 0..2400 {
+        let earlier = scroll_list(capture, retry, "up", 1).await?;
+        if same_scroll_screen(&back, &earlier) {
+            return Ok((earlier, None));
+        }
+        let earlier_rows = group_rows(&earlier, category).0;
+        if let Some(shift) = measure_shift(rows, prev, &earlier, &earlier_rows, None)
+            && shift <= 0.0
+        {
+            return Ok((earlier, Some(shift)));
+        }
+        back = earlier;
+    }
+    anyhow::bail!("contacts_sync_rewind_limit")
 }
 
 /// key 是否按顺序出现在 long 里（不要求连续）
@@ -1023,7 +1156,8 @@ async fn sync_group(
     retry: &mut RetryBudget,
 ) -> Result<GroupResult> {
     // 每格滚多少点事先不知道（实机 5 格就超过一屏、把人跳过去了）：先滚 1 格量出来，之后按实测算格数
-    let mut px_per_tick: Option<f64> = None;
+    let mut calibration = ScrollCalibration::default();
+    let mut single_steps = 1_u32;
     let mut r = GroupResult {
         ids: Vec::new(),
         unreadable: 0,
@@ -1277,43 +1411,53 @@ async fn sync_group(
             break;
         }
         // 4. 滚动：让本屏最后一个联系人滚到列表上部（还留在屏幕上），这样绝不会跳过人
-        let last_y = rows.last().map(|(y, _)| *y).unwrap_or(400.0);
-        let ticks = match px_per_tick {
-            Some(px) if px > 1.0 => (((last_y - 130.0) / px).floor() as i64).max(1) as u32,
-            _ => 1,
+        let last_y = rows.last().map_or(400.0, |(y, _)| *y);
+        let reliable_px = calibration.reliable_px();
+        let px_per_tick = calibration.px_per_tick().unwrap_or(MAX_TICK_PX);
+        let step = scroll_step(last_y, px_per_tick);
+        if step == 0 {
+            break;
+        }
+        let ticks = if single_steps > 0 || reliable_px.is_none() {
+            1
+        } else {
+            step
         };
-        let next = screen_of(
-            &call_resilient(
-                capture,
-                retry,
-                "contacts_scroll_list",
-                json!({"direction": "down", "ticks": ticks}),
-            )
-            .await?,
-        );
-        let expect = px_per_tick.map_or(100.0, |px| px * ticks as f64);
-        let shift = measure_shift(&rows, &screen, &next, expect);
+        let next = scroll_list(capture, retry, "down", ticks).await?;
+        let next_rows = group_rows(&next, category).0;
+        let expected = reliable_px.map(|px| px * f64::from(ticks));
+        let shift = measure_shift(&rows, &screen, &next, &next_rows, expected);
         info!(
             category,
             ticks,
             shift = shift.unwrap_or(-1.0),
+            px_per_tick,
             "contacts_sync_scrolled"
         );
         match shift {
-            Some(d) if d < 1.0 => break, // 滚不动：到底
-            Some(d) => {
-                if px_per_tick.is_none() || ticks > 1 {
-                    px_per_tick = Some(d / ticks as f64);
-                }
-                done_until -= d;
+            Some(0.0) => break,
+            Some(shift) if shift >= 1.0 => {
+                calibration.record(shift, ticks);
+                done_until -= shift;
+                single_steps = single_steps.saturating_sub(1);
+                screen = next;
             }
-            None => {
-                // 跟丢了：宁可把本屏都再核一遍（按名字核对、按微信号更新，不会记错人），也不跳过
-                info!(category, "contacts_sync_lost_track");
-                done_until = 0.0;
+            _ => {
+                let (back, restored) =
+                    recover_scroll(capture, retry, ticks, &screen, &rows, category).await?;
+                single_steps = ticks;
+                if let Some(shift) = restored {
+                    done_until -= shift;
+                    if ticks == 1 || shift.abs() > 2.0 {
+                        calibration = ScrollCalibration::default();
+                    }
+                } else {
+                    done_until = 0.0;
+                    calibration = ScrollCalibration::default();
+                }
+                screen = back;
             }
         }
-        screen = next;
     }
     Ok(r)
 }
@@ -1413,6 +1557,9 @@ mod tests {
         pub shown_profile: Option<String>,
         /// 每格滚动的点数（真机事先未知）
         pub tick_px: f64,
+        extra_scroll_once: Option<f64>,
+        extra_on_down: Option<(usize, f64)>,
+        scroll_moves: Vec<(String, u32, f64)>,
     }
 
     impl VirtualContactsUi {
@@ -1438,6 +1585,9 @@ mod tests {
                 letters_unread: false,
                 shown_profile: None,
                 tick_px: 90.0,
+                extra_scroll_once: None,
+                extra_on_down: None,
+                scroll_moves: Vec::new(),
             }
         }
 
@@ -1647,15 +1797,35 @@ mod tests {
                     .get("direction")
                     .and_then(|v| v.as_str())
                     .unwrap_or("down");
-                let ticks = params.get("ticks").and_then(|v| v.as_u64()).unwrap_or(1) as f64;
+                let ticks = params
+                    .get("ticks")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u32::try_from(v).ok())
+                    .unwrap_or(1);
+                if dir == "down"
+                    && let Some((step, extra)) = self.extra_on_down
+                    && self
+                        .scroll_moves
+                        .iter()
+                        .filter(|(dir, _, _)| dir == "down")
+                        .count()
+                        == step
+                {
+                    self.extra_scroll_once = Some(extra);
+                    self.extra_on_down = None;
+                }
+                let before = self.scroll_offset;
+                let distance =
+                    f64::from(ticks) * self.tick_px + self.extra_scroll_once.take().unwrap_or(0.0);
                 if dir == "down" {
                     // 与真机一致：滚到底就停住
                     let max_offset = (self.content_height() - 600.0).max(0.0);
-                    self.scroll_offset =
-                        (self.scroll_offset + ticks * self.tick_px).min(max_offset);
+                    self.scroll_offset = (self.scroll_offset + distance).clamp(0.0, max_offset);
                 } else {
-                    self.scroll_offset = (self.scroll_offset - ticks * self.tick_px).max(0.0);
+                    self.scroll_offset = (self.scroll_offset - distance).max(0.0);
                 }
+                self.scroll_moves
+                    .push((dir.to_string(), ticks, self.scroll_offset - before));
                 let (lines, avatars) = self.render_list();
                 return Box::pin(async move { Ok(json!({"lines": lines, "avatars": avatars})) });
             }
@@ -2779,6 +2949,250 @@ mod tests {
             title: title.to_string(),
             letter_sections,
             expanded: false,
+        }
+    }
+
+    fn lookalike_group() -> VirtualGroup {
+        let mut group = letter_group("personal", "联系人", "人", &[("A", 80)]);
+        let items = &mut group.letter_sections[0].1;
+        for (index, name) in [
+            (9, "小王"),
+            (16, "小王总"),
+            (17, "王总"),
+            (18, "李小王"),
+            (19, "重名"),
+            (20, "重 名"),
+        ] {
+            items[index].name = name.to_string();
+        }
+        assert_eq!(
+            name_key_for_match(&items[19].name),
+            name_key_for_match(&items[20].name)
+        );
+        items[19].wechat_id = Some("wxid_example_alpha".to_string());
+        items[20].wechat_id = Some("wxid_distinct_zulu".to_string());
+        group
+    }
+
+    async fn assert_full_scroll_sync(ui: &mut VirtualContactsUi) {
+        let temp = TestTempDir::new();
+        let store = HistoryStore::open(temp.path()).unwrap();
+        let report = run_sync(
+            ui,
+            &store,
+            "acct",
+            SyncMode::Full,
+            &temp.path().join("checkpoint.json"),
+            &|| false,
+            1000,
+        )
+        .await
+        .unwrap();
+        assert!(report.complete, "{report:?}");
+        let profiles = store.list_profiles("acct", None).unwrap();
+        let expected: std::collections::BTreeSet<_> = ui
+            .groups
+            .iter()
+            .flat_map(|group| &group.letter_sections)
+            .flat_map(|(_, items)| items)
+            .filter_map(|item| item.wechat_id.as_deref())
+            .collect();
+        let actual: std::collections::BTreeSet<_> = profiles
+            .iter()
+            .map(|profile| profile["wechat_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(actual, expected);
+    }
+
+    fn measured_rows(
+        before: &[(f64, &str)],
+        after: &[(f64, &str)],
+        expected: Option<f64>,
+    ) -> Option<f64> {
+        let rows = |pairs: &[(f64, &str)]| {
+            pairs
+                .iter()
+                .map(|(y, name)| (*y, (!name.is_empty()).then(|| name.to_string())))
+                .collect::<Vec<_>>()
+        };
+        let screen = |pairs: &[(f64, &str)]| Screen {
+            lines: vec![],
+            avatars: pairs.iter().map(|(y, _)| *y).collect(),
+        };
+        measure_shift(
+            &rows(before),
+            &screen(before),
+            &screen(after),
+            &rows(after),
+            expected,
+        )
+    }
+
+    #[tokio::test]
+    async fn test_lookalike_names_never_skip_contacts() {
+        assert_eq!(
+            measured_rows(&[(350.0, "小王")], &[(260.0, "小王总")], None),
+            None
+        );
+        assert_eq!(
+            measured_rows(&[(350.0, "甲乙丙丁")], &[(260.0, "甲乙丙戊")], None),
+            None
+        );
+        assert_eq!(
+            measured_rows(
+                &[(350.0, "重名"), (404.0, "重 名"), (460.0, "唯一")],
+                &[(240.0, "重名"), (370.0, "唯一")],
+                None
+            ),
+            None
+        );
+        assert_eq!(
+            measured_rows(
+                &[(350.0, "重名"), (460.0, "唯一")],
+                &[(240.0, "重名"), (294.0, "重 名"), (370.0, "唯一")],
+                None
+            ),
+            None
+        );
+        assert_eq!(
+            measured_rows(
+                &[(350.0, "小王"), (404.0, "王总")],
+                &[(260.0, "小王"), (308.0, "王总")],
+                Some(90.0)
+            ),
+            Some(90.0)
+        );
+        assert_eq!(
+            measured_rows(
+                &[(350.0, "小王"), (404.0, "王总")],
+                &[(260.0, "小王"), (307.0, "王总")],
+                Some(90.0)
+            ),
+            None
+        );
+        assert_eq!(
+            measured_rows(
+                &[(350.0, "小王"), (404.0, "")],
+                &[(260.0, "小王"), (314.0, "")],
+                Some(90.0)
+            ),
+            Some(90.0)
+        );
+        assert_eq!(
+            measured_rows(
+                &[(350.0, ""), (404.0, "")],
+                &[(260.0, ""), (314.0, "")],
+                Some(90.0)
+            ),
+            Some(90.0)
+        );
+        assert_eq!(
+            measured_rows(&[(350.0, "小王")], &[(350.0, "小王")], Some(90.0)),
+            Some(0.0)
+        );
+        let mut calibration = ScrollCalibration::default();
+        for shift in [20.0, 900.0, 800.0] {
+            calibration.record(shift, 1);
+            assert!((40.0..=160.0).contains(&calibration.px_per_tick().unwrap()));
+        }
+        assert_full_scroll_sync(&mut VirtualContactsUi::new(vec![lookalike_group()])).await;
+    }
+
+    #[tokio::test]
+    async fn test_implausible_shift_not_used_for_calibration() {
+        let before = [(350.0, "小王"), (404.0, "王总"), (458.0, "李小王")];
+        let after = [(250.0, "小王总"), (368.0, "王总"), (422.0, "李小王")];
+        assert_eq!(measured_rows(&before, &after, None), Some(36.0));
+        assert_eq!(measured_rows(&before, &after, Some(90.0)), None);
+        assert_eq!(
+            measured_rows(
+                &before,
+                &[(250.0, "小王总"), (260.0, "王总"), (314.0, "李小王")],
+                Some(90.0)
+            ),
+            None
+        );
+        let mut ui = VirtualContactsUi::new(vec![lookalike_group()]);
+        assert_full_scroll_sync(&mut ui).await;
+        assert!(
+            ui.scroll_moves
+                .iter()
+                .filter(|(dir, _, _)| dir == "down")
+                .all(|(_, _, delta)| delta.abs() <= 480.0)
+        );
+    }
+
+    #[tokio::test]
+    async fn test_lost_track_scrolls_back_and_skips_nobody() {
+        let mut ui = VirtualContactsUi::new(vec![lookalike_group()]);
+        ui.extra_on_down = Some((2, 700.0));
+        assert_full_scroll_sync(&mut ui).await;
+        let overshoot = ui
+            .scroll_moves
+            .iter()
+            .position(|(dir, _, delta)| dir == "down" && *delta > 700.0)
+            .unwrap();
+        let (_, ticks, _) = ui.scroll_moves[overshoot];
+        assert_eq!(
+            (
+                &*ui.scroll_moves[overshoot + 1].0,
+                ui.scroll_moves[overshoot + 1].1
+            ),
+            ("up", ticks)
+        );
+        assert_eq!(
+            ui.scroll_moves[overshoot + 1..]
+                .iter()
+                .find(|(dir, _, _)| dir == "down")
+                .unwrap()
+                .1,
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn test_single_tick_measurements_recalibrate() {
+        let mut calibration = ScrollCalibration::default();
+        calibration.record(20.0, 1);
+        assert_eq!(calibration.px_per_tick(), Some(40.0));
+        assert_eq!(calibration.reliable_px(), None);
+        calibration.record(90.0, 1);
+        assert_eq!(calibration.reliable_px(), None);
+        calibration.record(90.0, 1);
+        assert_eq!(calibration.reliable_px(), Some(90.0));
+        assert_eq!(scroll_step(625.0, calibration.reliable_px().unwrap()), 5);
+        let mut ui = VirtualContactsUi::new(vec![lookalike_group()]);
+        ui.extra_on_down = Some((0, -70.0));
+        assert_full_scroll_sync(&mut ui).await;
+        let mut down = ui.scroll_moves.iter().filter(|(dir, _, _)| dir == "down");
+        assert!(down.by_ref().take(3).all(|(_, ticks, _)| *ticks == 1));
+        assert!(down.any(|(_, ticks, _)| *ticks > 1));
+    }
+
+    #[tokio::test]
+    async fn test_scroll_step_never_exceeds_screen() {
+        for (last, px, ticks) in [
+            (129.0, 90.0, 0),
+            (300.0, 90.0, 1),
+            (630.0, 90.0, 5),
+            (650.0, 40.0, 12),
+            (650.0, 160.0, 3),
+        ] {
+            assert_eq!(scroll_step(last, px), ticks);
+        }
+        for px in [40.0, 90.0, 140.0, 230.0] {
+            let mut ui = VirtualContactsUi::new(vec![lookalike_group()]);
+            ui.tick_px = px;
+            assert_full_scroll_sync(&mut ui).await;
+            for (dir, ticks, delta) in ui.scroll_moves.iter().skip_while(|(dir, _, _)| dir == "up")
+            {
+                if dir == "down" || *ticks <= 12 {
+                    assert!(
+                        f64::from(*ticks) * px <= 480.0 && delta.abs() <= 480.0,
+                        "{dir}: {ticks} at {px} = {delta}"
+                    );
+                }
+            }
         }
     }
 
