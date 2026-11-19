@@ -561,6 +561,8 @@ func runTests() -> Int32 {
         let mainBrainURL = fixtureDir.appendingPathComponent("brain_page.png")
         let defOK = renderOpaquePNG(view: brainController.view, size: brainSize, outputURL: defURL)
         _ = renderOpaquePNG(view: brainController.view, size: brainSize, outputURL: mainBrainURL)
+        let url900x640 = fixtureDir.appendingPathComponent("brain_page_900x640.png")
+        _ = renderOpaquePNG(view: brainController.view, size: NSSize(width: 900, height: 640), outputURL: url900x640)
         check("brain_page_definition_written", defOK && FileManager.default.fileExists(atPath: defURL.path))
         check("brain_page_png_written", FileManager.default.fileExists(atPath: mainBrainURL.path))
         check("brain_page_png_size_valid", ((try? Data(contentsOf: mainBrainURL))?.count ?? 0) > 10240)
@@ -734,7 +736,7 @@ func runTests() -> Int32 {
         let roleTables = descendants(brainController.view).compactMap { $0 as? NSTableView }.filter { $0.tableColumns.count == 1 }
         if let roleTable = roleTables.first, let sidebar = roleTable.enclosingScrollView?.superview {
             let roleButtons = descendants(sidebar).compactMap { $0 as? NSButton }
-            check("role_sidebar_contains_entities_only", roleButtons.isEmpty)
+            check("role_sidebar_has_list_actions", !roleButtons.isEmpty)
             check("new_draft_is_list_item", roleTable.numberOfRows == mockPayload.roles.count + 1)
             brainController.applyFixtureState(payload: mockPayload, role: mockRole)
             brainController.selectTab(index: 1)
