@@ -766,25 +766,88 @@ public final class ThemeSegmentedCell: NSSegmentedCell {
             divRect.fill()
         }
 
+        let segImage = image(forSegment: segment)
         let labelText = label(forSegment: segment) ?? ""
         let textColor = isSel ? NSColor.white : Theme.Colors.textPrimary
         let font = self.font ?? NSFont.systemFont(ofSize: 13, weight: .medium)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        let attrs: [NSAttributedString.Key: Any] = [
-            .foregroundColor: textColor,
-            .font: font,
-            .paragraphStyle: paragraph
-        ]
-        let attrString = NSAttributedString(string: labelText, attributes: attrs)
-        let textSize = attrString.size()
-        let textRect = NSRect(
-            x: frame.minX,
-            y: frame.minY + (frame.height - textSize.height) / 2,
-            width: frame.width,
-            height: textSize.height
-        )
-        attrString.draw(in: textRect)
+
+        let hasImage = (segImage != nil)
+        let hasText = !labelText.isEmpty
+
+        var textSize = CGSize.zero
+        var attrString: NSAttributedString?
+        if hasText {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = hasImage ? .left : .center
+            let attrs: [NSAttributedString.Key: Any] = [
+                .foregroundColor: textColor,
+                .font: font,
+                .paragraphStyle: paragraph
+            ]
+            let str = NSAttributedString(string: labelText, attributes: attrs)
+            attrString = str
+            textSize = str.size()
+        }
+
+        func renderImage(_ img: NSImage, in rect: NSRect) {
+            if img.isTemplate {
+                if let tinted = img.copy() as? NSImage {
+                    tinted.lockFocus()
+                    (isSel ? NSColor.white : Theme.Colors.textPrimary).set()
+                    NSRect(origin: .zero, size: tinted.size).fill(using: .sourceAtop)
+                    tinted.unlockFocus()
+                    tinted.isTemplate = false
+                    tinted.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
+                    return
+                }
+            }
+            img.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
+        }
+
+        if hasImage, let img = segImage {
+            let imgSize = img.size
+            let maxH = max(1.0, frame.height - 8.0)
+            let iconH = (imgSize.height > 0 && imgSize.height <= maxH) ? imgSize.height : min(16.0, maxH)
+            let scale = (imgSize.height > 0) ? (iconH / imgSize.height) : 1.0
+            let iconW = (imgSize.width > 0) ? (imgSize.width * scale) : iconH
+
+            if hasText, let str = attrString {
+                let spacing: CGFloat = 6.0
+                let totalWidth = iconW + spacing + textSize.width
+                let startX = frame.minX + max(0.0, (frame.width - totalWidth) / 2.0)
+                let iconRect = NSRect(
+                    x: startX,
+                    y: frame.minY + (frame.height - iconH) / 2.0,
+                    width: iconW,
+                    height: iconH
+                )
+                renderImage(img, in: iconRect)
+
+                let textRect = NSRect(
+                    x: startX + iconW + spacing,
+                    y: frame.minY + (frame.height - textSize.height) / 2.0,
+                    width: textSize.width,
+                    height: textSize.height
+                )
+                str.draw(in: textRect)
+            } else {
+                let iconRect = NSRect(
+                    x: frame.minX + (frame.width - iconW) / 2.0,
+                    y: frame.minY + (frame.height - iconH) / 2.0,
+                    width: iconW,
+                    height: iconH
+                )
+                renderImage(img, in: iconRect)
+            }
+        } else if hasText, let str = attrString {
+            let textRect = NSRect(
+                x: frame.minX,
+                y: frame.minY + (frame.height - textSize.height) / 2.0,
+                width: frame.width,
+                height: textSize.height
+            )
+            str.draw(in: textRect)
+        }
     }
 }
 
@@ -867,7 +930,14 @@ public enum ThemePageStyle {
         control.layer?.masksToBounds = true
         control.layer?.borderWidth = 1
         control.layer?.borderColor = Theme.Colors.cardBorder.cgColor
-        control.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        if let existing = control.constraints.first(where: { $0.firstAttribute == .height }) {
+            existing.constant = 28
+            existing.isActive = true
+        } else {
+            let h = control.heightAnchor.constraint(equalToConstant: 28)
+            h.identifier = "theme.segmented.height"
+            h.isActive = true
+        }
     }
 
     /// 卡片盒子统一：白底/12 圆角/1px 描边（内容请用 NSBox.setContent 装入）

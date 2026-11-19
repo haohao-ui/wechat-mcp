@@ -3941,6 +3941,139 @@ exit(testDarkAppearance())
     assert!(stdout.contains("THEME_TEXT_FIELD_DARK_OK"));
 }
 
+#[test]
+fn test_theme_style_segmented_dedup_constraints_and_preserves_icons() {
+    if !has_swiftc() {
+        eprintln!("swiftc not available, skipping test_theme_style_segmented_dedup_constraints_and_preserves_icons");
+        return;
+    }
+
+    let root = repo_root();
+    let temp = TempDir::new("theme_segmented_test");
+    let test_src = temp.path.join("main.swift");
+    let test_bin = temp.path.join("theme_segmented_bin");
+
+    let swift_code = r##"
+import Foundation
+import AppKit
+
+func testSegmented() -> Int32 {
+    let control = NSSegmentedControl(labels: ["Tab A", "Tab B"], trackingMode: .selectOne, target: nil, action: nil)
+    
+    // 设置带图标的分段
+    let dummyImage = NSImage(size: NSSize(width: 16, height: 16))
+    dummyImage.isTemplate = true
+    control.setImage(dummyImage, forSegment: 0)
+    
+    // 连续调用两次 styleSegmented
+    ThemePageStyle.styleSegmented(control)
+    ThemePageStyle.styleSegmented(control)
+    
+    let heightConstraints = control.constraints.filter { $0.firstAttribute == .height }
+    if heightConstraints.count != 1 {
+        fputs("Expected exactly 1 height constraint, got \(heightConstraints.count)\n", stderr)
+        return 1
+    }
+    if heightConstraints[0].constant != 28.0 {
+        fputs("Expected height constraint constant 28.0, got \(heightConstraints[0].constant)\n", stderr)
+        return 2
+    }
+    
+    // 验证带图标的分段在 cell 转换与多次调用后 image(forSegment:) 仍然存在
+    guard let retrievedImg = control.image(forSegment: 0) else {
+        fputs("Expected image for segment 0 to be preserved\n", stderr)
+        return 3
+    }
+    if retrievedImg.size.width != 16 || retrievedImg.size.height != 16 {
+        fputs("Expected image size 16x16, got \(retrievedImg.size)\n", stderr)
+        return 4
+    }
+
+    // 验证绘图逻辑（有图有文、仅图、仅文）在图形上下文中调用正常无异常
+    let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil,
+        pixelsWide: 200,
+        pixelsHigh: 28,
+        bitsPerSample: 8,
+        samplesPerPixel: 4,
+        hasAlpha: true,
+        isPlanar: false,
+        colorSpaceName: .deviceRGB,
+        bytesPerRow: 0,
+        bitsPerPixel: 0
+    )
+    if let rep = rep, let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = ctx
+        if let cell = control.cell as? ThemeSegmentedCell {
+            cell.drawSegment(0, inFrame: NSRect(x: 0, y: 0, width: 100, height: 28), with: control)
+            cell.drawSegment(1, inFrame: NSRect(x: 100, y: 0, width: 100, height: 28), with: control)
+        }
+        let iconOnlyControl = NSSegmentedControl(labels: [""], trackingMode: .selectOne, target: nil, action: nil)
+        iconOnlyControl.setImage(dummyImage, forSegment: 0)
+        ThemePageStyle.styleSegmented(iconOnlyControl)
+        if let iconCell = iconOnlyControl.cell as? ThemeSegmentedCell {
+            iconCell.drawSegment(0, inFrame: NSRect(x: 0, y: 0, width: 50, height: 28), with: iconOnlyControl)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+    }
+    
+    // 额外验证：如果外部控件已有自定义 height 约束（如 36），调用后 constant 会被收敛为 28 且不产生重复
+    let externalControl = NSSegmentedControl(labels: ["Left", "Right"], trackingMode: .selectOne, target: nil, action: nil)
+    let preExisting = externalControl.heightAnchor.constraint(equalToConstant: 36)
+    preExisting.isActive = true
+    ThemePageStyle.styleSegmented(externalControl)
+    
+    let extHeights = externalControl.constraints.filter { $0.firstAttribute == .height }
+    if extHeights.count != 1 {
+        fputs("Expected external control to maintain 1 height constraint, got \(extHeights.count)\n", stderr)
+        return 5
+    }
+    if extHeights[0].constant != 28.0 {
+        fputs("Expected updated constant 28.0, got \(extHeights[0].constant)\n", stderr)
+        return 6
+    }
+
+    print("THEME_SEGMENTED_OK")
+    return 0
+}
+
+exit(testSegmented())
+"##;
+
+    fs::write(&test_src, swift_code).expect("write test script");
+
+    let files = [
+        root.join("native/bootstrap/L10n.swift"),
+        root.join("native/bootstrap/Theme.swift"),
+        test_src,
+    ];
+
+    let mut cmd = Command::new("swiftc");
+    cmd.arg("-O");
+    for f in &files {
+        cmd.arg(f);
+    }
+    cmd.arg("-o").arg(&test_bin);
+    let comp = cmd.output().expect("compile swiftc test_bin");
+    assert!(
+        comp.status.success(),
+        "swiftc failed: {}",
+        String::from_utf8_lossy(&comp.stderr)
+    );
+
+    let run_res = Command::new(&test_bin).output().expect("run test_bin");
+    assert!(
+        run_res.status.success(),
+        "test_bin failed with exit code {:?}: {}",
+        run_res.status.code(),
+        String::from_utf8_lossy(&run_res.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&run_res.stdout);
+    assert!(stdout.contains("THEME_SEGMENTED_OK"));
+}
+
 /// 验收要求：联系人页在内容区宽 760 时，横幅、按钮行、表格、详情卡的 frame 都在内容区内（maxX ≤ 内容区宽度），名字随意用假数据。
 #[test]
 fn test_contacts_page_narrow_layout_within_760() {
