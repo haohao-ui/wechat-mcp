@@ -338,98 +338,210 @@ pub fn parse_manager_page(
     result
 }
 
-pub fn parse_group_headers(lines: &[OcrLine]) -> Vec<(String, u32, f64)> {
-    let mut headers = Vec::new();
-
-    for line in lines {
-        let trimmed = line.text.trim();
-        // 过滤展开箭头等前缀
-        let clean = trimmed.trim_start_matches(|c: char| {
-            c == '▶'
-                || c == '▼'
-                || c == '▷'
-                || c == '▽'
-                || c == '>'
-                || c == 'v'
-                || c == '^'
-                || c.is_whitespace()
-        });
-
-        // 分组标题必须与微信的分组名完全一致（只比较汉字：箭头各种字形、标点、空白、数量都去掉），
-        // 否则名字里带"联系人""群聊"的联系人行会被误当成分组。
-        // 中文界面只比较汉字；英文界面（微信切英文后分组名是 Official Accounts / Wecom
-        // Contacts / Contacts / Group Chats）需要保留 ASCII 并小写，再把空白与标点去掉。
-        let mut normalized = String::new();
-        let mut has_ascii_alpha = false;
-        for c in clean.chars() {
-            if ('\u{4e00}'..='\u{9fff}').contains(&c) {
-                normalized.push(c);
-            } else if c.is_ascii_alphanumeric() {
-                has_ascii_alpha = true;
-                normalized.push(c.to_ascii_lowercase());
-            }
+fn levenshtein(a: &[char], b: &[char]) -> usize {
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut curr = vec![0; b.len() + 1];
+    for (i, &ca) in a.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, &cb) in b.iter().enumerate() {
+            let cost = if ca == cb { 0 } else { 1 };
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
         }
-        let category = if has_ascii_alpha {
-            // 英文分组名可能被 OCR 截断（"Official Accounts and S..."），所以用前缀匹配；
-            // 顺序很重要：wecomcontacts 含 contacts，必须先判 work。
-            if normalized.starts_with("officialaccounts")
-                || normalized.starts_with("officialaccount")
-            {
-                Some("official")
-            } else if normalized.starts_with("wecomcontacts")
-                || normalized.starts_with("wecomcontact")
-                || normalized.starts_with("enterprisecontacts")
-            {
-                Some("work")
-            } else if normalized.starts_with("groupchats")
-                || normalized.starts_with("groupchat")
-                || normalized == "groups"
-                || normalized == "group"
-            {
-                Some("group")
-            } else if normalized == "contacts" || normalized == "contact" {
-                Some("personal")
-            } else {
-                None
-            }
-        } else {
-            match normalized.as_str() {
-                "公众号服务号" => Some("official"),
-                "企业微信联系人" => Some("work"),
-                "联系人" => Some("personal"),
-                "群聊" => Some("group"),
-                _ => None,
-            }
-        };
+        prev.clone_from_slice(&curr);
+    }
+    prev[b.len()]
+}
 
-        if let Some(cat) = category {
-            let mut count = None;
+/// 分组类别："new_friends" | "official" | "work" | "personal" | "group"
+pub fn group_title_category(text: &str) -> Option<&'static str> {
+    let mut cjk = String::new();
+    let mut ascii = String::new();
+    let mut has_ascii_alpha = false;
 
-            // 检查右侧同行 (y 容差 ±6.0, x > line.x) 是否有纯数字
-            for peer in lines {
-                if (peer.y - line.y).abs() <= 6.0 && peer.x > line.x {
-                    let peer_trim = peer.text.trim();
-                    if let Ok(c) = peer_trim.parse::<u32>() {
-                        count = Some(c);
-                        break;
-                    }
-                }
+    for c in text.chars() {
+        if ('\u{4e00}'..='\u{9fff}').contains(&c) {
+            cjk.push(c);
+        } else if c.is_ascii_alphanumeric() {
+            if c.is_ascii_alphabetic() {
+                has_ascii_alpha = true;
             }
-
-            // 如果同侧未找到，尝试从自身文本末尾提取数字 (如 "(33)" 或 " 33")
-            if count.is_none() {
-                if let Some(c) = parse_digits(clean).and_then(|n| u32::try_from(n).ok()) {
-                    count = Some(c);
-                }
-            }
-
-            let final_count = count.unwrap_or(0);
-            headers.push((cat.to_string(), final_count, line.y));
+            ascii.push(c.to_ascii_lowercase());
         }
     }
 
-    headers.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+    if has_ascii_alpha {
+        // 英文分组名可能被 OCR 截断（"Official Accounts and S..."），所以用前缀匹配；
+        // 顺序很重要：wecomcontacts 含 contacts，必须先判 work。
+        if ascii.starts_with("officialaccounts") || ascii.starts_with("officialaccount") {
+            Some("official")
+        } else if ascii.starts_with("wecomcontacts")
+            || ascii.starts_with("wecomcontact")
+            || ascii.starts_with("enterprisecontacts")
+        {
+            Some("work")
+        } else if ascii.starts_with("groupchats")
+            || ascii.starts_with("groupchat")
+            || ascii == "groups"
+            || ascii == "group"
+        {
+            Some("group")
+        } else if ascii == "contacts" || ascii == "contact" {
+            Some("personal")
+        } else {
+            None
+        }
+    } else {
+        let cjk_chars: Vec<char> = cjk.chars().collect();
+        if cjk_chars.is_empty() {
+            return None;
+        }
+
+        const CHINESE_CANDIDATES: &[(&str, &str)] = &[
+            ("新的朋友", "new_friends"),
+            ("公众号服务号", "official"),
+            ("企业微信联系人", "work"),
+            ("联系人", "personal"),
+            ("群聊", "group"),
+        ];
+
+        let mut best_match: Option<(&'static str, usize)> = None;
+        let mut tie = false;
+
+        for &(target, cat) in CHINESE_CANDIDATES {
+            let target_chars: Vec<char> = target.chars().collect();
+            let target_len = target_chars.len();
+            let dist = levenshtein(&cjk_chars, &target_chars);
+
+            // 词条长度 <=3（联系人、群聊）只接受距离 0；
+            // 长度 4–5（新的朋友）接受距离 <=1；
+            // 长度 >=6（公众号服务号、企业微信联系人）接受距离 <=2。
+            let acceptable = if target_len <= 3 {
+                dist == 0
+            } else if target_len <= 5 {
+                dist <= 1
+            } else {
+                dist <= 2
+            };
+
+            if acceptable {
+                match best_match {
+                    None => {
+                        best_match = Some((cat, dist));
+                        tie = false;
+                    }
+                    Some((_, best_dist)) => {
+                        if dist < best_dist {
+                            best_match = Some((cat, dist));
+                            tie = false;
+                        } else if dist == best_dist {
+                            tie = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        if tie {
+            None
+        } else {
+            best_match.map(|(cat, _)| cat)
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupHeader {
+    pub category: &'static str,
+    pub count: Option<u32>, // 同一行右侧（x>250、|dy|<=6）的纯数字，或标题文本末尾的数字；没有就是 None
+    pub x: f64,
+    pub y: f64, // 原样取 OcrLine.y（文字框上沿），不做换算
+}
+
+/// 一屏识别结果里的分组标题（含 new_friends），只认 x < 115 的行，按 y 升序
+pub fn find_group_headers(lines: &[OcrLine]) -> Vec<GroupHeader> {
+    let mut headers = Vec::new();
+
+    for line in lines {
+        if line.x >= 115.0 {
+            continue;
+        }
+
+        let cat = match group_title_category(&line.text) {
+            Some(cat) => cat,
+            None => continue,
+        };
+
+        let mut count = None;
+
+        // 检查右侧同行 (y 容差 ±6.0, x > 250.0) 是否有纯数字
+        for peer in lines {
+            if (peer.y - line.y).abs() <= 6.0 && peer.x > 250.0 {
+                let peer_trim = peer.text.trim();
+                if let Ok(c) = peer_trim.parse::<u32>() {
+                    count = Some(c);
+                    break;
+                }
+            }
+        }
+
+        // 如果同行右侧未找到，尝试从自身文本末尾提取数字 (如 "(33)" 或 " 33")
+        if count.is_none() {
+            let trimmed = line
+                .text
+                .trim()
+                .trim_end_matches(|c: char| c == ')' || c == '）' || c == ']' || c == '】');
+            let mut num_str = String::new();
+            for c in trimmed.chars().rev() {
+                if c.is_ascii_digit() {
+                    num_str.push(c);
+                } else {
+                    break;
+                }
+            }
+            if !num_str.is_empty() {
+                let s: String = num_str.chars().rev().collect();
+                if let Ok(c) = s.parse::<u32>() {
+                    count = Some(c);
+                }
+            }
+        }
+
+        headers.push(GroupHeader {
+            category: cat,
+            count,
+            x: line.x,
+            y: line.y,
+        });
+    }
+
+    headers.sort_by(|a, b| a.y.partial_cmp(&b.y).unwrap_or(std::cmp::Ordering::Equal));
     headers
+}
+
+/// 这一行是不是「通讯录管理」按钮（x >= 110 且 y < 90，汉字部分与「通讯录管理」编辑距离 <= 1）
+pub fn is_manager_button(line: &OcrLine) -> bool {
+    if line.x < 110.0 || line.y >= 90.0 {
+        return false;
+    }
+    let cjk_chars: Vec<char> = line
+        .text
+        .chars()
+        .filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c))
+        .collect();
+    if cjk_chars.is_empty() {
+        return false;
+    }
+    let target_chars: Vec<char> = "通讯录管理".chars().collect();
+    let dist = levenshtein(&cjk_chars, &target_chars);
+    dist <= 1
+}
+
+pub fn parse_group_headers(lines: &[OcrLine]) -> Vec<(String, u32, f64)> {
+    find_group_headers(lines)
+        .into_iter()
+        .filter(|h| h.category != "new_friends")
+        .map(|h| (h.category.to_string(), h.count.unwrap_or(0), h.y))
+        .collect()
 }
 
 #[cfg(test)]
@@ -693,5 +805,197 @@ mod tests {
         assert_eq!(headers[2].0, "personal");
         assert_eq!(headers[2].1, 22);
         assert!((headers[2].2 - 185.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn test_group_title_category_real_reads() {
+        // 真机收起与展开状态各种读法
+        assert_eq!(group_title_category("新的朋友"), Some("new_friends"));
+        assert_eq!(group_title_category("〉新的朋友"), Some("new_friends"));
+        assert_eq!(group_title_category("〉 公众号、服务号"), Some("official"));
+        assert_eq!(group_title_category(">公众号、服务号"), Some("official"));
+        assert_eq!(group_title_category("公众号、服务号"), Some("official"));
+        assert_eq!(group_title_category("〉企业微信联系人"), Some("work"));
+        assert_eq!(group_title_category("＞企业微信联系人"), Some("work"));
+        assert_eq!(group_title_category("企业微信联秋"), Some("work"));
+        assert_eq!(group_title_category("微信联系人"), Some("work"));
+        assert_eq!(group_title_category("〉联系人"), Some("personal"));
+        assert_eq!(group_title_category("♥联系人"), Some("personal"));
+        assert_eq!(group_title_category("联系人"), Some("personal"));
+        assert_eq!(group_title_category("群聊"), Some("group"));
+
+        // 英文界面
+        assert_eq!(
+            group_title_category("> Official Accounts and S..."),
+            Some("official")
+        );
+        assert_eq!(group_title_category("> Wecom Contacts"), Some("work"));
+        assert_eq!(group_title_category("> Contacts"), Some("personal"));
+        assert_eq!(group_title_category("> Group Chats"), Some("group"));
+    }
+
+    #[test]
+    fn test_group_title_category_rejects_lookalikes() {
+        let rejects = [
+            "联系人小王",
+            "张三联系人",
+            "群聊助手",
+            "企业微信",
+            "公众号",
+            "A",
+            "☆",
+            "TUMAI",
+            "我E",
+            "通讯录管理",
+            "",
+        ];
+        for s in rejects {
+            assert_eq!(group_title_category(s), None, "Should reject '{s}'");
+        }
+    }
+
+    #[test]
+    fn test_find_group_headers_collapsed_screen() {
+        let lines = vec![
+            line("2 通讯录管理", 130.0, 59.0, 90.0, 18.0),
+            line("〉新的朋友", 80.0, 114.0, 80.0, 18.0),
+            line("〉 公众号、服务号", 79.0, 149.0, 120.0, 18.0),
+            line("143", 268.0, 150.0, 25.0, 16.0),
+            line("〉企业微信联系人", 79.0, 186.0, 130.0, 18.0),
+            line("56", 271.0, 187.0, 20.0, 16.0),
+            line("〉联系人", 79.0, 221.0, 70.0, 18.0),
+            line("223", 265.0, 222.0, 25.0, 16.0),
+        ];
+
+        let headers = find_group_headers(&lines);
+        assert_eq!(headers.len(), 4);
+        assert_eq!(
+            headers[0],
+            GroupHeader {
+                category: "new_friends",
+                count: None,
+                x: 80.0,
+                y: 114.0,
+            }
+        );
+        assert_eq!(
+            headers[1],
+            GroupHeader {
+                category: "official",
+                count: Some(143),
+                x: 79.0,
+                y: 149.0,
+            }
+        );
+        assert_eq!(
+            headers[2],
+            GroupHeader {
+                category: "work",
+                count: Some(56),
+                x: 79.0,
+                y: 186.0,
+            }
+        );
+        assert_eq!(
+            headers[3],
+            GroupHeader {
+                category: "personal",
+                count: Some(223),
+                x: 79.0,
+                y: 221.0,
+            }
+        );
+    }
+
+    #[test]
+    fn test_find_group_headers_sticky_and_expanded() {
+        // 吸顶屏
+        let sticky_lines = vec![
+            line("联系人", 93.0, 62.0, 60.0, 18.0),
+            line("223", 265.0, 65.0, 25.0, 16.0),
+            line("张三", 133.0, 100.0, 50.0, 18.0),
+            line("李四", 133.0, 130.0, 50.0, 18.0),
+            line("B", 96.0, 160.0, 15.0, 18.0),
+        ];
+        let headers = find_group_headers(&sticky_lines);
+        assert_eq!(
+            headers,
+            vec![GroupHeader {
+                category: "personal",
+                count: Some(223),
+                x: 93.0,
+                y: 62.0,
+            }]
+        );
+
+        // 展开企业微信屏
+        let expanded_lines = vec![
+            line("企业微信联秋", 93.0, 184.0, 130.0, 18.0),
+            line("56", 271.0, 188.0, 20.0, 16.0),
+            line("王五@某某科技", 133.0, 220.0, 100.0, 18.0),
+        ];
+        let headers = find_group_headers(&expanded_lines);
+        assert_eq!(
+            headers,
+            vec![GroupHeader {
+                category: "work",
+                count: Some(56),
+                x: 93.0,
+                y: 184.0,
+            }]
+        );
+    }
+
+    #[test]
+    fn test_find_group_headers_ignores_names_column() {
+        let lines = vec![
+            line("联系人", 133.0, 100.0, 60.0, 18.0),
+            line("企业微信联系人", 135.0, 140.0, 120.0, 18.0),
+        ];
+        let headers = find_group_headers(&lines);
+        assert!(headers.is_empty(), "Should ignore headers at x >= 115");
+    }
+
+    #[test]
+    fn test_is_manager_button_variants() {
+        assert!(is_manager_button(&line(
+            "2 通讯录管理",
+            131.0,
+            59.0,
+            90.0,
+            18.0
+        )));
+        assert!(is_manager_button(&line(
+            "O9 通讯录管理",
+            131.0,
+            59.0,
+            90.0,
+            18.0
+        )));
+        assert!(is_manager_button(&line(
+            "8通讯录管理",
+            131.0,
+            59.0,
+            90.0,
+            18.0
+        )));
+
+        // x < 110.0 为假
+        assert!(!is_manager_button(&line(
+            "2 通讯录管理",
+            79.0,
+            59.0,
+            90.0,
+            18.0
+        )));
+
+        // y >= 90.0 为假
+        assert!(!is_manager_button(&line(
+            "2 通讯录管理",
+            131.0,
+            300.0,
+            90.0,
+            18.0
+        )));
     }
 }
