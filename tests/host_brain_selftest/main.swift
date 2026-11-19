@@ -415,6 +415,11 @@ func runTests() -> Int32 {
         check("isolated_ui_view_loaded", view.subviews.count > 0)
         check("isolated_ui_view_size", view.frame.width == 720 && view.frame.height == 760)
         check("isolated_ui_table_configured", brainController.numberOfRows(in: NSTableView()) == 0)
+
+        let samplePayload = BrainListPayload(generation: 1, executionMode: "managed", roles: [], active: nil, draft: nil, modelSummary: nil, accountId: "test_acct_888")
+        brainController.updateUIWithListForTest(samplePayload)
+        check("account_label_contains_configured_account", brainController.accountLabel.stringValue.contains("配置账号"), "Expected 配置账号 but got: \(brainController.accountLabel.stringValue)")
+        check("account_label_not_contains_current_account", !brainController.accountLabel.stringValue.contains("当前账号"), "Must not contain 当前账号")
     }
 
     // 12. Offscreen Opaque PNG Rendering & Visual Layout Checks with Rich Synthetic Fixtures

@@ -973,28 +973,16 @@ public struct BrainPageLogic {
         return try decoder.decode(BrainPreviewResult.self, from: data)
     }
 
-    /// 人话版本号展示转换：如 rev_1 -> 第 1 版草稿 / 第 1 版
+    /// 人话版本号展示转换：如 rev_1 -> 第 1 版草稿 / 第 1 版，取不到序号时显示「草稿」/「运行中版本」，绝不露出 rev_ 原值
     public static func humanFriendlyRevision(_ rev: String?, isDraft: Bool = false) -> String {
         guard let r = rev, !r.isEmpty else {
             return isDraft ? L10n.t(.brainRoleStateUnsavedDraft) : L10n.t(.brainStatusNotActive)
         }
-        var numPart = ""
-        if r.hasPrefix("rev_") {
-            let stripped = String(r.dropFirst(4))
-            if stripped.hasPrefix("v") {
-                numPart = String(stripped.dropFirst())
-            } else {
-                numPart = stripped
-            }
-        } else if r.hasPrefix("rev") {
-            numPart = String(r.dropFirst(3))
-        } else if r.hasPrefix("v") {
-            numPart = String(r.dropFirst(1))
-        }
-        if let n = Int(numPart) {
+        let digits = r.filter { $0.isNumber }
+        if let n = Int(digits), n > 0 {
             return isDraft ? L10n.t(.brainVersionDraftHumanFmt, String(n)) : L10n.t(.brainVersionActiveHumanFmt, String(n))
         }
-        return isDraft ? L10n.t(.brainVersionDraftHumanFmt, r) : L10n.t(.brainVersionActiveHumanFmt, r)
+        return isDraft ? L10n.t(.brainRoleStateUnsavedDraft) : L10n.t(.brainStatusActive)
     }
 
     // MARK: - 历史版本（issue-2）
@@ -1539,6 +1527,176 @@ final class RoleRowView: NSTableRowView {
     }
 }
 
+/// 客服角色页专用高保真主按钮（白字绿底圆角 8，自绘兜底保证 cacheDisplay 截屏与窗口渲染一致）
+public final class BrainPrimaryButton: NSButton {
+    public override var isEnabled: Bool {
+        didSet { updateAppearance() }
+    }
+
+    public override var title: String {
+        didSet { updateAppearance() }
+    }
+
+    public init(title: String, target: AnyObject? = nil, action: Selector? = nil) {
+        super.init(frame: .zero)
+        self.target = target
+        self.action = action
+        self.title = title
+        setup()
+    }
+
+    public required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        setup()
+    }
+
+    private func setup() {
+        wantsLayer = true
+        isBordered = false
+        bezelStyle = .regularSquare
+        setButtonType(.momentaryPushIn)
+        focusRingType = .none
+        updateAppearance()
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        let bg = isEnabled ? Theme.Colors.primaryButtonDefault : Theme.Colors.primaryButtonDisabledBg
+        bg.setFill()
+        path.fill()
+
+        let textColor = isEnabled ? Theme.Colors.primaryButtonText : Theme.Colors.primaryButtonDisabledText
+        let p = NSMutableParagraphStyle()
+        p.alignment = .center
+        let attr = NSAttributedString(string: title, attributes: [
+            .foregroundColor: textColor,
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+            .paragraphStyle: p
+        ])
+        let size = attr.size()
+        let rect = NSRect(x: 0, y: (bounds.height - size.height) / 2, width: bounds.width, height: size.height)
+        attr.draw(in: rect)
+    }
+
+    private func updateAppearance() {
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.masksToBounds = true
+        layer?.backgroundColor = isEnabled ? Theme.Colors.primaryButtonDefault.cgColor : Theme.Colors.primaryButtonDisabledBg.cgColor
+        let textColor = isEnabled ? Theme.Colors.primaryButtonText : Theme.Colors.primaryButtonDisabledText
+        let p = NSMutableParagraphStyle()
+        p.alignment = .center
+        attributedTitle = NSAttributedString(string: title, attributes: [
+            .foregroundColor: textColor,
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+            .paragraphStyle: p
+        ])
+        needsDisplay = true
+    }
+
+    public override var intrinsicContentSize: NSSize {
+        let base = super.intrinsicContentSize
+        return NSSize(width: max(base.width + 24, 76), height: 32)
+    }
+}
+
+/// 客服角色页专用高保真次要按钮（白底描边圆角 8，危险操作红字，自绘兜底保证 cacheDisplay 截屏与窗口渲染一致）
+public final class BrainSecondaryButton: NSButton {
+    public var isDestructive: Bool = false {
+        didSet { updateAppearance() }
+    }
+
+    public override var isEnabled: Bool {
+        didSet { updateAppearance() }
+    }
+
+    public override var title: String {
+        didSet { updateAppearance() }
+    }
+
+    public init(title: String, target: AnyObject? = nil, action: Selector? = nil, isDestructive: Bool = false) {
+        self.isDestructive = isDestructive
+        super.init(frame: .zero)
+        self.target = target
+        self.action = action
+        self.title = title
+        setup()
+    }
+
+    public required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        setup()
+    }
+
+    private func setup() {
+        wantsLayer = true
+        isBordered = false
+        bezelStyle = .regularSquare
+        setButtonType(.momentaryPushIn)
+        focusRingType = .none
+        updateAppearance()
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        Theme.Colors.cardBackground.setFill()
+        path.fill()
+        Theme.Colors.cardBorder.setStroke()
+        path.lineWidth = 1
+        path.stroke()
+
+        let textColor: NSColor
+        if isDestructive {
+            textColor = Theme.Colors.inputErrorText
+        } else if !isEnabled {
+            textColor = Theme.Colors.inputDisabledText
+        } else {
+            textColor = Theme.Colors.textPrimary
+        }
+
+        let p = NSMutableParagraphStyle()
+        p.alignment = .center
+        let attr = NSAttributedString(string: title, attributes: [
+            .foregroundColor: textColor,
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+            .paragraphStyle: p
+        ])
+        let size = attr.size()
+        let rect = NSRect(x: 0, y: (bounds.height - size.height) / 2, width: bounds.width, height: size.height)
+        attr.draw(in: rect)
+    }
+
+    private func updateAppearance() {
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.borderWidth = 1
+        layer?.masksToBounds = true
+        layer?.backgroundColor = Theme.Colors.cardBackground.cgColor
+        layer?.borderColor = Theme.Colors.cardBorder.cgColor
+        let textColor: NSColor
+        if isDestructive {
+            textColor = Theme.Colors.inputErrorText
+        } else if !isEnabled {
+            textColor = Theme.Colors.inputDisabledText
+        } else {
+            textColor = Theme.Colors.textPrimary
+        }
+        let p = NSMutableParagraphStyle()
+        p.alignment = .center
+        attributedTitle = NSAttributedString(string: title, attributes: [
+            .foregroundColor: textColor,
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+            .paragraphStyle: p
+        ])
+        needsDisplay = true
+    }
+
+    public override var intrinsicContentSize: NSSize {
+        let base = super.intrinsicContentSize
+        return NSSize(width: max(base.width + 24, 76), height: 32)
+    }
+}
+
 // MARK: - BrainPageController (AppKit View Controller)
 
 public final class BrainPageController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSTextViewDelegate {
@@ -1560,17 +1718,24 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
     private let rightContainer = NSView()
 
     // UI - Header Area
-    private let accountLabel = NSTextField(labelWithString: L10n.t(.brainCurrentAccountNone))
+    public let accountLabel = NSTextField(labelWithString: L10n.t(.brainCurrentAccountNone))
     private let modeLabel = NSTextField(labelWithString: L10n.t(.brainReplyModeLoading))
-    private let toMcpButton = NSButton(title: L10n.t(.brainBtnModelAndConn), target: nil, action: nil)
+    private let toMcpButton = BrainSecondaryButton(title: L10n.t(.brainBtnModelAndConn))
     private let statusMessageLabel = NSTextField(wrappingLabelWithString: "")
     private let loadErrorLabel = NSTextField(wrappingLabelWithString: "")
 
     // UI - Role Management Buttons
-    private let newRoleButton = NSButton(title: L10n.t(.brainBtnNewRole), target: nil, action: nil)
-    private let useAsDefaultButton = NSButton(title: L10n.t(.brainBtnSetDefaultRole), target: nil, action: nil)
-    private let copyRoleButton = NSButton(title: L10n.t(.brainActionCopyRole), target: nil, action: nil)
-    private let archiveRoleButton = NSButton(title: L10n.t(.brainBtnDeleteRole), target: nil, action: nil)
+    private let newRoleButton = BrainPrimaryButton(title: L10n.t(.brainBtnNewRole))
+    private let useAsDefaultButton = BrainSecondaryButton(title: L10n.t(.brainBtnSetDefaultRole))
+    private let copyRoleButton = BrainSecondaryButton(title: L10n.t(.brainActionCopyRole))
+    private let archiveRoleButton = BrainSecondaryButton(title: L10n.t(.brainBtnDeleteRole), isDestructive: true)
+    private let saveDraftButton = BrainPrimaryButton(title: L10n.t(.brainBtnSaveDraft))
+    private let activateButton = BrainSecondaryButton(title: L10n.t(.brainActionActivateConfig))
+    private let rollbackButton = BrainSecondaryButton(title: L10n.t(.brainBtnRollbackConfig))
+
+    // UI - 底部运行状态胶囊
+    private let bottomActiveStatusPill = NSView()
+    private let bottomActiveStatusLabel = NSTextField(labelWithString: "")
 
     // UI - Tab Segment
     private let sectionSegment = NSSegmentedControl(labels: [L10n.t(.brainPageTabRoleDefinition), L10n.t(.brainPageTabKnowledge), L10n.t(.brainPageTabTemplates), L10n.t(.brainPageTabBindings), L10n.t(.brainPageTabHistory), L10n.t(.brainPageTabPreview)], trackingMode: .selectOne, target: nil, action: nil)
@@ -1594,10 +1759,10 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
     private let historyDetailNoticeLabel = NSTextField(wrappingLabelWithString: "")
     private let diffVerAPopup = NSPopUpButton()
     private let diffVerBPopup = NSPopUpButton()
-    private let runDiffButton = NSButton(title: L10n.t(.brainBtnDiff), target: nil, action: nil)
+    private let runDiffButton = BrainSecondaryButton(title: L10n.t(.brainBtnDiff))
     private let diffTextView = NSTextView()
     private let rollbackPicker = NSPopUpButton()
-    private let rollbackToVersionButton = NSButton(title: L10n.t(.brainBtnRollbackSelected), target: nil, action: nil)
+    private let rollbackToVersionButton = BrainSecondaryButton(title: L10n.t(.brainBtnRollbackSelected), isDestructive: true)
 
     // 试一试（issue-2）状态与控件
     private let tryItModelStatusLabel = NSTextField(wrappingLabelWithString: L10n.t(.uiBrain045))
@@ -1613,7 +1778,7 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
     private let knowledgeTitleField = NSTextField()
     private let knowledgeSourceField = NSTextField()
     private let knowledgeContentField = NSTextView()
-    private let importKnowledgeButton = NSButton(title: L10n.t(.brainBtnImportKnowledge), target: nil, action: nil)
+    private let importKnowledgeButton = BrainSecondaryButton(title: L10n.t(.brainBtnImportKnowledge))
     private let knowledgeRefsSummaryLabel = NSTextField(wrappingLabelWithString: L10n.t(.brainKnowledgeNone))
 
     // Form Inputs - Templates
@@ -1649,60 +1814,69 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
     public func updateDraftBindingsForTest(_ draft: BrainBindingSet) {
         self.currentDraftBindings = draft
     }
+    public func updateUIWithListForTest(_ payload: BrainListPayload) {
+        updateUIWithList(payload)
+    }
 
     private let defaultRolePopup = NSPopUpButton()
     private let overridesSummaryLabel = NSTextField(wrappingLabelWithString: L10n.t(.brainNoOverrides))
     private let overridesTableView = NSTableView()
     private let overrideContactPopup = NSPopUpButton()
     private let overrideRolePopup = NSPopUpButton()
-    private let addOverrideButton = NSButton(title: L10n.t(.brainAddOverride), target: nil, action: nil)
-    private let updateOverrideButton = NSButton(title: L10n.t(.brainBtnUpdateOverride), target: nil, action: nil)
-    private let deleteOverrideButton = NSButton(title: L10n.t(.brainBtnDeleteOverride), target: nil, action: nil)
-    private let saveBindingsDraftButton = NSButton(title: L10n.t(.brainBtnSaveBindingsDraft), target: nil, action: nil)
+    private let addOverrideButton = BrainSecondaryButton(title: L10n.t(.brainAddOverride))
+    private let updateOverrideButton = BrainSecondaryButton(title: L10n.t(.brainBtnUpdateOverride))
+    private let deleteOverrideButton = BrainSecondaryButton(title: L10n.t(.brainBtnDeleteOverride), isDestructive: true)
+    private let saveBindingsDraftButton = BrainPrimaryButton(title: L10n.t(.brainBtnSaveBindingsDraft))
     private let bindingsStatusLabel = NSTextField(wrappingLabelWithString: "")
     private let defaultRoleHintLabel = NSTextField(wrappingLabelWithString: "")
     private let overridesEmptyLabel = NSTextField(wrappingLabelWithString: "")
 
     // Button and UI Styling Helpers
+    private func setupBottomActiveStatusPill() {
+        bottomActiveStatusPill.wantsLayer = true
+        bottomActiveStatusPill.layer?.cornerRadius = 4
+        bottomActiveStatusPill.layer?.masksToBounds = true
+        bottomActiveStatusLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        bottomActiveStatusLabel.isBezeled = false
+        bottomActiveStatusLabel.drawsBackground = false
+        bottomActiveStatusLabel.isEditable = false
+        bottomActiveStatusLabel.translatesAutoresizingMaskIntoConstraints = false
+        bottomActiveStatusPill.addSubview(bottomActiveStatusLabel)
+        NSLayoutConstraint.activate([
+            bottomActiveStatusLabel.leadingAnchor.constraint(equalTo: bottomActiveStatusPill.leadingAnchor, constant: 6),
+            bottomActiveStatusLabel.trailingAnchor.constraint(equalTo: bottomActiveStatusPill.trailingAnchor, constant: -6),
+            bottomActiveStatusLabel.topAnchor.constraint(equalTo: bottomActiveStatusPill.topAnchor, constant: 2),
+            bottomActiveStatusLabel.bottomAnchor.constraint(equalTo: bottomActiveStatusPill.bottomAnchor, constant: -2)
+        ])
+    }
+
+    private func updateBottomStatusPill(text: String, isActive: Bool) {
+        bottomActiveStatusLabel.stringValue = text
+        bottomActiveStatusPill.wantsLayer = true
+        bottomActiveStatusPill.layer?.cornerRadius = 4
+        bottomActiveStatusPill.layer?.masksToBounds = true
+        if isActive {
+            bottomActiveStatusPill.layer?.backgroundColor = Theme.Colors.brandLight.cgColor
+            bottomActiveStatusLabel.textColor = Theme.Colors.statusNormalText
+        } else {
+            bottomActiveStatusPill.layer?.backgroundColor = Theme.Colors.statusInactiveBg.cgColor
+            bottomActiveStatusLabel.textColor = Theme.Colors.statusInactiveText
+        }
+    }
+
     private func configurePrimaryButton(_ button: NSButton, title: String, action: Selector?) {
         button.title = title
         button.target = self
         button.action = action
-        button.bezelStyle = .regularSquare
-        button.isBordered = false
-        button.wantsLayer = true
-        button.layer?.backgroundColor = Theme.Colors.primaryButtonDefault.cgColor
-        button.layer?.cornerRadius = 8
-        button.layer?.masksToBounds = true
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        button.attributedTitle = NSAttributedString(string: title, attributes: [
-            .foregroundColor: Theme.Colors.primaryButtonText,
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-            .paragraphStyle: paragraph
-        ])
     }
 
     private func configureSecondaryButton(_ button: NSButton, title: String, action: Selector?, isDestructive: Bool = false) {
         button.title = title
         button.target = self
         button.action = action
-        button.bezelStyle = .regularSquare
-        button.isBordered = false
-        button.wantsLayer = true
-        button.layer?.backgroundColor = Theme.Colors.cardBackground.cgColor
-        button.layer?.borderColor = Theme.Colors.cardBorder.cgColor
-        button.layer?.borderWidth = 1
-        button.layer?.cornerRadius = 8
-        button.layer?.masksToBounds = true
-        let textColor = isDestructive ? Theme.Colors.inputErrorText : Theme.Colors.textPrimary
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        button.attributedTitle = NSAttributedString(string: title, attributes: [
-            .foregroundColor: textColor,
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-            .paragraphStyle: paragraph
-        ])
+        if let sec = button as? BrainSecondaryButton {
+            sec.isDestructive = isDestructive
+        }
     }
 
     private func makeRolePill(text: String, bg: NSColor, fg: NSColor) -> NSView {
@@ -1731,15 +1905,12 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
     }
 
     // Form Inputs - Version & Action
-    private let saveDraftButton = NSButton(title: L10n.t(.brainBtnSaveDraft), target: nil, action: nil)
-    private let activateButton = NSButton(title: L10n.t(.brainActionActivateConfig), target: nil, action: nil)
-    private let rollbackButton = NSButton(title: L10n.t(.brainBtnRollbackConfig), target: nil, action: nil)
     private let revisionStatusLabel = NSTextField(wrappingLabelWithString: L10n.t(.brainDraftRunningStatusPlaceholder))
 
     // Form Inputs - Preview
     private let previewInputField = NSTextField()
     private let previewChatKindPopup = NSPopUpButton()
-    private let runPreviewButton = NSButton(title: L10n.t(.brainAssemblePreview), target: nil, action: nil)
+    private let runPreviewButton = BrainPrimaryButton(title: L10n.t(.brainAssemblePreview))
     private let previewResultTextView = NSTextView()
 
     public init(context: StatusPanelController, client: BrainClient? = nil) {
@@ -1875,7 +2046,7 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
         let headerStack = NSStackView()
         headerStack.orientation = .vertical
         headerStack.alignment = .leading
-        headerStack.spacing = 8
+        headerStack.spacing = 6
 
         accountLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
         accountLabel.textColor = Theme.Colors.textPrimary
@@ -1897,9 +2068,11 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
         statusMessageLabel.font = NSFont.systemFont(ofSize: 11)
         loadErrorLabel.font = NSFont.systemFont(ofSize: 11)
         loadErrorLabel.textColor = .systemRed
+        statusMessageLabel.isHidden = true
+        loadErrorLabel.isHidden = true
         headerStack.addArrangedSubview(statusMessageLabel)
         headerStack.addArrangedSubview(loadErrorLabel)
-        headerBox.setContent(headerStack, inset: 12)
+        headerBox.setContent(headerStack, inset: 10)
 
         // Section Segment 统一使用 ThemePageStyle.styleSegmented
         ThemePageStyle.styleSegmented(sectionSegment)
@@ -1921,8 +2094,16 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
         bottomStack.spacing = 8
 
         revisionStatusLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        revisionStatusLabel.textColor = Theme.Colors.textPrimary
         revisionStatusLabel.maximumNumberOfLines = 0
         revisionStatusLabel.lineBreakMode = .byWordWrapping
+
+        setupBottomActiveStatusPill()
+
+        let statusRow = NSStackView(views: [revisionStatusLabel, bottomActiveStatusPill])
+        statusRow.orientation = .horizontal
+        statusRow.spacing = 8
+        statusRow.alignment = .centerY
 
         configurePrimaryButton(saveDraftButton, title: L10n.t(.brainBtnSaveDraft), action: #selector(handleSaveDraft))
         saveDraftButton.keyEquivalent = "s"
@@ -1938,10 +2119,10 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
             activateButton
         ])
         actionRow.orientation = .horizontal
-        actionRow.spacing = 10
+        actionRow.spacing = 8
         actionRow.alignment = .centerY
 
-        bottomStack.addArrangedSubview(revisionStatusLabel)
+        bottomStack.addArrangedSubview(statusRow)
         bottomStack.addArrangedSubview(actionRow)
         bottomBar.setContent(bottomStack, inset: 12)
 
@@ -1954,7 +2135,7 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
         sectionSegment.translatesAutoresizingMaskIntoConstraints = false
         bottomBar.translatesAutoresizingMaskIntoConstraints = false
 
-        // 左右对齐与版面撑满（最大宽度 960 居左，卡片左右对齐）
+        // 左右对齐与版面撑满（最大宽度 960 居左，卡片左右对齐，卡片间距 16）
         NSLayoutConstraint.activate([
             headerBox.topAnchor.constraint(equalTo: parent.topAnchor, constant: 10),
             headerBox.leadingAnchor.constraint(equalTo: parent.leadingAnchor, constant: 6),
@@ -1962,9 +2143,9 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
 
             sectionSegment.topAnchor.constraint(equalTo: headerBox.bottomAnchor, constant: 10),
             sectionSegment.leadingAnchor.constraint(equalTo: parent.leadingAnchor, constant: 6),
-            sectionSegment.heightAnchor.constraint(equalToConstant: 32),
+            sectionSegment.heightAnchor.constraint(equalToConstant: 28),
 
-            tabContainer.topAnchor.constraint(equalTo: sectionSegment.bottomAnchor, constant: 10),
+            tabContainer.topAnchor.constraint(equalTo: sectionSegment.bottomAnchor, constant: 6),
             tabContainer.leadingAnchor.constraint(equalTo: parent.leadingAnchor, constant: 6),
             tabContainer.trailingAnchor.constraint(equalTo: parent.trailingAnchor, constant: -14),
             tabContainer.bottomAnchor.constraint(equalTo: bottomBar.topAnchor, constant: -10),
@@ -1972,6 +2153,10 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
             bottomBar.leadingAnchor.constraint(equalTo: parent.leadingAnchor, constant: 6),
             bottomBar.trailingAnchor.constraint(equalTo: parent.trailingAnchor, constant: -14),
             bottomBar.bottomAnchor.constraint(equalTo: parent.bottomAnchor, constant: -12),
+
+            saveDraftButton.heightAnchor.constraint(equalToConstant: 32),
+            useAsDefaultButton.heightAnchor.constraint(equalToConstant: 32),
+            activateButton.heightAnchor.constraint(equalToConstant: 32),
 
             parent.widthAnchor.constraint(lessThanOrEqualToConstant: 960)
         ])
@@ -2708,7 +2893,7 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
         rollbackPicker.removeAllItems()
 
         for version in historyVersions {
-            var title = version.revisionId
+            var title = BrainPageLogic.humanFriendlyRevision(version.revisionId, isDraft: version.isDraft == true)
             if version.isActive == true { title += L10n.t(.brainVerRunningSuffix) }
             if version.isDraft == true { title += L10n.t(.brainVerDraftSuffix) }
             diffVerAPopup.addItem(withTitle: title)
@@ -2734,7 +2919,7 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
     }
 
     private func updateUIWithList(_ payload: BrainListPayload) {
-        accountLabel.stringValue = L10n.t(.uiResidualAccountFmt, String(describing: payload.accountId ?? L10n.t(.uiResidualUnknown)))
+        accountLabel.stringValue = L10n.t(.brainCurrentAccountFmt, String(describing: payload.accountId ?? L10n.t(.uiResidualUnknown)))
         if let summary = payload.modelSummary {
             modeLabel.stringValue = L10n.t(.uiResidualReplyModeFmt, summary.mode == "builtin" ? L10n.t(.uiResidualBuiltinBrain) : summary.mode)
             updateTryItModelStatus(mode: summary.mode)
@@ -3236,8 +3421,14 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
         unreadableTypeField.stringValue = (role.templates.unreadable["unsupported_type"] ?? nil) ?? ""
         unreadableLargeField.stringValue = (role.templates.unreadable["too_large"] ?? nil) ?? ""
 
-        let activeRev = entry.activeRevisionId ?? L10n.t(.tagOff)
-        revisionStatusLabel.stringValue = L10n.t(.uiBrain075, String(describing: role.name), String(describing: role.revisionId), String(describing: activeRev))
+        let draftVer = BrainPageLogic.humanFriendlyRevision(role.revisionId, isDraft: true)
+        revisionStatusLabel.stringValue = "\(role.name) · \(draftVer)"
+        if let activeRev = entry.activeRevisionId, !activeRev.isEmpty {
+            let activeVer = BrainPageLogic.humanFriendlyRevision(activeRev, isDraft: false)
+            updateBottomStatusPill(text: "\(L10n.t(.brainStatusActive)) · \(activeVer)", isActive: true)
+        } else {
+            updateBottomStatusPill(text: L10n.t(.brainStatusNotActive), isActive: false)
+        }
         archiveRoleButton.isEnabled = BrainPageLogic.canArchiveRole(entry)
 
         if role.knowledgeRefs.isEmpty {
@@ -3429,6 +3620,7 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
         }
         personaField.string = ""
         revisionStatusLabel.stringValue = L10n.t(.brainPleaseSelectRolePrompt)
+        updateBottomStatusPill(text: L10n.t(.brainStatusNotActive), isActive: false)
         archiveRoleButton.isEnabled = false
         roleTable.deselectAll(nil)
         roleTable.reloadData()
@@ -3522,7 +3714,8 @@ public final class BrainPageController: NSViewController, NSTableViewDataSource,
                     self.preferredRoleId = role.roleId
                     self.listPayload = verified
                     self.updateUIWithList(verified)
-                    self.statusMessageLabel.stringValue = L10n.t(.uiBrain077, String(describing: role.name), String(describing: role.revisionId))
+                    let friendlyRev = BrainPageLogic.humanFriendlyRevision(role.revisionId, isDraft: false)
+                    self.statusMessageLabel.stringValue = L10n.t(.uiBrain077, String(describing: role.name), friendlyRev)
                 }
             } catch {
                 DispatchQueue.main.async {
