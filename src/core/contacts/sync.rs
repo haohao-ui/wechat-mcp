@@ -8,7 +8,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tracing::info;
 
-use crate::core::contacts::parse::{OcrLine, parse_group_headers, parse_profile};
+#[cfg(test)]
+use crate::core::contacts::parse::group_title_category;
+use crate::core::contacts::parse::{
+    GroupHeader, OcrLine, find_group_headers, is_manager_button, parse_profile,
+};
 use crate::core::history::store::{HistoryStore, ProfileInput, UpsertOutcome};
 use crate::core::scheduler::CoordinatorCapture;
 use crate::core::state::write_private;
@@ -129,83 +133,109 @@ async fn call_resilient(
     }
 }
 
-/// 把所有展开的分组收起，让各分组标题都回到列表顶部一屏（实机：遗留的展开分组会把后面的标题挤出屏幕、
-/// 还会让上一个分组一路滚进下一个分组，把别的分组的人记错分类）。
-/// 判断展开：标题右侧没有人数，并且标题正下方紧跟着字母索引或联系人行。
-async fn collapse_all_groups(
+/// 屏幕签名：每行 (text.trim(), y.round() as i64) 排序后的列表。
+fn screen_signature(lines: &[OcrLine]) -> Vec<(&str, i64)> {
+    let mut sig: Vec<(&str, i64)> = lines
+        .iter()
+        .map(|l| (l.text.trim(), l.y.round() as i64))
+        .collect();
+    sig.sort();
+    sig
+}
+
+/// 分组是否展开：看标题下方 (h.y+15, min(h.y+110, 下一个标题.y-5)) 区间内，
+/// 有没有既不是标题（find_group_headers 认出的行）、也不是人数（x>250 的纯数字）、
+/// 也不是 is_manager_button 的行。不能看箭头、x 或人数（真机上都不可靠）。
+fn group_expanded(lines: &[OcrLine], h: &GroupHeader, headers: &[GroupHeader]) -> bool {
+    let next_header_y = headers
+        .iter()
+        .filter(|other| other.y > h.y + 5.0)
+        .map(|other| other.y)
+        .fold(f64::INFINITY, f64::min);
+    let upper = (h.y + 110.0).min(next_header_y - 5.0);
+    lines.iter().any(|l| {
+        l.y > h.y + 15.0
+            && l.y < upper
+            && !headers
+                .iter()
+                .any(|gh| (gh.y - l.y).abs() < 2.0 && (gh.x - l.x).abs() < 2.0)
+            && !(l.x > 250.0 && l.text.trim().chars().all(|c| c.is_ascii_digit()))
+            && !is_manager_button(l)
+    })
+}
+
+/// 切换展开/收起点击：点后状态可能已变，不盲目重试，遇到未知中断重新读屏
+async fn toggle_click(capture: &mut dyn CoordinatorCapture, y: f64) -> Result<()> {
+    if let Err(e) = capture
+        .call("contacts_click_list", json!({"x": 180.0, "y": y}))
+        .await
+    {
+        let msg = format!("{e:#}");
+        if !click_outcome_unknown(&msg) {
+            return Err(e);
+        }
+        info!(
+            op = "contacts_click_list",
+            code = worker_code(&msg).as_str(),
+            "contacts_sync_toggle_outcome_unknown"
+        );
+    }
+    Ok(())
+}
+
+/// 把所有展开的分组收起，并将列表可靠复位到顶部。
+/// 能够处理：吸顶标题（点击收起并跳顶）、展开后读错的标题、展开的新的朋友、偶发读错的通讯录管理。
+async fn reset_list_to_top(
     capture: &mut dyn CoordinatorCapture,
     budget: &mut RetryBudget,
 ) -> Result<Vec<OcrLine>> {
-    let mut lines: Vec<OcrLine> = Vec::new();
-    for _ in 0..5 {
-        let _ = call_resilient(
+    const MAX_ROUNDS: usize = 12;
+    for _ in 0..MAX_ROUNDS {
+        let v = call_resilient(capture, budget, "contacts_headers", json!({})).await?;
+        let lines = lines_of(&v);
+        let headers = find_group_headers(&lines);
+
+        if lines.iter().any(is_manager_button) {
+            // 在顶部
+            if let Some(h) = headers.iter().find(|h| group_expanded(&lines, h, &headers)) {
+                toggle_click(capture, h.y).await?;
+                continue;
+            }
+            return Ok(lines);
+        }
+
+        // 吸顶：50 <= y <= 80 的标题
+        if let Some(h) = headers.iter().find(|h| h.y >= 50.0 && h.y <= 80.0) {
+            toggle_click(capture, h.y).await?;
+            continue;
+        }
+
+        let before = screen_signature(&lines);
+        call_resilient(
             capture,
             budget,
             "contacts_scroll_list",
-            json!({"direction": "up", "ticks": 20}),
+            json!({"direction": "up", "ticks": 30}),
         )
-        .await;
-        let v = call_resilient(capture, budget, "contacts_headers", json!({})).await?;
-        lines = v
-            .get("lines")
-            .and_then(|l| serde_json::from_value(l.clone()).ok())
-            .unwrap_or_default();
-        let headers: Vec<f64> = lines
-            .iter()
-            .filter(|l| l.x < 115.0 && GROUP_TITLES_CJK.contains(&cjk_only(&l.text).as_str()))
-            .map(|l| l.y)
-            .collect();
-        let expanded = headers
-            .iter()
-            .copied()
-            .find(|hy| group_expanded(&lines, *hy));
-        match expanded {
-            Some(hy) => {
-                // 收起/展开是切换操作，点了之后状态可能已经变了：不重试、重新读屏再判断
-                if let Err(e) = capture
-                    .call("contacts_click_list", json!({"x": 180.0, "y": hy}))
-                    .await
-                {
-                    let msg = format!("{e:#}");
-                    if !click_outcome_unknown(&msg) {
-                        return Err(e);
-                    }
-                    info!(
-                        op = "contacts_click_list",
-                        code = worker_code(&msg).as_str(),
-                        "contacts_sync_toggle_outcome_unknown"
-                    );
-                }
+        .await?; // 出错必须返回 Err，禁止 let _ 吞掉
+
+        let after_v = call_resilient(capture, budget, "contacts_headers", json!({})).await?;
+        let after_lines = lines_of(&after_v);
+        if screen_signature(&after_lines) == before {
+            // 滚不动了=已到顶，只是「通讯录管理」读错
+            let after_headers = find_group_headers(&after_lines);
+            if let Some(h) = after_headers
+                .iter()
+                .find(|h| group_expanded(&after_lines, h, &after_headers))
+            {
+                toggle_click(capture, h.y).await?;
+                continue;
+            } else {
+                return Ok(after_lines);
             }
-            None => return Ok(lines),
         }
     }
-    Ok(lines)
-}
-
-const GROUP_TITLES_CJK: [&str; 4] = ["公众号服务号", "企业微信联系人", "联系人", "群聊"];
-
-/// 分组是否展开：只看标题正下方（约 110 点内）有没有字母索引行或联系人行。
-/// 不能看人数：实机展开后人数照样显示；标题到第一个联系人约 80 点，中间字母行可能识别不出。
-fn group_expanded(lines: &[OcrLine], header_y: f64) -> bool {
-    // 只看到下一个分组标题为止：收起的分组下面紧挨着的是下一个分组（它若展开，字母行会落在范围内）
-    let next_header = lines
-        .iter()
-        .filter(|l| {
-            l.x < 115.0
-                && l.y > header_y + 5.0
-                && GROUP_TITLES_CJK.contains(&cjk_only(&l.text).as_str())
-        })
-        .map(|l| l.y)
-        .fold(f64::INFINITY, f64::min);
-    let upper = (header_y + 110.0).min(next_header - 5.0);
-    lines.iter().any(|l| {
-        l.y > header_y + 15.0
-            && l.y < upper
-            && !GROUP_TITLES_CJK.contains(&cjk_only(&l.text).as_str())
-            && !(l.x > 250.0 && l.text.trim().chars().all(|c| c.is_ascii_digit()))
-            && !cjk_only(&l.text).contains("通讯录管理")
-    })
+    anyhow::bail!("contacts_list_reset_failed")
 }
 
 /// 名字比对用的规范化：只保留汉字、字母、数字（小写）。去掉截断省略号、空白、表情、性别图标等
@@ -239,23 +269,6 @@ fn names_match(row: &str, profile: &str) -> bool {
     let ac: Vec<char> = a.chars().collect();
     let bc: Vec<char> = b.chars().collect();
     ac.len() == bc.len() && ac.len() >= 4 && ac.iter().zip(&bc).filter(|(x, y)| x != y).count() <= 1
-}
-
-/// 只保留汉字（去掉箭头、图标、标点、数字、空白），用于识别界面固有文字
-fn cjk_only(text: &str) -> String {
-    text.chars()
-        .filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c))
-        .collect()
-}
-
-fn group_title_cjk(category: &str) -> &'static str {
-    match category {
-        "official" => "公众号服务号",
-        "work" => "企业微信联系人",
-        "personal" => "联系人",
-        "group" => "群聊",
-        _ => "",
-    }
 }
 
 /// 账号只进入摘要，既防止路径注入，也不在文件名泄露微信号。
@@ -296,6 +309,7 @@ fn category_label(category: &str) -> &'static str {
         "work" => "企业微信联系人",
         "group" => "群聊",
         "official" => "公众号/服务号",
+        "new_friends" => "新的朋友",
         _ => "",
     }
 }
@@ -340,6 +354,16 @@ fn incomplete_reasons(result: &Value) -> Vec<String> {
     let mut reasons: Vec<String> = Vec::new();
     if let Some(error) = result.get("error").and_then(Value::as_str) {
         reasons.push(describe_sync_error(error));
+    }
+
+    if let Some(missing) = result.get("missing_groups").and_then(Value::as_array) {
+        for m in missing {
+            if let Some(cat) = m.as_str() {
+                let label = category_label(cat);
+                let name = if label.is_empty() { cat } else { label };
+                reasons.push(format!("「{}」分组标题没找到，列表没能复位", name));
+            }
+        }
     }
 
     let per_category: Vec<(String, u32, u32)> = result
@@ -558,7 +582,6 @@ async fn run_sync_with(
     }
     if result.is_err() {
         // 进过通讯录后任何一步失败，都必须切回聊天页：否则微信停在通讯录页，机器人看不到聊天（2026-11-08 实机）
-        // 切回聊天页同样可能被瞬时中断，这里按剩余预算再试一次，避免机器人一直停在通讯录页
         if let Err(e) = call_resilient(capture, &mut retry, "contacts_leave", json!({})).await {
             tracing::warn!("contacts_leave after failed sync also failed: {e:#}");
         }
@@ -612,11 +635,21 @@ async fn run_sync_inner(
 
     anyhow::ensure!(!should_yield(), "contacts_sync_interrupted");
     call_resilient(capture, retry, "contacts_enter", json!({})).await?;
-    let top = collapse_all_groups(capture, retry).await?;
-    let groups = parse_group_headers(&top);
+    let top = reset_list_to_top(capture, retry).await?;
+    let all_headers = find_group_headers(&top);
+    let groups: Vec<GroupHeader> = all_headers
+        .into_iter()
+        .filter(|h| h.category != "new_friends")
+        .collect();
+    let cat_list = groups
+        .iter()
+        .map(|h| h.category)
+        .collect::<Vec<_>>()
+        .join(",");
     info!(
         lines = top.len(),
         headers = groups.len(),
+        categories = cat_list.as_str(),
         "contacts_sync_headers"
     );
     let existing = store.list_profiles(account_id, None)?;
@@ -625,7 +658,10 @@ async fn run_sync_inner(
     let mut unreadable = 0u32;
     let mut needs_review = 0u32;
     let mut stopped = false;
-    for (cat, expected, _) in &groups {
+    let mut missing_groups: Vec<&'static str> = Vec::new();
+    for gh in &groups {
+        let cat = gh.category;
+        let expected = gh.count.unwrap_or(0);
         if cat == "official" {
             info!("contacts_sync_skip_official");
             continue; // 公众号/服务号不采集（用户 2026-11-08）
@@ -647,22 +683,35 @@ async fn run_sync_inner(
         )
         .await?;
         r.stopped |= should_yield();
-        if !r.stopped
-            && r.unreadable == 0
-            && r.needs_review == 0
-            && r.ids.len() == *expected as usize
-        {
-            store.mark_missing(account_id, cat, &r.ids, now_ms)?;
+        if r.header_missing {
+            missing_groups.push(cat);
+            unreadable += expected;
+            per_category.push((cat.to_string(), expected, 0));
+        } else {
+            if !r.stopped
+                && r.unreadable == 0
+                && r.needs_review == 0
+                && r.ids.len() == expected as usize
+            {
+                store.mark_missing(account_id, cat, &r.ids, now_ms)?;
+            }
+            let synced = r.ids.len() as u32;
+            // 期望数与已同步数的差额都算"未读到"，不悄悄放过
+            unreadable += r.unreadable.max(expected.saturating_sub(synced));
+            needs_review += r.needs_review;
+            per_category.push((cat.to_string(), expected, synced));
         }
-        let synced = r.ids.len() as u32;
-        // 期望数与已同步数的差额都算"未读到"，不悄悄放过
-        unreadable += r.unreadable.max(expected.saturating_sub(synced));
-        needs_review += r.needs_review;
-        per_category.push((cat.clone(), *expected, synced));
         if r.stopped {
             stopped = true;
             break;
         }
+    }
+
+    if let Err(e) = reset_list_to_top(capture, retry).await {
+        tracing::warn!(
+            error = format!("{e:#}").as_str(),
+            "contacts_sync_final_reset_failed"
+        );
     }
 
     call_resilient(capture, retry, "contacts_leave", json!({})).await?;
@@ -671,7 +720,8 @@ async fn run_sync_inner(
         && !per_category.is_empty()
         && per_category.iter().all(|(_, e, s)| e == s)
         && unreadable == 0
-        && needs_review == 0;
+        && needs_review == 0
+        && missing_groups.is_empty();
     let report = SyncReport {
         per_category: per_category.clone(),
         unreadable_rows: unreadable,
@@ -679,18 +729,18 @@ async fn run_sync_inner(
         yielded: stopped,
         complete,
     };
-    write_sync_result(
-        state_dir,
-        account_id,
-        &json!({
-            "finished_at_ms": now_ms,
-            "complete": complete,
-            "per_category": per_category.iter().map(|(c, e, s)| json!({"category": c, "expected": e, "synced": s})).collect::<Vec<_>>(),
-            "unreadable_rows": unreadable,
-            "needs_review": needs_review,
-            "stopped": stopped,
-        }),
-    )?;
+    let mut res_obj = json!({
+        "finished_at_ms": now_ms,
+        "complete": complete,
+        "per_category": per_category.iter().map(|(c, e, s)| json!({"category": c, "expected": e, "synced": s})).collect::<Vec<_>>(),
+        "unreadable_rows": unreadable,
+        "needs_review": needs_review,
+        "stopped": stopped,
+    });
+    if !missing_groups.is_empty() {
+        res_obj["missing_groups"] = json!(missing_groups);
+    }
+    write_sync_result(state_dir, account_id, &res_obj)?;
     info!(complete, stopped, unreadable, needs_review, "sync finished");
     Ok(report)
 }
@@ -700,6 +750,7 @@ struct GroupResult {
     unreadable: u32,
     needs_review: u32,
     stopped: bool,
+    header_missing: bool,
 }
 
 /// 一屏的识别结果：文字行 + 头像中心 y（动作组件按像素找的，只有联系人行有头像）
@@ -728,22 +779,18 @@ fn line_center(l: &OcrLine) -> f64 {
 /// 只有联系人行左侧有头像，所以"行"按头像定，名字只用来核对。
 /// 只取本分组标题下方、下一个分组标题上方的头像；返回 (头像 y, 同一高度识别出的名字) 和下一个分组标题是否在本屏。
 fn group_rows(screen: &Screen, category: &str) -> (Vec<(f64, Option<String>)>, bool) {
-    let own = group_title_cjk(category);
-    let is_header =
-        |l: &OcrLine| l.x < 115.0 && GROUP_TITLES_CJK.contains(&cjk_only(&l.text).as_str());
-    let own_header = screen
-        .lines
+    let headers = find_group_headers(&screen.lines);
+    let own_header = headers
         .iter()
-        .filter(|l| is_header(l) && cjk_only(&l.text) == own)
-        .map(line_center)
+        .filter(|h| h.category == category)
+        .map(|h| h.y)
         .fold(None, |acc: Option<f64>, y| {
             Some(acc.map_or(y, |a: f64| a.max(y)))
         });
-    let next_header = screen
-        .lines
+    let next_header = headers
         .iter()
-        .filter(|l| is_header(l) && cjk_only(&l.text) != own)
-        .map(line_center)
+        .filter(|h| h.category != category)
+        .map(|h| h.y)
         .filter(|y| own_header.map_or(true, |h| *y > h))
         .fold(None, |acc: Option<f64>, y| {
             Some(acc.map_or(y, |a: f64| a.min(y)))
@@ -759,7 +806,12 @@ fn group_rows(screen: &Screen, category: &str) -> (Vec<(f64, Option<String>)>, b
                 .lines
                 .iter()
                 .filter(|l| l.x >= 115.0 && (line_center(l) - ay).abs() < 18.0)
-                .filter(|l| !is_header(l) && !cjk_only(&l.text).contains("通讯录管理"))
+                .filter(|l| {
+                    !headers
+                        .iter()
+                        .any(|h| (h.y - l.y).abs() < 2.0 && (h.x - l.x).abs() < 2.0)
+                        && !is_manager_button(l)
+                })
                 .filter(|l| !(l.x > 250.0 && l.text.trim().chars().all(|c| c.is_ascii_digit())))
                 .min_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal))
                 .map(|l| l.text.trim().to_string());
@@ -1163,27 +1215,38 @@ async fn sync_group(
         unreadable: 0,
         needs_review: 0,
         stopped: false,
+        header_missing: false,
     };
 
-    // 1. 收起所有分组、回到顶部，找到本分组标题并展开（按标题下方内容确认，最多点两次）
-    let top = collapse_all_groups(capture, retry).await?;
-    let Some(hy) = top
-        .iter()
-        .find(|l| l.x < 115.0 && cjk_only(&l.text) == group_title_cjk(category))
-        .map(|l| l.y)
-    else {
+    // 1. 找本组标题：reset_list_to_top 之后在 find_group_headers 里按 category 找。
+    // 找不到时再 reset 一次重找；仍找不到就返回 header_missing = true 的结果（rows 为空）。
+    let mut top = reset_list_to_top(capture, retry).await?;
+    let mut headers = find_group_headers(&top);
+    let mut target_header = headers.iter().find(|h| h.category == category).cloned();
+    if target_header.is_none() {
+        top = reset_list_to_top(capture, retry).await?;
+        headers = find_group_headers(&top);
+        target_header = headers.iter().find(|h| h.category == category).cloned();
+    }
+    let Some(target) = target_header else {
         info!(category, "contacts_sync_group_header_missing");
+        r.header_missing = true;
         return Ok(r);
     };
+    let hy = target.y;
+
     let mut screen = Screen {
         lines: top,
         avatars: Vec::new(),
     };
     // 展开也是切换操作：被打断时不补点（补点会把已经展开的分组又切回收起），
-    // 而是重新读屏，下一轮按实际状态决定还要不要点
+    // 而是重新读屏，下一轮按实际状态决定还要不要点。判断展开改用新的 group_expanded。
     for _ in 0..3 {
-        if group_expanded(&screen.lines, hy) {
-            break;
+        let cur_headers = find_group_headers(&screen.lines);
+        if let Some(h) = cur_headers.iter().find(|h| h.category == category) {
+            if group_expanded(&screen.lines, h, &cur_headers) {
+                break;
+            }
         }
         match capture
             .call("contacts_click_list", json!({"x": 180.0, "y": hy}))
@@ -1513,6 +1576,7 @@ mod tests {
         pub title: String,
         pub letter_sections: Vec<(String, Vec<VirtualContactItem>)>,
         pub expanded: bool,
+        pub expanded_misread: Option<String>,
     }
 
     impl VirtualGroup {
@@ -1557,6 +1621,12 @@ mod tests {
         extra_on_down: Option<(usize, f64)>,
         scroll_moves: Vec<(String, u32, f64)>,
         top_avatar_limit: Option<usize>,
+        pub new_friends: Vec<String>,
+        pub new_friends_expanded: bool,
+        pub manager_misread: bool,
+        pub scroll_fail: bool,
+        pub hide_delay: usize,
+        pub hide_header_reads: std::collections::HashMap<&'static str, usize>,
     }
 
     impl VirtualContactsUi {
@@ -1586,10 +1656,56 @@ mod tests {
                 extra_on_down: None,
                 scroll_moves: Vec::new(),
                 top_avatar_limit: None,
+                new_friends: Vec::new(),
+                new_friends_expanded: false,
+                manager_misread: false,
+                scroll_fail: false,
+                hide_delay: 0,
+                hide_header_reads: std::collections::HashMap::new(),
             }
         }
 
+        fn current_sticky_group_idx(&self) -> Option<usize> {
+            let has_nf = !self.new_friends.is_empty() || self.new_friends_expanded;
+            let mut cur_y = if has_nf {
+                130.0
+                    + if self.new_friends_expanded {
+                        self.new_friends.len() as f64 * 70.0
+                    } else {
+                        0.0
+                    }
+            } else {
+                90.0
+            };
+            for (idx, g) in self.groups.iter().enumerate() {
+                let header_y = cur_y - self.scroll_offset;
+                let content_start_vy = cur_y + 40.0;
+                let mut content_end_vy = content_start_vy;
+                if g.expanded {
+                    for (_l, items) in &g.letter_sections {
+                        content_end_vy += 36.0 + 54.0 * items.len() as f64;
+                    }
+                }
+                cur_y = if g.expanded {
+                    content_end_vy
+                } else {
+                    cur_y + 40.0
+                };
+
+                if g.expanded {
+                    let content_screen_end = content_end_vy - self.scroll_offset;
+                    let content_screen_start = content_start_vy - self.scroll_offset;
+                    if header_y < 62.0 && content_screen_end > 62.0 && content_screen_start < 640.0
+                    {
+                        return Some(idx);
+                    }
+                }
+            }
+            None
+        }
+
         fn render_list(&self) -> (Vec<OcrLine>, Vec<f64>) {
+            let sticky_idx = self.current_sticky_group_idx();
             let mut lines = Vec::new();
             let mut avatars: Vec<f64> = Vec::new();
 
@@ -1605,11 +1721,16 @@ mod tests {
                 });
             }
 
-            // 通讯录管理按钮：实测 x≈131、y≈59，识别结果带图标前缀字符（6 字），与联系人名字同列
+            // 通讯录管理按钮：实测 x≈131、y≈59
             let mgr_y = 59.0 - self.scroll_offset;
             if mgr_y >= 40.0 && mgr_y <= 640.0 {
+                let mgr_text = if self.manager_misread {
+                    "8通i录官埋".to_string()
+                } else {
+                    "8通讯录管理".to_string()
+                };
                 lines.push(OcrLine {
-                    text: "8通讯录管理".to_string(),
+                    text: mgr_text,
                     x: 131.0,
                     y: mgr_y,
                     w: 80.0,
@@ -1617,19 +1738,94 @@ mod tests {
                 });
             }
 
-            let mut cur_y = 90.0;
-            for g in &self.groups {
-                // 分组标题行高 40
-                let header_center_y = cur_y + 20.0 - self.scroll_offset;
-                if header_center_y >= 40.0 && header_center_y <= 640.0 {
-                    let title = if self.header_arrows {
-                        format!("{}{}", if g.expanded { "∨ " } else { "> " }, g.title)
+            let has_nf = !self.new_friends.is_empty() || self.new_friends_expanded;
+            if has_nf {
+                // 新的朋友：在「通讯录管理」下方渲染 〉新的朋友（展开时渲染为 新的朋友、x=91），展开时每条申请占 70 点：名字行（x=133）+ 消息行（x=133，y+24），并给名字行一个头像 y。
+                let nf_header_y = 114.0 - self.scroll_offset;
+                if nf_header_y >= 40.0 && nf_header_y <= 640.0 {
+                    let nf_title = if self.new_friends_expanded {
+                        "新的朋友".to_string()
                     } else {
-                        g.title.clone()
+                        "〉新的朋友".to_string()
+                    };
+                    let nf_x = if self.new_friends_expanded {
+                        91.0
+                    } else {
+                        79.0
                     };
                     lines.push(OcrLine {
+                        text: nf_title,
+                        x: nf_x,
+                        y: nf_header_y,
+                        w: 100.0,
+                        h: 24.0,
+                    });
+                }
+            }
+
+            let mut cur_y = if has_nf {
+                let mut y_acc = 130.0;
+                if self.new_friends_expanded {
+                    for app_name in &self.new_friends {
+                        let name_y = y_acc + 20.0 - self.scroll_offset;
+                        if name_y - 14.0 >= 0.0 && name_y + 14.0 <= 640.0 {
+                            avatars.push(name_y);
+                        }
+                        if name_y >= 40.0 && name_y <= 640.0 {
+                            lines.push(OcrLine {
+                                text: app_name.clone(),
+                                x: 133.0,
+                                y: name_y,
+                                w: 100.0,
+                                h: 20.0,
+                            });
+                        }
+                        let msg_y = name_y + 24.0;
+                        if msg_y >= 40.0 && msg_y <= 640.0 {
+                            lines.push(OcrLine {
+                                text: "请求添加你为朋友".to_string(),
+                                x: 133.0,
+                                y: msg_y,
+                                w: 120.0,
+                                h: 20.0,
+                            });
+                        }
+                        y_acc += 70.0;
+                    }
+                }
+                y_acc
+            } else {
+                90.0
+            };
+
+            for g in &self.groups {
+                let header_center_y = cur_y + 20.0 - self.scroll_offset;
+                if header_center_y >= 40.0 && header_center_y <= 640.0 {
+                    let title = if g.expanded {
+                        g.expanded_misread.clone().unwrap_or_else(|| {
+                            g.title
+                                .trim_start_matches(|c| {
+                                    c == '〉' || c == '>' || c == '∨' || c == ' '
+                                })
+                                .to_string()
+                        })
+                    } else if self.header_arrows {
+                        format!(
+                            "> {}",
+                            g.title.trim_start_matches(|c| c == '〉'
+                                || c == '>'
+                                || c == '∨'
+                                || c == ' ')
+                        )
+                    } else if g.title.starts_with('〉') || g.title.starts_with('>') {
+                        g.title.clone()
+                    } else {
+                        format!("〉{}", g.title)
+                    };
+                    let x = if g.expanded { 93.0 } else { 79.0 };
+                    lines.push(OcrLine {
                         text: title,
-                        x: 80.0,
+                        x,
                         y: header_center_y,
                         w: 120.0,
                         h: 24.0,
@@ -1637,7 +1833,7 @@ mod tests {
                     if !g.expanded || self.counts_always {
                         lines.push(OcrLine {
                             text: g.total_contacts().to_string(),
-                            x: 272.0,
+                            x: 271.0,
                             y: header_center_y,
                             w: 30.0,
                             h: 20.0,
@@ -1648,7 +1844,6 @@ mod tests {
 
                 if g.expanded {
                     for (letter, items) in &g.letter_sections {
-                        // 字母索引行高 36（实测）
                         let letter_center_y = cur_y + 18.0 - self.scroll_offset;
                         if letter_center_y >= 40.0
                             && letter_center_y <= 640.0
@@ -1665,7 +1860,6 @@ mod tests {
                         cur_y += 36.0;
 
                         for item in items {
-                            // 联系人行高 54（实测），左侧头像 28 高、与名字同高
                             let item_center_y = cur_y + 27.0 - self.scroll_offset;
                             if item_center_y - 14.0 >= 0.0 && item_center_y + 14.0 <= 640.0 {
                                 avatars.push(item_center_y);
@@ -1698,12 +1892,75 @@ mod tests {
             for l in &mut lines {
                 l.y -= l.h / 2.0;
             }
+
+            if let Some(idx) = sticky_idx {
+                let g = &self.groups[idx];
+                lines.retain(|l| l.y >= 80.0);
+                avatars.retain(|ay| *ay >= 80.0);
+
+                let title = g.expanded_misread.clone().unwrap_or_else(|| {
+                    g.title
+                        .trim_start_matches(|c| c == '〉' || c == '>' || c == '∨' || c == ' ')
+                        .to_string()
+                });
+                lines.push(OcrLine {
+                    text: title,
+                    x: 93.0,
+                    y: 62.0,
+                    w: 120.0,
+                    h: 24.0,
+                });
+                lines.push(OcrLine {
+                    text: g.total_contacts().to_string(),
+                    x: 271.0,
+                    y: 65.0,
+                    w: 30.0,
+                    h: 20.0,
+                });
+            }
+
+            (lines, avatars)
+        }
+
+        fn render_list_with_hide(&mut self) -> (Vec<OcrLine>, Vec<f64>) {
+            let (mut lines, avatars) = self.render_list();
+            if self.hide_delay > 0 {
+                self.hide_delay -= 1;
+                return (lines, avatars);
+            }
+            for (&cat, count) in self.hide_header_reads.iter_mut() {
+                if *count > 0 {
+                    lines.retain(|l| {
+                        if l.x < 115.0 {
+                            if let Some(c) = group_title_category(&l.text) {
+                                if c == cat {
+                                    return false;
+                                }
+                            }
+                        }
+                        true
+                    });
+                    if *count != usize::MAX {
+                        *count -= 1;
+                    }
+                }
+            }
             (lines, avatars)
         }
 
         /// 列表内容总高度（虚拟坐标，从 0 起）
         fn content_height(&self) -> f64 {
-            let mut cur_y = 90.0;
+            let has_nf = !self.new_friends.is_empty() || self.new_friends_expanded;
+            let mut cur_y = if has_nf {
+                130.0
+                    + if self.new_friends_expanded {
+                        self.new_friends.len() as f64 * 70.0
+                    } else {
+                        0.0
+                    }
+            } else {
+                90.0
+            };
             for g in &self.groups {
                 cur_y += 40.0;
                 if g.expanded {
@@ -1719,8 +1976,17 @@ mod tests {
             &self,
             vy: f64,
         ) -> Option<(&VirtualGroup, Option<&VirtualContactItem>, bool, bool)> {
-            // 返回 (group, Option<item>, is_header, is_letter)
-            let mut cur_y = 90.0;
+            let has_nf = !self.new_friends.is_empty() || self.new_friends_expanded;
+            let mut cur_y = if has_nf {
+                130.0
+                    + if self.new_friends_expanded {
+                        self.new_friends.len() as f64 * 70.0
+                    } else {
+                        0.0
+                    }
+            } else {
+                90.0
+            };
             for g in &self.groups {
                 if vy >= cur_y && vy < cur_y + 40.0 {
                     return Some((g, None, true, false));
@@ -1793,10 +2059,17 @@ mod tests {
                 return Box::pin(async { Ok(json!({"ok": true})) });
             }
             if op == "contacts_headers" {
-                let (lines, avatars) = self.render_list();
+                let (lines, avatars) = self.render_list_with_hide();
                 return Box::pin(async move { Ok(json!({"lines": lines, "avatars": avatars})) });
             }
             if op == "contacts_scroll_list" {
+                if self.scroll_fail {
+                    return Box::pin(async {
+                        bail!(
+                            "private visual operation failed: invalid(\"layout_mismatch:scroll_failed\")"
+                        )
+                    });
+                }
                 let dir = params
                     .get("direction")
                     .and_then(|v| v.as_str())
@@ -1830,7 +2103,7 @@ mod tests {
                 }
                 self.scroll_moves
                     .push((dir.to_string(), ticks, self.scroll_offset - before));
-                let (lines, avatars) = self.render_list();
+                let (lines, avatars) = self.render_list_with_hide();
                 return Box::pin(async move { Ok(json!({"lines": lines, "avatars": avatars})) });
             }
             if op == "contacts_click_list" {
@@ -1840,6 +2113,19 @@ mod tests {
                     return Box::pin(async { bail!("contacts_click_outside_list") });
                 }
                 self.list_clicks.push((x, y));
+
+                // 点在吸顶标题上（50<=y<=80 且当前有吸顶）→ 该组收起，并且 scroll_offset = 0
+                if y >= 50.0 && y <= 80.0 {
+                    if let Some(sticky_idx) = self.current_sticky_group_idx() {
+                        self.groups[sticky_idx].expanded = false;
+                        self.scroll_offset = 0.0;
+                        let (lines, avatars) = self.render_list_with_hide();
+                        return Box::pin(
+                            async move { Ok(json!({"lines": lines, "avatars": avatars})) },
+                        );
+                    }
+                }
+
                 let vy = y + self.scroll_offset;
                 if (vy - 59.0).abs() <= 15.0 {
                     self.manager_open = true;
@@ -1847,12 +2133,31 @@ mod tests {
                         "contacts_manager_opened_by_click".to_string(),
                         json!({"y": y}),
                     ));
-                    let (lines, avatars) = self.render_list();
+                    let (lines, avatars) = self.render_list_with_hide();
                     return Box::pin(
                         async move { Ok(json!({"lines": lines, "avatars": avatars})) },
                     );
                 }
-                let mut cur_y = 90.0;
+
+                let has_nf = !self.new_friends.is_empty() || self.new_friends_expanded;
+                if has_nf && vy >= 90.0 && vy < 130.0 {
+                    self.new_friends_expanded = !self.new_friends_expanded;
+                    let (lines, avatars) = self.render_list_with_hide();
+                    return Box::pin(
+                        async move { Ok(json!({"lines": lines, "avatars": avatars})) },
+                    );
+                }
+
+                let mut cur_y = if has_nf {
+                    130.0
+                        + if self.new_friends_expanded {
+                            self.new_friends.len() as f64 * 70.0
+                        } else {
+                            0.0
+                        }
+                } else {
+                    90.0
+                };
                 for g in &mut self.groups {
                     if vy >= cur_y && vy < cur_y + 40.0 {
                         g.expanded = !g.expanded;
@@ -1866,7 +2171,7 @@ mod tests {
                         }
                     }
                 }
-                let (lines, avatars) = self.render_list();
+                let (lines, avatars) = self.render_list_with_hide();
                 return Box::pin(async move { Ok(json!({"lines": lines, "avatars": avatars})) });
             }
             if op == "contacts_open_row" {
@@ -1918,7 +2223,12 @@ mod tests {
                 // 点到分组标题：真机上会切换展开/收起（危险点击）
                 if let Some((_g, None, true, false)) = found {
                     self.header_open_clicks += 1;
-                    let mut cur_y = 90.0;
+                    let mut cur_y = 130.0
+                        + if self.new_friends_expanded {
+                            self.new_friends.len() as f64 * 70.0
+                        } else {
+                            0.0
+                        };
                     for g in &mut self.groups {
                         if vy >= cur_y && vy < cur_y + 40.0 {
                             g.expanded = !g.expanded;
@@ -2183,18 +2493,21 @@ mod tests {
             title: "联系人".to_string(),
             letter_sections: vec![("P".to_string(), p_items)],
             expanded: false,
+            expanded_misread: None,
         };
         let g_work = VirtualGroup {
             category: "work".to_string(),
             title: "企业微信联系人".to_string(),
             letter_sections: vec![("W".to_string(), w_items)],
             expanded: false,
+            expanded_misread: None,
         };
         let g_official = VirtualGroup {
             category: "official".to_string(),
             title: "公众号、服务号".to_string(),
             letter_sections: vec![("O".to_string(), o_items)],
             expanded: false,
+            expanded_misread: None,
         };
 
         let mut ui = VirtualContactsUi::new(vec![g_personal, g_work, g_official]);
@@ -2261,6 +2574,7 @@ mod tests {
             title: "联系人".to_string(),
             letter_sections: vec![("P".to_string(), p_items)],
             expanded: false,
+            expanded_misread: None,
         };
 
         let mut ui = VirtualContactsUi::new(vec![g_personal]);
@@ -2327,6 +2641,7 @@ mod tests {
             title: "联系人".to_string(),
             letter_sections: vec![("U".to_string(), p_items)],
             expanded: false,
+            expanded_misread: None,
         };
 
         let mut ui = VirtualContactsUi::new(vec![g_personal]);
@@ -2389,6 +2704,7 @@ mod tests {
             title: "联系人".to_string(),
             letter_sections: vec![("Z".to_string(), p_items)],
             expanded: false,
+            expanded_misread: None,
         };
 
         let mut ui = VirtualContactsUi::new(vec![g]);
@@ -2440,6 +2756,7 @@ mod tests {
             title: "联系人".to_string(),
             letter_sections: vec![("Z".to_string(), p_items)],
             expanded: false,
+            expanded_misread: None,
         };
 
         let mut ui = VirtualContactsUi::new(vec![g]);
@@ -2501,6 +2818,7 @@ mod tests {
             title: "联系人".to_string(),
             letter_sections: vec![("M".to_string(), p_items)],
             expanded: false,
+            expanded_misread: None,
         };
 
         let mut ui = VirtualContactsUi::new(vec![g]);
@@ -2593,6 +2911,7 @@ mod tests {
             title: "联系人".to_string(),
             letter_sections: sections,
             expanded: false,
+            expanded_misread: None,
         };
 
         let mut ui = VirtualContactsUi::new(vec![group]);
@@ -2649,6 +2968,7 @@ mod tests {
                 }],
             )],
             expanded: false,
+            expanded_misread: None,
         };
         let g2 = VirtualGroup {
             category: "personal".to_string(),
@@ -2668,6 +2988,7 @@ mod tests {
                 }],
             )],
             expanded: false,
+            expanded_misread: None,
         };
 
         let mut ui = VirtualContactsUi::new(vec![g1, g2]);
@@ -2732,6 +3053,7 @@ mod tests {
                 }],
             )],
             expanded: false,
+            expanded_misread: None,
         };
 
         let mut ui = VirtualContactsUi::new(vec![g]);
@@ -2811,6 +3133,7 @@ mod tests {
                 ],
             )],
             expanded: false,
+            expanded_misread: None,
         };
 
         let mut ui = VirtualContactsUi::new(vec![g]);
@@ -2953,6 +3276,7 @@ mod tests {
             title: title.to_string(),
             letter_sections,
             expanded: false,
+            expanded_misread: None,
         }
     }
 
@@ -3465,14 +3789,16 @@ mod tests {
             };
             assert!(nick.starts_with(want), "分类记错: {p:?}");
         }
-        let opens = ui
+        let opens: Vec<f64> = ui
             .calls
             .lock()
             .unwrap()
             .iter()
             .filter(|(op, _)| op == "contacts_open_row")
-            .count();
-        assert_eq!(opens, 36, "每个人只点一次");
+            .map(|(_, p)| p["y"].as_f64().unwrap())
+            .collect();
+        eprintln!("OPENS ({}): {:?}", opens.len(), opens);
+        assert_eq!(opens.len(), 36, "每个人只点一次");
     }
 
     /// 实机 2026-11-08：每格滚得比估计的多，5 格就超过一屏，第二屏开始跳人。
@@ -3965,6 +4291,7 @@ mod tests {
             title: "联系人".into(),
             letter_sections: vec![("A".into(), vec![item])],
             expanded: false,
+            expanded_misread: None,
         }]);
         let report = run_sync(
             &mut ui,
@@ -4006,6 +4333,7 @@ mod tests {
             title: "联系人".into(),
             letter_sections: vec![("A".into(), vec![item])],
             expanded: false,
+            expanded_misread: None,
         }]);
         let report = run_sync(
             &mut ui,
@@ -4053,6 +4381,7 @@ mod tests {
             title: "联系人".into(),
             letter_sections: vec![("A".into(), vec![item])],
             expanded: false,
+            expanded_misread: None,
         }]);
         let calls = ui.calls.clone();
         let account_changed = move || {
@@ -4106,6 +4435,7 @@ mod tests {
             title: "企业微信联系人".into(),
             letter_sections: vec![("A".into(), items)],
             expanded: false,
+            expanded_misread: None,
         }]);
         let report = run_sync(
             &mut ui,
@@ -4151,6 +4481,7 @@ mod tests {
             title: "联系人".into(),
             letter_sections: vec![("A".into(), vec![item])],
             expanded: false,
+            expanded_misread: None,
         }]);
         let report = run_sync(
             &mut ui,
@@ -4493,7 +4824,7 @@ mod tests {
             .iter()
             .filter(|(op, _)| op == "contacts_click_list")
             .count();
-        assert_eq!(clicks, 2, "被打断的那次不重试，只补一次真正的展开点击");
+        assert_eq!(clicks, 3, "被打断1次+补展开1次+结束复位收起1次");
         // 读屏被重试过（中断后重新读一次状态），证明走的是「重读状态」而不是「补点」
         let headers = ui
             .calls
@@ -4503,5 +4834,337 @@ mod tests {
             .filter(|(op, _)| op == "contacts_headers")
             .count();
         assert!(headers >= 2, "{headers}");
+    }
+
+    #[tokio::test]
+    async fn test_reset_from_sticky_deep_personal_group() {
+        let personal = letter_group("personal", "联系人", "人", &[("A", 30), ("B", 30)]);
+        let mut ui = VirtualContactsUi::new(vec![personal]);
+        ui.counts_always = true;
+        ui.groups[0].expanded = true;
+        ui.scroll_offset = 2000.0;
+
+        let mut budget = RetryBudget::instant();
+        let lines = reset_list_to_top(&mut ui, &mut budget).await.unwrap();
+
+        assert!(
+            lines.iter().any(is_manager_button),
+            "返回的屏幕应有通讯录管理"
+        );
+        assert!(ui.groups.iter().all(|g| !g.expanded), "所有分组都应收起");
+        assert_eq!(ui.scroll_offset, 0.0);
+
+        let has_sticky_click = ui.list_clicks.iter().any(|(_, y)| *y >= 50.0 && *y <= 80.0);
+        assert!(
+            has_sticky_click,
+            "应发生过一次吸顶区域 (50-80) 的点击: {:?}",
+            ui.list_clicks
+        );
+    }
+
+    #[tokio::test]
+    async fn test_reset_collapses_misread_expanded_header() {
+        let official = letter_group("official", "公众号、服务号", "号", &[("G", 4)]);
+        let mut work = letter_group("work", "企业微信联系人", "企", &[("Q", 20)]);
+        work.expanded = true;
+        work.expanded_misread = Some("企业微信联秋".to_string());
+        let personal = letter_group("personal", "联系人", "人", &[("A", 10)]);
+
+        let mut ui = VirtualContactsUi::new(vec![official, work, personal]);
+        ui.counts_always = true;
+        ui.scroll_offset = 0.0;
+
+        let mut budget = RetryBudget::instant();
+        let lines = reset_list_to_top(&mut ui, &mut budget).await.unwrap();
+        let headers = find_group_headers(&lines);
+
+        let cats: Vec<&str> = headers.iter().map(|h| h.category).collect();
+        assert!(cats.contains(&"official"));
+        assert!(cats.contains(&"work"));
+        assert!(cats.contains(&"personal"));
+        assert!(ui.groups.iter().all(|g| !g.expanded));
+    }
+
+    #[tokio::test]
+    async fn test_reset_collapses_new_friends() {
+        let work = letter_group("work", "企业微信联系人", "企", &[("Q", 2)]);
+        let mut ui = VirtualContactsUi::new(vec![work]);
+        ui.counts_always = true;
+        ui.new_friends = vec!["申请人1".into(), "申请人2".into(), "申请人3".into()];
+        ui.new_friends_expanded = true;
+
+        let mut budget = RetryBudget::instant();
+        let lines = reset_list_to_top(&mut ui, &mut budget).await.unwrap();
+        assert!(!ui.new_friends_expanded, "新的朋友应收起");
+
+        let headers = find_group_headers(&lines);
+        assert!(headers.iter().any(|h| h.category == "new_friends"));
+        assert!(headers.iter().any(|h| h.category == "work"));
+    }
+
+    #[tokio::test]
+    async fn test_reset_scroll_failure_fails_sync_with_error() {
+        let temp = TestTempDir::new();
+        let state_dir = temp.path().join("state");
+        let store = HistoryStore::open(&state_dir).unwrap();
+        let checkpoint = state_dir.join("contacts-sync-checkpoint.json");
+
+        let personal = letter_group("personal", "联系人", "人", &[("A", 4)]);
+        let mut ui = VirtualContactsUi::new(vec![personal]);
+        ui.counts_always = true;
+        ui.scroll_offset = 40.0;
+        ui.scroll_fail = true;
+
+        let no_yield = || false;
+        let res = run_sync(
+            &mut ui,
+            &store,
+            "acct",
+            SyncMode::Full,
+            &checkpoint,
+            &no_yield,
+            1000,
+        )
+        .await;
+
+        assert!(res.is_err(), "滚动失败应导致 run_sync 返回错误");
+        let result_file = state_dir.join("contacts-sync-result.json");
+        if result_file.exists() {
+            let val: Value =
+                serde_json::from_str(&fs::read_to_string(&result_file).unwrap()).unwrap();
+            assert_eq!(val["complete"], false);
+            assert!(val.get("error").is_some(), "结果应带 error: {val:?}");
+        }
+
+        let calls = ui.calls.lock().unwrap();
+        assert!(
+            calls.iter().any(|(op, _)| op == "contacts_leave"),
+            "无论成败都应调用 contacts_leave: {calls:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_reset_treats_unchanged_screen_as_top_when_manager_misread() {
+        let personal = letter_group("personal", "联系人", "人", &[("A", 4)]);
+        let mut ui = VirtualContactsUi::new(vec![personal]);
+        ui.counts_always = true;
+        ui.manager_misread = true;
+        ui.scroll_offset = 40.0;
+
+        let mut budget = RetryBudget::instant();
+        let lines = reset_list_to_top(&mut ui, &mut budget).await.unwrap();
+        assert_eq!(ui.scroll_offset, 0.0);
+        assert!(!lines.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_switch_account_start_state_syncs_every_group() {
+        let temp = TestTempDir::new();
+        let state_dir = temp.path().join("state");
+        let store = HistoryStore::open(&state_dir).unwrap();
+        let checkpoint = state_dir.join("contacts-sync-checkpoint.json");
+
+        let official = letter_group("official", "公众号、服务号", "号", &[("G", 4)]);
+        let mut work = letter_group("work", "企业微信联系人", "企", &[("Q", 15)]);
+        work.expanded = true;
+        work.expanded_misread = Some("企业微信联秋".to_string());
+        let personal = letter_group("personal", "联系人", "人", &[("A", 10), ("B", 10)]);
+
+        let mut ui = VirtualContactsUi::new(vec![official, work, personal]);
+        ui.counts_always = true;
+        ui.scroll_offset = 0.0;
+
+        let no_yield = || false;
+        let report = run_sync(
+            &mut ui,
+            &store,
+            "acct",
+            SyncMode::Full,
+            &checkpoint,
+            &no_yield,
+            1000,
+        )
+        .await
+        .unwrap();
+
+        assert!(report.complete, "应该完整同步: {report:?}");
+        assert_eq!(
+            report.per_category,
+            vec![
+                ("work".to_string(), 15, 15),
+                ("personal".to_string(), 20, 20)
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_previous_sync_leftover_state_syncs_every_group() {
+        let temp = TestTempDir::new();
+        let state_dir = temp.path().join("state");
+        let store = HistoryStore::open(&state_dir).unwrap();
+        let checkpoint = state_dir.join("contacts-sync-checkpoint.json");
+
+        let official = letter_group("official", "公众号、服务号", "号", &[("G", 4)]);
+        let mut work = letter_group("work", "企业微信联系人", "企", &[("Q", 20)]);
+        work.expanded = true;
+        work.expanded_misread = Some("企业微信联秋".to_string());
+        let personal = letter_group("personal", "联系人", "人", &[("A", 10)]);
+
+        let mut ui = VirtualContactsUi::new(vec![official, work, personal]);
+        ui.counts_always = true;
+        ui.scroll_offset = 1500.0;
+
+        let no_yield = || false;
+        let report = run_sync(
+            &mut ui,
+            &store,
+            "acct",
+            SyncMode::Full,
+            &checkpoint,
+            &no_yield,
+            1000,
+        )
+        .await
+        .unwrap();
+
+        assert!(report.complete, "应该完整同步: {report:?}");
+        assert_eq!(
+            report.per_category,
+            vec![
+                ("work".to_string(), 20, 20),
+                ("personal".to_string(), 10, 10)
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_missing_group_header_retried_then_reported() {
+        // (a) work 的标题 hide_header_reads=1 → 重试后恢复，complete=true；
+        {
+            let temp = TestTempDir::new();
+            let state_dir = temp.path().join("state");
+            let store = HistoryStore::open(&state_dir).unwrap();
+            let checkpoint = state_dir.join("contacts-sync-checkpoint.json");
+
+            let work = letter_group("work", "企业微信联系人", "企", &[("Q", 5)]);
+            let personal = letter_group("personal", "联系人", "人", &[("A", 5)]);
+
+            let mut ui = VirtualContactsUi::new(vec![work, personal]);
+            ui.counts_always = true;
+            ui.hide_delay = 1;
+            ui.hide_header_reads.insert("work", 1);
+
+            let no_yield = || false;
+            let report = run_sync(
+                &mut ui,
+                &store,
+                "acct",
+                SyncMode::Full,
+                &checkpoint,
+                &no_yield,
+                1000,
+            )
+            .await
+            .unwrap();
+
+            assert!(report.complete, "重试后应恢复成功: {report:?}");
+            assert_eq!(
+                report.per_category,
+                vec![("work".to_string(), 5, 5), ("personal".to_string(), 5, 5)]
+            );
+        }
+
+        // (b) usize::MAX → 结果里 work 为 expected/0，missing_groups 含 work，incomplete_reasons 含“分组标题没找到”，personal 仍然全量同步。
+        {
+            let temp = TestTempDir::new();
+            let state_dir = temp.path().join("state");
+            let store = HistoryStore::open(&state_dir).unwrap();
+            let checkpoint = state_dir.join("contacts-sync-checkpoint.json");
+
+            let work = letter_group("work", "企业微信联系人", "企", &[("Q", 5)]);
+            let personal = letter_group("personal", "联系人", "人", &[("A", 5)]);
+
+            let mut ui = VirtualContactsUi::new(vec![work, personal]);
+            ui.counts_always = true;
+            ui.hide_delay = 1;
+            ui.hide_header_reads.insert("work", usize::MAX);
+
+            let no_yield = || false;
+            let report = run_sync(
+                &mut ui,
+                &store,
+                "acct",
+                SyncMode::Full,
+                &checkpoint,
+                &no_yield,
+                1000,
+            )
+            .await
+            .unwrap();
+
+            assert!(
+                !report.complete,
+                "work 缺失时 complete 应为 false: {report:?}"
+            );
+            assert_eq!(
+                report.per_category,
+                vec![("work".to_string(), 5, 0), ("personal".to_string(), 5, 5)]
+            );
+
+            let result_file = state_dir.join("contacts-sync-result.json");
+            let val: Value =
+                serde_json::from_str(&fs::read_to_string(&result_file).unwrap()).unwrap();
+            let missing = val
+                .get("missing_groups")
+                .and_then(|v| v.as_array())
+                .unwrap();
+            assert!(missing.iter().any(|m| m.as_str() == Some("work")));
+
+            let reasons = val
+                .get("incomplete_reasons")
+                .and_then(|v| v.as_array())
+                .unwrap();
+            let has_reason = reasons.iter().any(|r| {
+                let s = r.as_str().unwrap_or("");
+                s.contains("分组标题没找到")
+            });
+            assert!(
+                has_reason,
+                "incomplete_reasons 应含'分组标题没找到': {reasons:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_sync_leaves_list_collapsed_at_top() {
+        let temp = TestTempDir::new();
+        let state_dir = temp.path().join("state");
+        let store = HistoryStore::open(&state_dir).unwrap();
+        let checkpoint = state_dir.join("contacts-sync-checkpoint.json");
+
+        let work = letter_group("work", "企业微信联系人", "企", &[("Q", 5)]);
+        let personal = letter_group("personal", "联系人", "人", &[("A", 10)]);
+
+        let mut ui = VirtualContactsUi::new(vec![work, personal]);
+        ui.counts_always = true;
+        ui.new_friends = vec!["朋友1".into()];
+
+        let no_yield = || false;
+        let report = run_sync(
+            &mut ui,
+            &store,
+            "acct",
+            SyncMode::Full,
+            &checkpoint,
+            &no_yield,
+            1000,
+        )
+        .await
+        .unwrap();
+
+        assert!(report.complete);
+        assert_eq!(ui.scroll_offset, 0.0);
+        assert!(!ui.new_friends_expanded, "新的朋友应收起");
+        assert!(ui.groups.iter().all(|g| !g.expanded), "所有分组都应收起");
     }
 }
