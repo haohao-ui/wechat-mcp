@@ -338,7 +338,7 @@ pub fn parse_manager_page(
     result
 }
 
-fn levenshtein(a: &[char], b: &[char]) -> usize {
+pub(crate) fn levenshtein(a: &[char], b: &[char]) -> usize {
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     let mut curr = vec![0; b.len() + 1];
     for (i, &ca) in a.iter().enumerate() {

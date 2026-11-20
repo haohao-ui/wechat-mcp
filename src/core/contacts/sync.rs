@@ -10,6 +10,7 @@ use tracing::info;
 
 #[cfg(test)]
 use crate::core::contacts::parse::group_title_category;
+use crate::core::contacts::parse::levenshtein;
 use crate::core::contacts::parse::{
     GroupHeader, OcrLine, find_group_headers, is_manager_button, parse_profile,
 };
@@ -402,6 +403,15 @@ fn incomplete_reasons(result: &Value) -> Vec<String> {
             }
         }
     }
+    if let Some(stuck) = result.get("scroll_stuck_groups").and_then(Value::as_array) {
+        for cat in stuck.iter().filter_map(Value::as_str) {
+            let label = category_label(cat);
+            let name = if label.is_empty() { cat } else { label };
+            reasons.push(format!(
+                "「{name}」分组没滚到底：滚动后对不上位置，后面的人没读完"
+            ));
+        }
+    }
 
     let per_category: Vec<(String, u32, u32)> = result
         .get("per_category")
@@ -696,6 +706,7 @@ async fn run_sync_inner(
     let mut needs_review = 0u32;
     let mut stopped = false;
     let mut missing_groups: Vec<&'static str> = Vec::new();
+    let mut stuck_groups: Vec<&'static str> = Vec::new();
     for gh in &groups {
         let cat = gh.category;
         let expected = gh.count.unwrap_or(0);
@@ -732,6 +743,9 @@ async fn run_sync_inner(
             {
                 store.mark_missing(account_id, cat, &r.ids, now_ms)?;
             }
+            if r.scroll_stuck && !r.stopped {
+                stuck_groups.push(cat);
+            }
             let synced = r.ids.len() as u32;
             // 期望数与已同步数的差额都算"未读到"，不悄悄放过
             unreadable += r.unreadable.max(expected.saturating_sub(synced));
@@ -758,7 +772,8 @@ async fn run_sync_inner(
         && per_category.iter().all(|(_, e, s)| e == s)
         && unreadable == 0
         && needs_review == 0
-        && missing_groups.is_empty();
+        && missing_groups.is_empty()
+        && stuck_groups.is_empty();
     let report = SyncReport {
         per_category: per_category.clone(),
         unreadable_rows: unreadable,
@@ -777,6 +792,9 @@ async fn run_sync_inner(
     if !missing_groups.is_empty() {
         res_obj["missing_groups"] = json!(missing_groups);
     }
+    if !stuck_groups.is_empty() {
+        res_obj["scroll_stuck_groups"] = json!(stuck_groups);
+    }
     write_sync_result(state_dir, account_id, &res_obj)?;
     info!(complete, stopped, unreadable, needs_review, "sync finished");
     Ok(report)
@@ -788,6 +806,8 @@ struct GroupResult {
     needs_review: u32,
     stopped: bool,
     header_missing: bool,
+    /// 滚动后一直对不上位置（或翻屏次数用完）还没走到分组末尾：后面的人没读完
+    scroll_stuck: bool,
 }
 
 /// 一屏的识别结果：文字行 + 头像中心 y（动作组件按像素找的，只有联系人行有头像）
@@ -870,6 +890,12 @@ type ScrollRow = (f64, Option<String>);
 const ANCHOR_TOLERANCE: f64 = 6.0;
 const MIN_TICK_PX: f64 = 40.0;
 const MAX_TICK_PX: f64 = 160.0;
+/// 一步滚动后，上一屏最后一行最多上移到距列表顶 240 点的位置（列表顶 130 点内 + 两行余量）
+const SCROLL_KEEP_BELOW_TOP: f64 = 240.0;
+/// 一个分组最多翻多少屏（223 人约 30 屏，留足余量）
+const MAX_GROUP_PAGES: usize = 200;
+/// 连续多少次“滚 1 格却量不出位移”就放弃本组并写明原因
+const MAX_UNMEASURED_SINGLE_TICKS: u32 = 8;
 
 fn same_scroll_screen(prev: &Screen, next: &Screen) -> bool {
     prev.avatars == next.avatars
@@ -939,6 +965,10 @@ fn measure_shift(
             .min_by(|left, right| (left - aim).abs().total_cmp(&(right - aim).abs()))?
     };
 
+    // 几个锚点一致地量出“没动”：列表已经到底（滚不动了），不是量错
+    if shift.abs() <= 2.0 {
+        return Some(0.0);
+    }
     if let Some(expect) = expected
         && !(0.6 * expect..=1.4 * expect).contains(&shift)
     {
@@ -1004,7 +1034,9 @@ impl ScrollCalibration {
 }
 
 fn scroll_step(last_y: f64, px: f64) -> u32 {
-    let limit = (last_y - 130.0).min(480.0);
+    // 让上一屏最下面至少 3 行（约 54 点一行）还留在屏上做锚点：真机 2026-11-20 只留 1–2 行时，
+    // 滚 5 格约 8 成量不出位移，退回后只能一格一格走，反而更慢。
+    let limit = (last_y - SCROLL_KEEP_BELOW_TOP).min(480.0);
     (1..=12)
         .take_while(|ticks| f64::from(*ticks) * px <= limit)
         .last()
@@ -1122,6 +1154,66 @@ fn row_matches_profile(row: &str, prof: &[OcrLine], nickname: &str, remark: Opti
             Some(_) => company_ok && (diff == 0 || (diff == 1 && name_part.len() >= 2)),
             None => diff == 0 && name_part.len() >= 2,
         }
+    })
+}
+
+/// 列表名字（规范化后）与资料卡上某个名字开头的最小编辑距离，在容差内才返回。
+/// 列表字号小，常被截断、个别字认错；容差按长度分级（与分组标题的封闭词表规则一致）：
+/// 3–5 字最多差 1，6 字及以上最多差 2；不到 3 字不放宽。
+fn near_prefix_distance(row: &str, name: &str) -> Option<usize> {
+    let rk: Vec<char> = name_key_for_match(row).chars().collect();
+    let nk: Vec<char> = name_key_for_match(name).chars().collect();
+    if rk.len() < 3 {
+        return None;
+    }
+    let allow = if rk.len() <= 5 { 1 } else { 2 };
+    let best = (rk.len() - 1..=rk.len() + 1)
+        .filter(|len| *len <= nk.len())
+        .map(|len| levenshtein(&rk, &nk[..len]))
+        .min()?;
+    (best <= allow).then_some(best)
+}
+
+/// 资料卡上可能对应列表名字的几处：昵称、备注、第一行（企业微信第一行是完整名字）
+fn profile_name_candidates<'a>(
+    prof: &'a [OcrLine],
+    nickname: &'a str,
+    remark: Option<&'a str>,
+) -> Vec<&'a str> {
+    std::iter::once(nickname)
+        .chain(remark)
+        .chain(prof.first().map(|l| l.text.as_str()))
+        .filter(|n| !n.trim().is_empty())
+        .collect()
+}
+
+fn best_near_prefix(row: &str, candidates: &[&str]) -> Option<usize> {
+    candidates
+        .iter()
+        .filter_map(|n| near_prefix_distance(row, n))
+        .min()
+}
+
+/// 严格规则对不上时的放宽核对：资料卡确实换了人（changed），列表名字是资料卡名字的近似开头，
+/// 而且同屏上下相邻两行都不比本行更像这张资料卡（防点错行：点到邻行时邻行会一样像或更像）。
+fn row_near_matches_profile(
+    name: &str,
+    neighbors: &[&str],
+    prof: &[OcrLine],
+    nickname: &str,
+    remark: Option<&str>,
+    changed: bool,
+) -> bool {
+    if !changed {
+        return false;
+    }
+    let candidates = profile_name_candidates(prof, nickname, remark);
+    let Some(mine) = best_near_prefix(name, &candidates) else {
+        return false;
+    };
+    !neighbors.iter().any(|other| {
+        row_matches_profile(other, prof, nickname, remark)
+            || best_near_prefix(other, &candidates).is_some_and(|d| d <= mine)
     })
 }
 
@@ -1253,6 +1345,7 @@ async fn sync_group(
         needs_review: 0,
         stopped: false,
         header_missing: false,
+        scroll_stuck: false,
     };
 
     // 1. 找本组标题：reset_list_to_top 之后在 find_group_headers 里按 category 找。
@@ -1314,7 +1407,9 @@ async fn sync_group(
 
     // 2. 逐屏处理。done_until：本屏上已处理到的位置（这个 y 及以上的行都处理过）
     let mut done_until = 0.0f64;
-    for _page in 0..200 {
+    let mut reached_end = false;
+    let mut unmeasured_single = 0_u32;
+    for _page in 0..MAX_GROUP_PAGES {
         let (rows, next_visible) = group_rows(&screen, category);
         info!(
             category,
@@ -1398,7 +1493,29 @@ async fn sync_group(
                 );
             }
             let matched = match name {
-                Some(name) => row_matches_profile(name, &prof, &f.nickname, f.remark.as_deref()),
+                Some(name) => {
+                    row_matches_profile(name, &prof, &f.nickname, f.remark.as_deref()) || {
+                        let at = rows.iter().position(|(ry, _)| ry == y);
+                        let neighbors: Vec<&str> = at
+                            .into_iter()
+                            .flat_map(|i| [i.checked_sub(1), Some(i + 1)])
+                            .flatten()
+                            .filter_map(|i| rows.get(i).and_then(|(_, n)| n.as_deref()))
+                            .collect();
+                        let near = row_near_matches_profile(
+                            name,
+                            &neighbors,
+                            &prof,
+                            &f.nickname,
+                            f.remark.as_deref(),
+                            changed,
+                        );
+                        if near {
+                            info!(category, row_y = *y, "contacts_sync_profile_near_match");
+                        }
+                        near
+                    }
+                }
                 None => changed && !f.nickname.trim().is_empty(),
             };
             if !matched {
@@ -1508,6 +1625,7 @@ async fn sync_group(
 
         // 3. 本屏已到下一个分组：本分组结束
         if next_visible {
+            reached_end = true;
             break;
         }
         // 4. 滚动：让本屏最后一个联系人滚到列表上部（还留在屏幕上），这样绝不会跳过人
@@ -1531,11 +1649,31 @@ async fn sync_group(
             "contacts_sync_scrolled"
         );
         match shift {
-            Some(0.0) => break,
+            Some(0.0) => {
+                reached_end = true;
+                break;
+            }
             Some(shift) if shift >= 1.0 => {
+                unmeasured_single = 0;
                 calibration.record(shift, ticks);
                 done_until -= shift;
                 single_steps = single_steps.saturating_sub(1);
+                screen = next;
+            }
+            _ if ticks == 1 => {
+                // 1 格远小于一屏，不可能跳过人：量不出位移也直接接受新的一屏，
+                // 并把本屏所有行重新核对一遍（done_until 清零）。退回去重来只会原地打转。
+                unmeasured_single += 1;
+                info!(
+                    category,
+                    unmeasured_single, "contacts_sync_single_tick_unmeasured"
+                );
+                if unmeasured_single > MAX_UNMEASURED_SINGLE_TICKS {
+                    break;
+                }
+                done_until = 0.0;
+                calibration = ScrollCalibration::default();
+                single_steps = 1;
                 screen = next;
             }
             _ => {
@@ -1554,6 +1692,14 @@ async fn sync_group(
                 screen = back;
             }
         }
+    }
+    if !reached_end {
+        r.scroll_stuck = true;
+        tracing::warn!(
+            category,
+            unmeasured_single,
+            "contacts_sync_group_scroll_stuck"
+        );
     }
     Ok(r)
 }
@@ -1658,6 +1804,9 @@ mod tests {
         extra_on_down: Option<(usize, f64)>,
         scroll_moves: Vec<(String, u32, f64)>,
         top_avatar_limit: Option<usize>,
+        /// 列表滚到这个位置以后，每次滚动读出的名字都带上不同的尾巴（模拟识别抖动，位移量不出）
+        scramble_names_from: Option<f64>,
+        scramble_counter: usize,
         pub new_friends: Vec<String>,
         pub new_friends_expanded: bool,
         pub manager_misread: bool,
@@ -1693,6 +1842,8 @@ mod tests {
                 extra_on_down: None,
                 scroll_moves: Vec::new(),
                 top_avatar_limit: None,
+                scramble_names_from: None,
+                scramble_counter: 0,
                 new_friends: Vec::new(),
                 new_friends_expanded: false,
                 manager_misread: false,
@@ -2140,7 +2291,16 @@ mod tests {
                 }
                 self.scroll_moves
                     .push((dir.to_string(), ticks, self.scroll_offset - before));
-                let (lines, avatars) = self.render_list_with_hide();
+                let (mut lines, avatars) = self.render_list_with_hide();
+                if self
+                    .scramble_names_from
+                    .is_some_and(|from| self.scroll_offset >= from)
+                {
+                    self.scramble_counter += 1;
+                    for line in lines.iter_mut().filter(|l| l.x >= 115.0 && l.x < 250.0) {
+                        line.text.push_str(&format!("{}", self.scramble_counter));
+                    }
+                }
                 return Box::pin(async move { Ok(json!({"lines": lines, "avatars": avatars})) });
             }
             if op == "contacts_click_list" {
@@ -3532,6 +3692,136 @@ mod tests {
         );
     }
 
+    fn card(first: &str) -> Vec<OcrLine> {
+        vec![OcrLine {
+            text: first.to_string(),
+            x: 505.0,
+            y: 70.0,
+            w: 100.0,
+            h: 20.0,
+        }]
+    }
+
+    #[test]
+    fn test_near_prefix_tolerates_truncation_and_one_misread() {
+        // 列表截断 + 认错 1 字（4 字名）
+        assert_eq!(near_prefix_distance("甲乙丙戊", "甲乙丙丁庚"), Some(1));
+        // 7 字名差 2 字
+        assert_eq!(
+            near_prefix_distance("甲乙丙丁戊己庚", "甲乙子丁戊丑庚辛"),
+            Some(2)
+        );
+        // 4 字名差 2 字：超出容差
+        assert_eq!(near_prefix_distance("甲乙子丑", "甲乙丙丁"), None);
+        // 不到 3 字不放宽
+        assert_eq!(near_prefix_distance("甲乙", "甲丙"), None);
+    }
+
+    #[test]
+    fn test_near_match_requires_changed_card_and_no_closer_neighbor() {
+        let prof = card("甲乙丙丁庚");
+        // 资料卡换了人、邻行都不像：接受
+        assert!(row_near_matches_profile(
+            "甲乙丙戊",
+            &["子丑寅卯", "辰巳午未"],
+            &prof,
+            "甲乙丙丁庚",
+            None,
+            true
+        ));
+        // 资料卡没变：不放宽
+        assert!(!row_near_matches_profile(
+            "甲乙丙戊",
+            &["子丑寅卯"],
+            &prof,
+            "甲乙丙丁庚",
+            None,
+            false
+        ));
+        // 点错行：邻行和资料卡完全对得上，本行只是近似 → 拒绝
+        assert!(!row_near_matches_profile(
+            "甲乙丙戊",
+            &["甲乙丙丁庚"],
+            &prof,
+            "甲乙丙丁庚",
+            None,
+            true
+        ));
+        // 邻行一样像（同样差 1）→ 分不清是哪一行，拒绝
+        assert!(!row_near_matches_profile(
+            "甲乙丙戊",
+            &["甲乙丙己"],
+            &prof,
+            "甲乙丙丁庚",
+            None,
+            true
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_unmeasurable_single_ticks_do_not_spin_and_report_stuck_group() {
+        // 真机 2026-11-20：企业微信联系人分组末尾，滚 1 格后每次都量不出位移，
+        // 旧逻辑“退回 → 再滚 1 格”原地打转 6 分钟，耗尽 200 屏后悄悄结束本组。
+        let mut ui =
+            VirtualContactsUi::new(vec![letter_group("personal", "联系人", "人", &[("A", 60)])]);
+        ui.scramble_names_from = Some(1200.0);
+        let temp = TestTempDir::new();
+        let store = HistoryStore::open(temp.path()).unwrap();
+        let report = run_sync(
+            &mut ui,
+            &store,
+            "acct",
+            SyncMode::Full,
+            &temp.path().join("checkpoint.json"),
+            &|| false,
+            1000,
+        )
+        .await
+        .unwrap();
+        assert!(!report.complete, "{report:?}");
+        let downs = ui
+            .scroll_moves
+            .iter()
+            .filter(|(dir, _, _)| dir == "down")
+            .count();
+        assert!(downs < 60, "不能原地打转：down={downs}");
+        let rewinds_after_single = ui
+            .scroll_moves
+            .windows(2)
+            .filter(|w| w[0].0 == "down" && w[0].1 == 1 && w[1].0 == "up" && w[1].1 == 1)
+            .count();
+        assert!(
+            rewinds_after_single <= 1,
+            "1 格量不出时不该退回重来：{rewinds_after_single}"
+        );
+        let result: Value = serde_json::from_str(
+            &std::fs::read_to_string(
+                std::fs::read_dir(temp.path())
+                    .unwrap()
+                    .filter_map(Result::ok)
+                    .map(|e| e.path())
+                    .find(|p| {
+                        p.file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| n.contains("result"))
+                    })
+                    .expect("sync result file"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            result["scroll_stuck_groups"],
+            json!(["personal"]),
+            "{result}"
+        );
+        let reasons = incomplete_reasons(&result);
+        assert!(
+            reasons.iter().any(|r| r.contains("「联系人」分组没滚到底")),
+            "{reasons:?}"
+        );
+    }
+
     #[tokio::test]
     async fn test_single_tick_measurements_recalibrate() {
         let mut calibration = ScrollCalibration::default();
@@ -3542,7 +3832,7 @@ mod tests {
         assert_eq!(calibration.reliable_px(), None);
         calibration.record(90.0, 1);
         assert_eq!(calibration.reliable_px(), Some(90.0));
-        assert_eq!(scroll_step(625.0, calibration.reliable_px().unwrap()), 5);
+        assert_eq!(scroll_step(625.0, calibration.reliable_px().unwrap()), 4);
         let mut ui = VirtualContactsUi::new(vec![lookalike_group()]);
         ui.extra_on_down = Some((0, -70.0));
         assert_full_scroll_sync(&mut ui).await;
@@ -3555,10 +3845,11 @@ mod tests {
     async fn test_scroll_step_never_exceeds_screen() {
         for (last, px, ticks) in [
             (129.0, 90.0, 0),
-            (300.0, 90.0, 1),
-            (630.0, 90.0, 5),
-            (650.0, 40.0, 12),
-            (650.0, 160.0, 3),
+            (300.0, 90.0, 0),
+            (340.0, 90.0, 1),
+            (630.0, 90.0, 4),
+            (650.0, 40.0, 10),
+            (650.0, 160.0, 2),
         ] {
             assert_eq!(scroll_step(last, px), ticks);
         }
