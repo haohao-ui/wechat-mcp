@@ -379,6 +379,13 @@ pub async fn focus_wechat() -> Result<(f64, f64, f64, f64)> {
     get_wechat_window_rect().await
 }
 
+/// 只查询、不激活也不改窗口：微信最大的窗口是否已是可用的主窗口大小（登录后恢复的快速判断）
+pub async fn wechat_main_window_looks_ready() -> bool {
+    query_wechat_window()
+        .await
+        .is_ok_and(|w| w.rect.width + 20.0 >= 800.0 && w.rect.height + 20.0 >= 600.0)
+}
+
 /// 主窗口不可用（多半未登录）时报错的固定前缀，调用方据此区分“未登录”和其它失败
 pub const WECHAT_MAIN_WINDOW_UNAVAILABLE: &str = "wechat_main_window_unavailable";
 

@@ -437,6 +437,12 @@ pub fn contacts_sync_yield_check(
 
 /// 每日自动同步连不上会话后的重试间隔
 const CONTACTS_DAILY_RETRY_SECS: f64 = 600.0;
+/// 微信主窗口不可用后，多久再正式尝试一次（期间只做只读的窗口查询）
+const WECHAT_DOWN_RECHECK_SECS: f64 = 120.0;
+
+fn is_main_window_unavailable(err: &anyhow::Error) -> bool {
+    format!("{err:#}").contains(crate::wechat::WECHAT_MAIN_WINDOW_UNAVAILABLE)
+}
 
 pub struct BotCoordinator {
     pub config_path: PathBuf,
@@ -467,6 +473,10 @@ pub struct BotCoordinator {
     pub(crate) account_detector: Option<Arc<dyn Fn() -> Option<String> + Send + Sync>>,
     /// 每日自动同步连不上会话后，这个时间点之前不再重试（避免微信未登录时每分钟去点界面）
     contacts_daily_retry_at: f64,
+    /// 微信主窗口不可用（多半未登录）：这个时间点之前不去激活微信、不重连，只报“微信未登录”
+    wechat_down_until: f64,
+    /// 测试替身：主窗口是否已恢复（None 时查询真实窗口，只读）
+    pub(crate) main_window_probe: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
 }
 
 impl BotCoordinator {
@@ -577,6 +587,8 @@ impl BotCoordinator {
             configured_account_id,
             account_detector: None,
             contacts_daily_retry_at: 0.0,
+            wechat_down_until: 0.0,
+            main_window_probe: None,
         };
 
         let mut current = HashMap::new();
@@ -907,7 +919,12 @@ impl BotCoordinator {
         let switched = if let Some(cap) = &mut self.capture {
             if !cap.is_connected() {
                 cap.prepare_target(recipient, &root, &names, group);
-                cap.start().await?;
+                if let Err(e) = cap.start().await {
+                    if is_main_window_unavailable(&e) {
+                        self.wechat_down_until = (self.clock)() + WECHAT_DOWN_RECHECK_SECS;
+                    }
+                    return Err(e);
+                }
             }
             cap.retarget(recipient, &root, &names, group).await?;
             self.active_name = Some(recipient.to_string());
@@ -1574,6 +1591,23 @@ impl BotCoordinator {
             d.insert("reason".to_string(), json!("admin_pause"));
             self.health("paused", d)?;
             return Ok(());
+        }
+
+        let now = (self.clock)();
+        if now < self.wechat_down_until {
+            let back = match &self.main_window_probe {
+                Some(probe) => probe(),
+                None => crate::wechat::wechat_main_window_looks_ready().await,
+            };
+            if back {
+                self.wechat_down_until = 0.0;
+            } else {
+                // 不激活微信、不改窗口、不重连：等用户登录
+                let mut d = Map::new();
+                d.insert("reason".to_string(), json!("wechat_not_logged_in"));
+                self.health("paused", d)?;
+                return Ok(());
+            }
         }
 
         let _ = self.serve_friend_requests().await;
@@ -3319,6 +3353,46 @@ mod tests {
         *now.lock().unwrap() += CONTACTS_DAILY_RETRY_SECS;
         rt.block_on(coord.serve_contacts_sync_with(true)).unwrap();
         assert_eq!(*attempts.lock().unwrap(), 2 * per_round, "退避到期后再试");
+    }
+
+    #[test]
+    fn test_main_window_unavailable_pauses_sweep_until_window_back() {
+        let td = TestDir::new();
+        let allow = vec![AllowlistEntry {
+            recipient: "a".to_string(),
+            kind: "private".to_string(),
+            aliases: None,
+        }];
+        let cfg_path = create_test_config(td.path(), allow);
+        let mut coord = BotCoordinator::new(&cfg_path).unwrap();
+        let mut cap = MockCoordinatorCapture::new();
+        cap.connected = false;
+        cap.fail_start = true;
+        let attempts = cap.start_attempts.clone();
+        coord.capture = Some(Box::new(cap));
+        let back = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let probe_back = back.clone();
+        coord.main_window_probe = Some(Arc::new(move || probe_back.load(Ordering::SeqCst)));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        assert!(rt.block_on(coord.connect("a")).is_err());
+        let after_first = *attempts.lock().unwrap();
+        // 冷却期内：sweep 不再尝试连接，健康原因为“微信未登录”
+        rt.block_on(coord.sweep()).unwrap();
+        rt.block_on(coord.sweep()).unwrap();
+        assert_eq!(
+            *attempts.lock().unwrap(),
+            after_first,
+            "未登录时不应反复激活微信"
+        );
+        let health: Value = read_json(&coord.root.join("health.json")).unwrap();
+        assert_eq!(health["reason"], "wechat_not_logged_in", "{health}");
+        // 登录后窗口恢复：立即解除冷却
+        back.store(true, Ordering::SeqCst);
+        rt.block_on(coord.sweep()).unwrap();
+        assert!(
+            *attempts.lock().unwrap() > after_first,
+            "窗口恢复后应立即重新连接"
+        );
     }
 
     #[test]
