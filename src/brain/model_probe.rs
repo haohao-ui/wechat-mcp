@@ -191,6 +191,12 @@ mod tests {
                     assert!(Instant::now() < deadline, "probe did not connect");
                     std::thread::sleep(Duration::from_millis(10));
                 };
+                // macOS 上 accept 出来的连接继承监听口的非阻塞模式；请求还没到时 read 会立刻
+                // 返回 WouldBlock，假服务端就不回应答，测试偶发失败。这里切回阻塞并设读超时。
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
                 // 这个线程只是假服务端：客户端提前断开（例如 302 后立刻关闭连接）不是被测行为，
                 // 不能因为读写错误让整个测试失败。真正的断言仍在下面针对 probe() 的输出。
                 let mut request = [0u8; 8192];
