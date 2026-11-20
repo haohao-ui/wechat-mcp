@@ -1867,9 +1867,11 @@ impl BotCoordinator {
             Some(cap) if cap.is_connected() => return true,
             Some(cap) => match cap.start().await {
                 Ok(()) => return true,
-                Err(e) => {
-                    tracing::warn!("contacts sync: worker reconnect without target failed: {e:#}")
-                }
+                // 没有已打开的会话时这是常态（如刚换号、会话都已停止），下面会改连允许名单第一个会话；
+                // 真正连不上时由下面的 warn 报出
+                Err(e) => tracing::info!(
+                    "contacts sync: no current chat to reconnect, connecting allowlist[0]: {e:#}"
+                ),
             },
             None => return false,
         }
