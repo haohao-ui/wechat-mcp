@@ -190,6 +190,9 @@ async fn reset_list_to_top(
     budget: &mut RetryBudget,
 ) -> Result<Vec<OcrLine>> {
     const MAX_ROUNDS: usize = 12;
+    let mut last_clicked: Option<(&'static str, i64)> = None;
+    let mut consecutive_clicks: usize = 0;
+
     for _ in 0..MAX_ROUNDS {
         let v = call_resilient(capture, budget, "contacts_headers", json!({})).await?;
         let lines = lines_of(&v);
@@ -198,16 +201,43 @@ async fn reset_list_to_top(
         if lines.iter().any(is_manager_button) {
             // 在顶部
             if let Some(h) = headers.iter().find(|h| group_expanded(&lines, h, &headers)) {
+                let cur = (h.category, h.y.round() as i64);
+                let is_same = last_clicked
+                    .as_ref()
+                    .map_or(false, |(c, y)| *c == cur.0 && (y - cur.1).abs() <= 3);
+                if is_same {
+                    consecutive_clicks += 1;
+                } else {
+                    last_clicked = Some(cur);
+                    consecutive_clicks = 1;
+                }
                 toggle_click(capture, h.y).await?;
                 continue;
             }
             return Ok(lines);
         }
 
-        // 吸顶：50 <= y <= 80 的标题
-        if let Some(h) = headers.iter().find(|h| h.y >= 50.0 && h.y <= 80.0) {
-            toggle_click(capture, h.y).await?;
-            continue;
+        // 吸顶：50 <= y <= 80 且展开的标题
+        if let Some(h) = headers
+            .iter()
+            .find(|h| h.y >= 50.0 && h.y <= 80.0 && group_expanded(&lines, h, &headers))
+        {
+            let cur = (h.category, h.y.round() as i64);
+            let is_same = last_clicked
+                .as_ref()
+                .map_or(false, |(c, y)| *c == cur.0 && (y - cur.1).abs() <= 3);
+            if is_same && consecutive_clicks >= 2 {
+                // 同一个标题连续两轮在同一位置都被点了，第三次不再点它，改为向上滚动
+            } else {
+                if is_same {
+                    consecutive_clicks += 1;
+                } else {
+                    last_clicked = Some(cur);
+                    consecutive_clicks = 1;
+                }
+                toggle_click(capture, h.y).await?;
+                continue;
+            }
         }
 
         let before = screen_signature(&lines);
@@ -228,6 +258,16 @@ async fn reset_list_to_top(
                 .iter()
                 .find(|h| group_expanded(&after_lines, h, &after_headers))
             {
+                let cur = (h.category, h.y.round() as i64);
+                let is_same = last_clicked
+                    .as_ref()
+                    .map_or(false, |(c, y)| *c == cur.0 && (y - cur.1).abs() <= 3);
+                if is_same {
+                    consecutive_clicks += 1;
+                } else {
+                    last_clicked = Some(cur);
+                    consecutive_clicks = 1;
+                }
                 toggle_click(capture, h.y).await?;
                 continue;
             } else {
@@ -390,9 +430,9 @@ fn incomplete_reasons(result: &Value) -> Vec<String> {
         shortfall = shortfall.saturating_add(missing);
         let label = category_label(category);
         let head = if label.is_empty() {
-            category.clone()
+            category.as_str()
         } else {
-            format!("{label}({category})")
+            label
         };
         reasons.push(format!("{head} {synced}/{expected}，{missing} 行读不到"));
     }
@@ -4714,7 +4754,7 @@ mod tests {
         assert!(
             reasons
                 .iter()
-                .any(|r| r.contains("联系人(personal) 1/2") && r.contains("1 行读不到")),
+                .any(|r| r.contains("联系人 1/2") && r.contains("1 行读不到")),
             "{reasons:?}"
         );
     }
@@ -4755,7 +4795,7 @@ mod tests {
         assert!(
             reasons
                 .iter()
-                .any(|r| *r == "企业微信联系人(work) 16/17，1 行读不到"),
+                .any(|r| *r == "企业微信联系人 16/17，1 行读不到"),
             "{reasons:?}"
         );
 
@@ -4941,6 +4981,52 @@ mod tests {
             calls.iter().any(|(op, _)| op == "contacts_leave"),
             "无论成败都应调用 contacts_leave: {calls:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn test_reset_does_not_toggle_collapsed_header_near_sticky_band() {
+        let work = letter_group("work", "企业微信联系人", "企", &[("Q", 5)]);
+        let mut personal = letter_group("personal", "联系人", "人", &[("A", 10)]);
+        personal.expanded = true;
+
+        let mut ui = VirtualContactsUi::new(vec![work, personal]);
+        ui.counts_always = true;
+        // 98.0 - scroll_offset = 62.0 -> scroll_offset = 36.0
+        // 此时 work 标题的 y 正好是 62.0（处于 50-80 的吸顶带中，但它是收起的普通标题）
+        ui.scroll_offset = 36.0;
+
+        let mut budget = RetryBudget::instant();
+        let lines = reset_list_to_top(&mut ui, &mut budget).await.unwrap();
+
+        assert!(
+            lines.iter().any(is_manager_button),
+            "复位成功，应看到通讯录管理"
+        );
+        assert_eq!(ui.scroll_offset, 0.0);
+        assert!(!ui.groups[0].expanded, "企业微信联系人最终应收起");
+        assert!(!ui.groups[1].expanded, "联系人最终应收起");
+
+        // 断言没有对同一标题连续点击超过 2 次
+        let mut last_y: Option<f64> = None;
+        let mut consecutive = 0;
+        for &(_x, y) in &ui.list_clicks {
+            if let Some(ly) = last_y {
+                if (ly - y).abs() <= 3.0 {
+                    consecutive += 1;
+                } else {
+                    last_y = Some(y);
+                    consecutive = 1;
+                }
+            } else {
+                last_y = Some(y);
+                consecutive = 1;
+            }
+            assert!(
+                consecutive <= 2,
+                "不能对同一标题连续点击超过 2 次: clicks={:?}",
+                ui.list_clicks
+            );
+        }
     }
 
     #[tokio::test]
