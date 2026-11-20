@@ -183,6 +183,32 @@ async fn toggle_click(capture: &mut dyn CoordinatorCapture, y: f64) -> Result<()
     Ok(())
 }
 
+/// 复位时防止对同一个标题来回点击：同一分组、同一位置（±3 点）连续最多点 2 次。
+#[derive(Default)]
+struct ToggleGuard {
+    last: Option<(&'static str, f64)>,
+    count: usize,
+}
+
+impl ToggleGuard {
+    /// 允许点击就记下并返回 true；同一标题已连点 2 次则返回 false
+    fn allow(&mut self, h: &GroupHeader) -> bool {
+        let same = self
+            .last
+            .is_some_and(|(c, y)| c == h.category && (y - h.y).abs() <= 3.0);
+        if same {
+            if self.count >= 2 {
+                return false;
+            }
+            self.count += 1;
+        } else {
+            self.last = Some((h.category, h.y));
+            self.count = 1;
+        }
+        true
+    }
+}
+
 /// 把所有展开的分组收起，并将列表可靠复位到顶部。
 /// 能够处理：吸顶标题（点击收起并跳顶）、展开后读错的标题、展开的新的朋友、偶发读错的通讯录管理。
 async fn reset_list_to_top(
@@ -190,8 +216,7 @@ async fn reset_list_to_top(
     budget: &mut RetryBudget,
 ) -> Result<Vec<OcrLine>> {
     const MAX_ROUNDS: usize = 12;
-    let mut last_clicked: Option<(&'static str, i64)> = None;
-    let mut consecutive_clicks: usize = 0;
+    let mut guard = ToggleGuard::default();
 
     for _ in 0..MAX_ROUNDS {
         let v = call_resilient(capture, budget, "contacts_headers", json!({})).await?;
@@ -199,45 +224,26 @@ async fn reset_list_to_top(
         let headers = find_group_headers(&lines);
 
         if lines.iter().any(is_manager_button) {
-            // 在顶部
+            // 在顶部：逐个收起展开的分组
             if let Some(h) = headers.iter().find(|h| group_expanded(&lines, h, &headers)) {
-                let cur = (h.category, h.y.round() as i64);
-                let is_same = last_clicked
-                    .as_ref()
-                    .map_or(false, |(c, y)| *c == cur.0 && (y - cur.1).abs() <= 3);
-                if is_same {
-                    consecutive_clicks += 1;
-                } else {
-                    last_clicked = Some(cur);
-                    consecutive_clicks = 1;
+                if guard.allow(h) {
+                    toggle_click(capture, h.y).await?;
+                    continue;
                 }
-                toggle_click(capture, h.y).await?;
-                continue;
             }
             return Ok(lines);
         }
 
-        // 吸顶：50 <= y <= 80 且展开的标题
+        // 吸顶：50 <= y <= 80 且展开的标题，点它会收起并跳回顶部
         if let Some(h) = headers
             .iter()
             .find(|h| h.y >= 50.0 && h.y <= 80.0 && group_expanded(&lines, h, &headers))
         {
-            let cur = (h.category, h.y.round() as i64);
-            let is_same = last_clicked
-                .as_ref()
-                .map_or(false, |(c, y)| *c == cur.0 && (y - cur.1).abs() <= 3);
-            if is_same && consecutive_clicks >= 2 {
-                // 同一个标题连续两轮在同一位置都被点了，第三次不再点它，改为向上滚动
-            } else {
-                if is_same {
-                    consecutive_clicks += 1;
-                } else {
-                    last_clicked = Some(cur);
-                    consecutive_clicks = 1;
-                }
+            if guard.allow(h) {
                 toggle_click(capture, h.y).await?;
                 continue;
             }
+            // 同一标题已连点 2 次仍在原处：不再点它，改为向上滚动
         }
 
         let before = screen_signature(&lines);
@@ -258,21 +264,12 @@ async fn reset_list_to_top(
                 .iter()
                 .find(|h| group_expanded(&after_lines, h, &after_headers))
             {
-                let cur = (h.category, h.y.round() as i64);
-                let is_same = last_clicked
-                    .as_ref()
-                    .map_or(false, |(c, y)| *c == cur.0 && (y - cur.1).abs() <= 3);
-                if is_same {
-                    consecutive_clicks += 1;
-                } else {
-                    last_clicked = Some(cur);
-                    consecutive_clicks = 1;
+                if guard.allow(h) {
+                    toggle_click(capture, h.y).await?;
+                    continue;
                 }
-                toggle_click(capture, h.y).await?;
-                continue;
-            } else {
-                return Ok(after_lines);
             }
+            return Ok(after_lines);
         }
     }
     anyhow::bail!("contacts_list_reset_failed")
