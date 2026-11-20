@@ -3864,7 +3864,9 @@ fn test_rollback_ui_omits_installation_time() {
 #[test]
 fn theme_text_field_background_ignores_dark_current_appearance() {
     if !has_swiftc() {
-        eprintln!("swiftc not available, skipping theme_text_field_background_ignores_dark_current_appearance");
+        eprintln!(
+            "swiftc not available, skipping theme_text_field_background_ignores_dark_current_appearance"
+        );
         return;
     }
 
@@ -3944,7 +3946,9 @@ exit(testDarkAppearance())
 #[test]
 fn test_theme_style_segmented_dedup_constraints_and_preserves_icons() {
     if !has_swiftc() {
-        eprintln!("swiftc not available, skipping test_theme_style_segmented_dedup_constraints_and_preserves_icons");
+        eprintln!(
+            "swiftc not available, skipping test_theme_style_segmented_dedup_constraints_and_preserves_icons"
+        );
         return;
     }
 
@@ -4083,7 +4087,10 @@ fn test_contacts_page_narrow_layout_within_760() {
     }
     let res = run_task6_cmd("contacts_layout_760", &serde_json::json!({}))
         .expect("contacts_layout_760 command failed");
-    assert_eq!(res["ok"], true, "contacts_layout_760 returned not ok: {res}");
+    assert_eq!(
+        res["ok"], true,
+        "contacts_layout_760 returned not ok: {res}"
+    );
     assert_eq!(
         res["all_within_760"], true,
         "Components exceeded 760 pt width: {res}"
