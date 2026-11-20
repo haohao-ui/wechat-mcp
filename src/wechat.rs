@@ -365,8 +365,26 @@ pub async fn focus_wechat() -> Result<(f64, f64, f64, f64)> {
         );
         run_applescript(&script).await?;
         tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
+        let after = query_wechat_window().await?.rect;
+        if !resize_took_effect(after, target) {
+            // 实机 2026-11-20：微信退出登录后只剩 280x380 的登录窗口，尺寸固定、放大不了；
+            // 这时不是“窗口过小”，而是主窗口不在（多半未登录），不能继续点界面
+            bail!(
+                "{WECHAT_MAIN_WINDOW_UNAVAILABLE}: 微信主窗口不可用（窗口 {}x{}，放大无效），可能未登录，请先在微信里登录",
+                after.width.round(),
+                after.height.round()
+            );
+        }
     }
     get_wechat_window_rect().await
+}
+
+/// 主窗口不可用（多半未登录）时报错的固定前缀，调用方据此区分“未登录”和其它失败
+pub const WECHAT_MAIN_WINDOW_UNAVAILABLE: &str = "wechat_main_window_unavailable";
+
+/// 调整窗口后是否真的变成了目标尺寸（容差 20 点）
+fn resize_took_effect(after: WindowRect, target: WindowRect) -> bool {
+    after.width + 20.0 >= target.width && after.height + 20.0 >= target.height
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
@@ -1973,6 +1991,21 @@ mod tests {
             adjusted_window_rect(rect(100.0, 100.0, 800.0, 600.0), &screens).unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn resize_that_does_not_take_means_main_window_unavailable() {
+        let target = rect(31.0, 124.0, 800.0, 600.0);
+        // 实机登录窗口：放大后仍是 280x380
+        assert!(!resize_took_effect(
+            rect(400.0, 301.0, 280.0, 380.0),
+            target
+        ));
+        assert!(resize_took_effect(rect(31.0, 124.0, 800.0, 600.0), target));
+        assert!(resize_took_effect(rect(31.0, 124.0, 790.0, 590.0), target));
+        // 小屏幕：目标就是屏幕大小，放大到屏幕即算成功
+        let small = rect(0.0, 0.0, 640.0, 480.0);
+        assert!(resize_took_effect(small, small));
     }
 
     #[test]

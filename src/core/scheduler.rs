@@ -435,6 +435,9 @@ pub fn contacts_sync_yield_check(
 // BotCoordinator: 对齐 coordinator.py
 // ---------------------------------------------------------------------------
 
+/// 每日自动同步连不上会话后的重试间隔
+const CONTACTS_DAILY_RETRY_SECS: f64 = 600.0;
+
 pub struct BotCoordinator {
     pub config_path: PathBuf,
     pub config: BotConfig,
@@ -462,6 +465,8 @@ pub struct BotCoordinator {
     /// 配置文件里的账号名（状态目录归属）；config.account_id 是当前登录的微信账号
     pub configured_account_id: String,
     pub(crate) account_detector: Option<Arc<dyn Fn() -> Option<String> + Send + Sync>>,
+    /// 每日自动同步连不上会话后，这个时间点之前不再重试（避免微信未登录时每分钟去点界面）
+    contacts_daily_retry_at: f64,
 }
 
 impl BotCoordinator {
@@ -571,6 +576,7 @@ impl BotCoordinator {
             default_brain: None,
             configured_account_id,
             account_detector: None,
+            contacts_daily_retry_at: 0.0,
         };
 
         let mut current = HashMap::new();
@@ -2213,11 +2219,18 @@ impl BotCoordinator {
                 now,
             );
 
-        if should_sync && self.capture.is_some() {
+        if should_sync && self.capture.is_some() && now >= self.contacts_daily_retry_at {
             if !self.ensure_capture_connected().await {
-                // 连不上不记录每日尝试，下一轮空闲时再试。
+                // 连不上不记录每日尝试（登录后当天还要能同步），但 10 分钟内不再重试：
+                // 实机 2026-11-20 微信退出登录后，每分钟都去激活微信、改窗口、找搜索框
+                self.contacts_daily_retry_at = now + CONTACTS_DAILY_RETRY_SECS;
+                tracing::info!(
+                    retry_in_secs = CONTACTS_DAILY_RETRY_SECS,
+                    "contacts_daily_sync_connect_backoff"
+                );
                 return Ok(());
             }
+            self.contacts_daily_retry_at = 0.0;
             crate::core::contacts::sync::record_daily_sync_attempt(
                 &self.root,
                 &self.config.account_id,
@@ -2471,6 +2484,9 @@ mod tests {
         prepared: Option<String>,
         download_error: Option<String>,
         probe_batches: Arc<Mutex<Vec<Vec<String>>>>,
+        start_attempts: Arc<Mutex<usize>>,
+        /// 模拟微信未登录：start 永远失败
+        fail_start: bool,
     }
 
     impl MockCoordinatorCapture {
@@ -2488,6 +2504,8 @@ mod tests {
                 prepared: None,
                 download_error: None,
                 probe_batches: Arc::new(Mutex::new(Vec::new())),
+                start_attempts: Arc::new(Mutex::new(0)),
+                fail_start: false,
             }
         }
 
@@ -2504,6 +2522,10 @@ mod tests {
     impl CoordinatorCapture for MockCoordinatorCapture {
         fn start<'a>(&'a mut self) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
             Box::pin(async move {
+                *self.start_attempts.lock().unwrap() += 1;
+                if self.fail_start {
+                    anyhow::bail!("wechat_main_window_unavailable: 微信主窗口不可用");
+                }
                 if self.require_target && self.prepared.is_none() && self.target_name.is_none() {
                     anyhow::bail!(
                         "worker start requires a target chat (prepare_target before start)"
@@ -3262,6 +3284,41 @@ mod tests {
             !result.to_string().contains("error"),
             "暂停期间也要能连上并同步: {result}"
         );
+    }
+
+    #[test]
+    fn test_daily_contacts_sync_backs_off_when_chat_unreachable() {
+        // 实机 2026-11-20：微信退出登录后，每日自动同步每分钟都去连会话（激活微信、改窗口、找搜索框）
+        let td = TestDir::new();
+        let allow = vec![AllowlistEntry {
+            recipient: "a".to_string(),
+            kind: "private".to_string(),
+            aliases: None,
+        }];
+        let cfg_path = create_test_config(td.path(), allow);
+        let mut coord = BotCoordinator::new(&cfg_path).unwrap();
+        let mut cap = MockCoordinatorCapture::new();
+        cap.connected = false;
+        cap.fail_start = true;
+        let attempts = cap.start_attempts.clone();
+        coord.capture = Some(Box::new(cap));
+        let now = Arc::new(Mutex::new(1_795_150_000.0_f64)); // 当地时间在 3 点之后
+        let clock_now = now.clone();
+        coord.clock = Arc::new(move || *clock_now.lock().unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(coord.serve_contacts_sync_with(true)).unwrap();
+        let per_round = *attempts.lock().unwrap();
+        assert!(per_round >= 1, "到期后应尝试连接");
+        *now.lock().unwrap() += 60.0;
+        rt.block_on(coord.serve_contacts_sync_with(true)).unwrap();
+        assert_eq!(
+            *attempts.lock().unwrap(),
+            per_round,
+            "连不上后 10 分钟内不再重试"
+        );
+        *now.lock().unwrap() += CONTACTS_DAILY_RETRY_SECS;
+        rt.block_on(coord.serve_contacts_sync_with(true)).unwrap();
+        assert_eq!(*attempts.lock().unwrap(), 2 * per_round, "退避到期后再试");
     }
 
     #[test]
