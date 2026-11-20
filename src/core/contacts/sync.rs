@@ -978,6 +978,37 @@ fn measure_shift(
     Some(shift)
 }
 
+/// 量不出位移时的诊断（只记数字）：两屏各有几行、几行有名字、几个名字在本屏唯一、两屏共有几个唯一名字
+fn log_unmeasured_shift(category: &str, ticks: u32, prev: &[ScrollRow], next: &[ScrollRow]) {
+    let prior = scroll_row_keys(prev);
+    let current = scroll_row_keys(next);
+    let unique = |rows: &[(f64, String)]| {
+        rows.iter()
+            .filter(|(_, k)| !k.is_empty() && unique_key_y(rows, k).is_some())
+            .count()
+    };
+    let common = prior
+        .iter()
+        .filter(|(_, k)| {
+            !k.is_empty()
+                && unique_key_y(&prior, k).is_some()
+                && unique_key_y(&current, k).is_some()
+        })
+        .count();
+    info!(
+        category,
+        ticks,
+        prev_rows = prior.len(),
+        prev_named = prior.iter().filter(|(_, k)| !k.is_empty()).count(),
+        prev_unique = unique(&prior),
+        next_rows = current.len(),
+        next_named = current.iter().filter(|(_, k)| !k.is_empty()).count(),
+        next_unique = unique(&current),
+        common_unique = common,
+        "contacts_sync_shift_unmeasured"
+    );
+}
+
 fn avatar_shift_hits(prior: &[(f64, String)], current: &[(f64, String)], shift: f64) -> usize {
     let mut hits = 0;
     let mut remaining = current;
@@ -1661,6 +1692,7 @@ async fn sync_group(
                 screen = next;
             }
             _ if ticks == 1 => {
+                log_unmeasured_shift(category, ticks, &rows, &next_rows);
                 // 1 格远小于一屏，不可能跳过人：量不出位移也直接接受新的一屏，
                 // 并把本屏所有行重新核对一遍（done_until 清零）。退回去重来只会原地打转。
                 unmeasured_single += 1;
@@ -1677,6 +1709,7 @@ async fn sync_group(
                 screen = next;
             }
             _ => {
+                log_unmeasured_shift(category, ticks, &rows, &next_rows);
                 let (back, restored) =
                     recover_scroll(capture, retry, ticks, &screen, &rows, category).await?;
                 single_steps = ticks;

@@ -998,4 +998,13 @@ mod tests {
             18.0
         )));
     }
+
+    #[test]
+    fn test_group_title_tolerates_observed_device_reads() {
+        // 专用机 2026-11-20 实读：收起箭头读成全角＞、展开箭头读成♥、“新的朋友”漏读“的”
+        assert_eq!(group_title_category("＞新朋友"), Some("new_friends"));
+        assert_eq!(group_title_category("♥企业微信联系人"), Some("work"));
+        assert_eq!(group_title_category("＞联系人"), Some("personal"));
+        assert_eq!(group_title_category("＞公众号、服务号"), Some("official"));
+    }
 }
