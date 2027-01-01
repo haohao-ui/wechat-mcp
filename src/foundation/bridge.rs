@@ -1254,6 +1254,16 @@ impl BridgeSession {
     }
 }
 
+// The gateway account is not the logged-in WeChat account. A new bridge is
+// created on account switches. Only pass a preference key to the UI.
+fn panel_account_key(state_dir: &Path) -> String {
+    let login = crate::core::wechat_account::effective_account_id(state_dir, "");
+    if login.trim().is_empty() {
+        return String::new();
+    }
+    crate::core::brain_profiles::sha256(login.as_bytes())
+}
+
 /// 启动销售助手面板桥接；随 serve-core 的停止标记退出，并清理面板子进程。
 pub async fn run_copilot_bridge(
     config: BotConfig,
@@ -1267,6 +1277,7 @@ pub async fn run_copilot_bridge(
     let runtime = Arc::new(build_copilot_runtime(&config, &gateway_db)?);
 
     let mut command = Command::new(&panel_binary);
+    command.env("WBOT_LOGIN_KEY", panel_account_key(&state_dir));
     command
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -1308,7 +1319,7 @@ pub async fn run_copilot_bridge(
 
     let synced_roots = sync_agent_knowledge(&config, &runtime.store).await;
     tracing::info!(roots = ?synced_roots, "copilot_knowledge_ready");
-    let account_label = format!("{} · 销售助手模式", config.account_id);
+    let account_label = "当前微信".to_owned();
     let mut session = BridgeSession {
         runtime,
         config,
@@ -1415,6 +1426,19 @@ pub async fn run_copilot_bridge(
 mod tests {
     use super::*;
     use crate::foundation::{DraftSuggestion, NextStepItem, TaskResult};
+
+    #[test]
+    fn panel_names_are_scoped_to_the_login_not_gateway_or_recipient() {
+        let dir = std::env::temp_dir().join(format!("panel-login-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        assert!(panel_account_key(&dir).is_empty());
+        crate::core::wechat_account::record_current_account(&dir, "first-login", 1.0).unwrap();
+        let first = panel_account_key(&dir);
+        assert_eq!(first.len(), 64);
+        crate::core::wechat_account::record_current_account(&dir, "second-login", 2.0).unwrap();
+        assert_ne!(first, panel_account_key(&dir));
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn outcome_maps_to_panel_card_command() {

@@ -30,3 +30,6 @@ gateway.local.json
 docs/business/*.pdf
 # Python 不是本项目开发语言：离线报告脚本只保留在本机，不入库
 docs/business/*.py
+
+# Local WeChat screenshots and their fixture metadata are private.
+/tests/fixtures/frames/

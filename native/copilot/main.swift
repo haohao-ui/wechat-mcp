@@ -465,7 +465,36 @@ final class CopilotPanelController: NSObject {
     private var panelSize = NSSize(width: 400, height: 640)
 
     private let recipientLabel = NSTextField(labelWithString: "等待连接微信会话...")
-    private let accountLabel = NSTextField(labelWithString: "销售助手模式")
+    private let accountLabel = NSTextField(labelWithString: "当前微信")
+    private let loginKey = ProcessInfo.processInfo.environment["WBOT_LOGIN_KEY"] ?? ""
+    private let aliases = UserDefaults(suiteName: "local.wechat-mcp.copilot")
+    private var aliasKey: String? { loginKey.isEmpty ? nil : "login_" + loginKey }
+    private var accountFallback = "当前微信"
+
+    private func refreshAccountLabel() {
+        let name = aliasKey.flatMap { aliases?.string(forKey: $0) } ?? ""
+        accountLabel.stringValue = name.isEmpty ? accountFallback : name
+        accountLabel.toolTip = aliasKey == nil ? nil : accountLabel.stringValue + " · 点击修改本机微信昵称"
+        accountLabel.setAccessibilityLabel("当前微信：" + accountLabel.stringValue)
+    }
+
+    @objc private func editAccountName() {
+        guard let key = aliasKey, let aliases else { return }
+        let alert = NSAlert()
+        alert.messageText = "当前微信昵称"
+        alert.informativeText = "仅在本机显示，切换微信账号后分别记住。留空可清除。"
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 26))
+        input.stringValue = aliases.string(forKey: key) ?? ""
+        alert.accessoryView = input
+        alert.window.initialFirstResponder = input
+        alert.addButton(withTitle: "保存")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let value = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty { aliases.removeObject(forKey: key) }
+        else { aliases.set(String(value.prefix(64)), forKey: key) }
+        refreshAccountLabel()
+    }
     private let scrollView = NSScrollView()
     private let contentStack = NSStackView()
     private let inputField = NSTextField()
@@ -527,7 +556,9 @@ final class CopilotPanelController: NSObject {
         recipientLabel.maximumNumberOfLines = 1
         recipientLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        accountLabel.font = .systemFont(ofSize: 10.5, weight: .regular)
+        refreshAccountLabel()
+        accountLabel.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(editAccountName)))
+        accountLabel.font = .systemFont(ofSize: 11, weight: .regular)
         accountLabel.textColor = CopilotTheme.textSecondary
         accountLabel.lineBreakMode = .byTruncatingTail
         accountLabel.maximumNumberOfLines = 1
@@ -812,7 +843,9 @@ final class CopilotPanelController: NSObject {
                     visibleFrame: visible
                 )
                 panel.setFrameOrigin(origin)
-                panel.orderFront(nil)
+                #if !COPILOT_UI_TEST
+            panel.orderFront(nil)
+            #endif
             }
         case "card":
             if let r = cmd.recipient {
@@ -829,20 +862,17 @@ final class CopilotPanelController: NSObject {
                     connectChip.titleText = "已连接"
                 }
             }
-            if let acc = cmd.account_label, !acc.isEmpty {
-                accountLabel.toolTip = acc
-                if let tail = acc.split(separator: "·").last {
-                    let trimmed = tail.trimmingCharacters(in: .whitespaces)
-                    accountLabel.stringValue = trimmed.isEmpty ? acc : trimmed
-                } else {
-                    accountLabel.stringValue = acc
-                }
-            }
+            let label = (cmd.account_label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            // Older bridges send the gateway ID followed by a mode, not a nickname.
+            accountFallback = label.isEmpty || label.hasSuffix("销售助手模式") ? "当前微信" : label
+            refreshAccountLabel()
             lastNextSteps = cmd.next_steps ?? []
             lastSuggestions = cmd.suggestions ?? []
             lastTaskSummary = cmd.task_summary
             renderCards(nextSteps: lastNextSteps, suggestions: lastSuggestions, taskSummary: lastTaskSummary)
+            #if !COPILOT_UI_TEST
             panel.orderFront(nil)
+            #endif
         case "usage":
             updateUsage(used: cmd.token_used ?? 0, limit: cmd.token_limit ?? 20_000_000)
         case "hide":
@@ -941,16 +971,15 @@ final class CopilotPanelController: NSObject {
     }
 
     private func addSuggestionCard(index: Int, draft: DraftPayload) {
-        let highlighted = index == 0
         let card = CardView(
-            background: highlighted ? CopilotTheme.brandSoft : CopilotTheme.cardBackground,
-            border: highlighted ? CopilotTheme.brandSoftBorder : CopilotTheme.cardBorder,
+            background: CopilotTheme.brandSoft,
+            border: CopilotTheme.brandSoftBorder,
             borderWidth: 1
         )
         let title = NSMutableAttributedString()
         title.append(NSAttributedString(string: "回复 \(index + 1)", attributes: [
             .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
-            .foregroundColor: highlighted ? NSColor(hex: "#176540") : CopilotTheme.textPrimary,
+            .foregroundColor: NSColor(hex: "#176540"),
         ]))
         if let scenario = draft.scenario, !scenario.isEmpty {
             title.append(NSAttributedString(string: "：\(scenario)", attributes: [
@@ -1222,6 +1251,50 @@ func runSelfTest() -> Int32 {
     print("wechat_copilot self-test passed")
     return 0
 }
+
+#if COPILOT_UI_TEST
+extension CopilotPanelController {
+    func verifyReplyCards(output: URL) throws {
+        let demoName = ProcessInfo.processInfo.environment["WBOT_TEST_NICKNAME"] ?? "示例 · 工作号"
+        let sample = """
+        {"type":"card","recipient":"周末读书会","account_label":"当前微信",
+         "next_steps":[{"summary":"群里有人询问周末读书会的时间和地点。"}],
+         "suggestions":[
+           {"label":"回复 1","scenario":"直接确认时间","reply_text":"周六下午两点见！地点还是上次那家书店，二楼靠窗的长桌。"},
+           {"label":"回复 2","scenario":"邀请第一次参加的朋友","reply_text":"这周六下午两点，欢迎大家一起读书。第一次来的朋友可以提前十分钟到，我在书店门口等大家。","risk_warning":"发送前请确认到场时间。"}]}
+        """
+        let command = try JSONDecoder().decode(CopilotCommand.self, from: Data(sample.utf8))
+        guard let key = aliasKey, key.hasPrefix("login_ui-test-"), let aliases else { fatalError() }
+        defer { aliases.removeObject(forKey: key) }
+        aliases.set(demoName, forKey: key)
+        apply(command)
+        precondition(accountLabel.stringValue == demoName && recipientLabel.stringValue == "周末读书会")
+        let cards = contentStack.arrangedSubviews.suffix(2)
+        precondition(cards.count == 2)
+        for card in cards {
+            precondition(card.layer?.borderWidth == 1 && card.layer?.borderColor == CopilotTheme.brandSoftBorder.cgColor)
+            precondition(card.layer?.backgroundColor == CopilotTheme.brandSoft.cgColor)
+        }
+        for width: CGFloat in [320, 400] {
+            resizePanelIfNeeded(width: width)
+            panel.layoutIfNeeded()
+            guard let root = panel.contentView,
+                  let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds) else { fatalError() }
+            root.cacheDisplay(in: root.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])!.write(to: output.appendingPathComponent("copilot-\(Int(width)).png"))
+        }
+        aliases.removeObject(forKey: key)
+        apply(command)
+        precondition(accountLabel.stringValue == "当前微信")
+        panel.orderOut(nil)
+        print("Copilot account and card tests passed")
+    }
+}
+let testApp = NSApplication.shared
+testApp.setActivationPolicy(.prohibited)
+try CopilotPanelController().verifyReplyCards(output: URL(fileURLWithPath: CommandLine.arguments[1]))
+exit(0)
+#endif
 
 if CommandLine.arguments.contains("--self-test") {
     exit(runSelfTest())

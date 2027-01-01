@@ -96,4 +96,37 @@ if ! grep -Fq 'sign_file "$HOME/Applications/Wbot.app"' <<<"$DRY_RUN_OUTPUT"; th
   exit 1
 fi
 
+check_line=$(grep -n 'control config-check' <<<"$DRY_RUN_OUTPUT" | head -1 | cut -d: -f1)
+switch_line=$(grep -n 'mv .*stage-.*wechat-mcp' <<<"$DRY_RUN_OUTPUT" | head -1 | cut -d: -f1)
+test "$check_line" -lt "$switch_line"
 echo "=== Task 5 deploy & signing tests passed! ==="
+
+# Isolated repo and fake SSH: an invalid source must fail before contacting the Mac.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/scripts" "$tmp/bin"
+cp scripts/deploy_host.sh "$tmp/scripts/"
+printf '%s\n' '#!/bin/sh' 'touch "$CONTACT_MARKER"; exit 99' > "$tmp/bin/ssh"
+chmod +x "$tmp/bin/ssh"
+export CONTACT_MARKER="$tmp/contacted"
+export PATH="$tmp/bin:$PATH"
+cd "$tmp"
+git init -q -b main
+git add scripts
+git -c user.name=Test -c user.email=test@example.com commit -qm initial
+expect_blocked() {
+  if ./scripts/deploy_host.sh fake-host --app --yes >.git/check.log 2>&1; then exit 1; fi
+  grep -q '拒绝部署' .git/check.log
+  test ! -f "$CONTACT_MARKER"
+  rm .git/check.log
+}
+git switch -qc old
+expect_blocked
+git switch -q main
+touch untracked
+expect_blocked
+rm untracked
+# On a clean main the first call should reach only the local fake SSH.
+./scripts/deploy_host.sh fake-host --app --yes >/dev/null 2>&1 && exit 1
+test -f "$CONTACT_MARKER"
+echo "Deploy source checks passed"

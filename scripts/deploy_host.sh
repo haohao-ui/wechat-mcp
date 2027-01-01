@@ -22,6 +22,22 @@ for arg in "$@"; do
 done
 if [ $((APP+WORKER+MCP)) -eq 0 ]; then APP=1; WORKER=1; MCP=1; fi
 case "$HOST" in -*|*" "*) usage ;; esac
+# Validate before even the first SSH call. Dry runs remain available on any branch.
+if [ "$YES" -eq 1 ]; then
+  if [ "$(git branch --show-current)" != main ]; then
+    echo "拒绝部署：请从 main 工作树运行。可用 git worktree list 查看路径。" >&2
+    exit 1
+  fi
+  changes=$(git status --porcelain --untracked-files=normal)
+  if [ -n "$changes" ]; then
+    echo "拒绝部署：main 有未提交文件，请先核对并提交。" >&2
+    exit 1
+  fi
+  if git show-ref --verify --quiet refs/remotes/origin/main && ! git merge-base --is-ancestor origin/main HEAD; then
+    echo "拒绝部署：本地 main 尚未包含已获取的 origin/main。" >&2
+    exit 1
+  fi
+fi
 TS=$(date +%s)
 GIT_REV=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 VERSION_DATE=$(date +%Y%m%d%H%M%S)
@@ -58,17 +74,10 @@ remote "verify code signing certificate '$CERT_NAME'" "
   }
 "
 
-# 记录版本号到 ~/.wechat-rpa/VERSION
-remote "record version $APP_VERSION" "
-  mkdir -p \"\$HOME/.wechat-rpa\"
-  echo \"$APP_VERSION\" > \"\$HOME/.wechat-rpa/VERSION\"
-  chmod 0644 \"\$HOME/.wechat-rpa/VERSION\"
-"
-
 if [ $APP -eq 1 ] || [ $WORKER -eq 1 ]; then
   # A fresh source tree on the target; the calibrated layout maps in ~/.wechat-rpa/layout are never touched.
   SRC_TAR=$(mktemp -t wechat-src)
-  local_step "pack native sources" tar czf "$SRC_TAR" native/bootstrap native/overlay native/common native/eyes native/action native/bot native/click native/interaction native/copilot native/wechat_bubbles.swift native/wechat_ocr.swift native/macos skills
+  local_step "pack native sources" git archive --format=tar.gz -o "$SRC_TAR" "$GIT_REV" -- native/bootstrap native/overlay native/common native/eyes native/action native/bot native/click native/interaction native/copilot native/wechat_bubbles.swift native/wechat_ocr.swift native/macos skills
   echo "--- upload sources"
   if [ $YES -eq 1 ]; then
     ssh -o BatchMode=yes -o LogLevel=ERROR "$HOST" 'rm -rf "$HOME/.wechat-rpa/src.new" && mkdir -p "$HOME/.wechat-rpa/src.new" && tar xzf - -C "$HOME/.wechat-rpa/src.new"' < "$SRC_TAR"
@@ -124,10 +133,19 @@ if [ $MCP -eq 1 ]; then
     dst="$HOME/.wechat-rpa/bin/wechat-mcp"; [ -f "$dst" ] && cp -p "$dst" "$dst.before-$TS"; true'
   echo "--- upload wechat-mcp ($MCP_BIN)"
   if [ $YES -eq 1 ]; then
-    ssh -o BatchMode=yes -o LogLevel=ERROR "$HOST" 'mkdir -p "$HOME/.wechat-rpa/bin" && cat > "$HOME/.wechat-rpa/bin/wechat-mcp.new" && chmod 0755 "$HOME/.wechat-rpa/bin/wechat-mcp.new" && mv "$HOME/.wechat-rpa/bin/wechat-mcp.new" "$HOME/.wechat-rpa/bin/wechat-mcp"' < "$MCP_BIN"
+    ssh -o BatchMode=yes -o LogLevel=ERROR "$HOST" "stage=\$HOME/.wechat-rpa/bin/stage-$TS;"' mkdir -m 700 -p "$stage" && cat > "$stage/wechat-mcp" && chmod 0755 "$stage/wechat-mcp"' < "$MCP_BIN"
   else echo "[dry-run] ssh $HOST 'cat > ~/.wechat-rpa/bin/wechat-mcp' < $MCP_BIN"; fi
-  remote "sign wechat-mcp" '
-    sign_file "$HOME/.wechat-rpa/bin/wechat-mcp"'
+  remote "sign and validate wechat-mcp before switching" '
+    sign_file "$HOME/.wechat-rpa/bin/stage-$TS/wechat-mcp"
+    cfg="$HOME/.WeChatRPABot/config.json"
+    if [ -f "$cfg" ]; then
+      "$HOME/.wechat-rpa/bin/stage-$TS/wechat-mcp" control config-check --config "$cfg" >/dev/null || {
+        echo "配置不兼容，已保留正在使用的核心。" >&2
+        exit 1
+      }
+    fi
+    mv "$HOME/.wechat-rpa/bin/stage-$TS/wechat-mcp" "$HOME/.wechat-rpa/bin/wechat-mcp"
+    rmdir "$HOME/.wechat-rpa/bin/stage-$TS"'
   # 应用更新页的回滚依赖 wechat-updater；它一直在 bin 目录里但以前没被部署，
   # 结果机器上留着旧版（没有 rollback-status），回滚卡片只能显示「暂不可用」。
   remote "back up wechat-updater" '
@@ -221,6 +239,13 @@ if [ $APP -eq 1 ]; then
     pgrep -f "Wbot.app/Contents/MacOS/wechat-cs-host" >/dev/null || { echo "ERROR: host died after 10s" >&2; exit 1; }
     ls -l "$HOME/.wechat-rpa/core.sock" 2>/dev/null || echo "(core.sock not created yet; check 核心服务 in the app)"'
 fi
+
+# 记录版本号到 ~/.wechat-rpa/VERSION
+remote "record version $APP_VERSION" "
+  mkdir -p \"\$HOME/.wechat-rpa\"
+  echo \"$APP_VERSION\" > \"\$HOME/.wechat-rpa/VERSION\"
+  chmod 0644 \"\$HOME/.wechat-rpa/VERSION\"
+"
 
 if [ "$YES" -eq 1 ]; then
   echo "=== done ==="
