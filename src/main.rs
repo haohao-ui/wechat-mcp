@@ -44,6 +44,10 @@ pub fn exit_code_for_serve_error(err: &anyhow::Error) -> i32 {
 }
 
 fn main() -> Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--build-revision")) {
+        println!("{}", option_env!("WBOT_RELEASE_COMMIT").unwrap_or("development"));
+        return Ok(());
+    }
     // Environment changes must happen before the multi-threaded runtime starts its worker threads.
     core::serve::ensure_locale();
     tokio::runtime::Builder::new_multi_thread()

@@ -40,6 +40,22 @@ if [ "$YES" -eq 1 ]; then
 fi
 TS=$(date +%s)
 GIT_REV=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+# One release per repository, including invocations from linked worktrees.
+if [ "$YES" -eq 1 ]; then
+  deploy_lock="$(git rev-parse --git-common-dir)/wbot-host-deploy.lock"
+  if ! mkdir "$deploy_lock" 2>/dev/null; then
+    echo "拒绝部署：已有部署任务，或上次异常退出留下锁 ${deploy_lock}。请先核实部署进程。" >&2
+    exit 1
+  fi
+  trap 'rmdir "$deploy_lock"' EXIT
+fi
+verify_source() {
+  [ "$YES" -eq 1 ] || return 0
+  if [ "$(git rev-parse --short HEAD)" != "$GIT_REV" ] || [ "$(git branch --show-current)" != main ] || [ -n "$(git status --porcelain)" ]; then
+    echo "拒绝部署：构建期间 main 或文件已变化。" >&2
+    exit 1
+  fi
+}
 VERSION_DATE=$(date +%Y%m%d%H%M%S)
 APP_VERSION="${GIT_REV}-${VERSION_DATE}"
 CERT_NAME="WeChat CS Local Signing"
@@ -142,11 +158,11 @@ if [ $WORKER -eq 1 ] && [ $APP -eq 0 ]; then
 fi
 
 if [ $MCP -eq 1 ]; then
-  local_step "cross-build wechat-mcp for x86_64 macOS 12" env MACOSX_DEPLOYMENT_TARGET=12.0 cargo build --release --locked --target x86_64-apple-darwin --bin wechat-mcp --bin wechat-updater
-  # cargo 的 target 目录可能被 ~/.cargo/config.toml 的 build.target-dir 或 CARGO_TARGET_DIR
-  # 改到仓库之外（本机就是 ~/.cache/cargo-target），不能写死 ./target。
-  TARGET_DIR=$(cargo metadata --format-version 1 --no-deps 2>/dev/null | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
-  [ -n "$TARGET_DIR" ] || TARGET_DIR="$(pwd)/target"
+  verify_source
+  # Never use a shared Cargo output from another branch, even when its mtime is newer.
+  TARGET_DIR="$HOME/Library/Caches/Wbot/host-release"
+  local_step "cross-build wechat-mcp for x86_64 macOS 12" env WBOT_RELEASE_COMMIT="$GIT_REV" CARGO_TARGET_DIR="$TARGET_DIR" MACOSX_DEPLOYMENT_TARGET=12.0 cargo build --release --locked --target x86_64-apple-darwin --bin wechat-mcp --bin wechat-updater
+  verify_source
   MCP_BIN="$TARGET_DIR/x86_64-apple-darwin/release/wechat-mcp"
   UPDATER_BIN="$TARGET_DIR/x86_64-apple-darwin/release/wechat-updater"
   if [ $YES -eq 1 ] && { [ ! -x "$MCP_BIN" ] || [ ! -x "$UPDATER_BIN" ]; }; then
@@ -161,6 +177,11 @@ if [ $MCP -eq 1 ]; then
   else echo "[dry-run] ssh $HOST 'cat > ~/.wechat-rpa/bin/wechat-mcp' < $MCP_BIN"; fi
   remote "sign and validate wechat-mcp before switching" '
     sign_file "$HOME/.wechat-rpa/bin/stage-$TS/wechat-mcp"
+    built=$("$HOME/.wechat-rpa/bin/stage-$TS/wechat-mcp" --build-revision)
+    if [ "$built" != "${APP_VERSION%%-*}" ]; then
+      echo "拒绝部署：核心提交与本次发布不一致。" >&2
+      exit 1
+    fi
     cfg="$HOME/.WeChatRPABot/config.json"
     if [ -f "$cfg" ]; then
       "$HOME/.wechat-rpa/bin/stage-$TS/wechat-mcp" control config-check --config "$cfg" >/dev/null || {
@@ -195,6 +216,7 @@ if [ $MCP -eq 1 ]; then
 fi
 
 if [ $APP -eq 1 ]; then
+  verify_source
   remote "build, sign and install Wbot.app" '
     cd "$HOME/.wechat-rpa/src"
     swiftc -O -target x86_64-apple-macos12 native/bootstrap/*.swift native/eyes/Screens.swift -o /tmp/wechat-cs-host.$TS

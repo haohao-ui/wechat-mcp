@@ -126,6 +126,13 @@ git switch -q main
 touch untracked
 expect_blocked
 rm untracked
+mkdir .git/wbot-host-deploy.lock
+expect_blocked
+rmdir .git/wbot-host-deploy.lock
+grep -Fq 'CARGO_TARGET_DIR="$TARGET_DIR"' scripts/deploy_host.sh
+grep -Fq -- '--build-revision' scripts/deploy_host.sh
+check_rev=$(grep -n -- '--build-revision' <<<"$DRY_RUN_OUTPUT" | head -1 | cut -d: -f1)
+test "$check_rev" -lt "$switch_line"
 # On a clean main the first call should reach only the local fake SSH.
 ./scripts/deploy_host.sh fake-host --app --yes >/dev/null 2>&1 && exit 1
 test -f "$CONTACT_MARKER"
