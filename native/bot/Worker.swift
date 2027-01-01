@@ -130,12 +130,39 @@ func restoreMinimizedWeChat() throws {
 /// back inside its display when 880x640 would not fit. Only the AX main window is ever touched,
 /// never in full screen; any doubt (several candidates, no permission, change not taking effect)
 /// is "window unavailable" and retried next sweep. manage == false: check only.
+///
+/// In dedicated-machine mode the operator may bring the Wbot window (or another app) to the front.
+/// Clicks are refused while WeChat is covered (wechat_row_not_topmost), so bring WeChat back before
+/// every managed GUI operation. Mirrors `wechat_click activate` in native/click/main.swift.
+func bringWeChatToFront(pid: pid_t) {
+    guard pid > 0, let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return }
+    if !app.isActive || NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
+        _ = app.activate(options: [.activateIgnoringOtherApps])
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.75
+        while (!app.isActive || NSWorkspace.shared.frontmostApplication?.processIdentifier != pid)
+                && ProcessInfo.processInfo.systemUptime < deadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.025))
+        }
+    }
+    // Restoring Wbot from the Dock may put it above WeChat even while WeChat is still active.
+    // Raise only WeChat's main window.
+    if AXIsProcessTrusted() {
+        let client = AXUIElementCreateApplication(pid)
+        var window: CFTypeRef?
+        if AXUIElementCopyAttributeValue(client, kAXMainWindowAttribute as CFString, &window) == .success,
+           let main = window, CFGetTypeID(main) == AXUIElementGetTypeID() {
+            _ = AXUIElementPerformAction(main as! AXUIElement, kAXRaiseAction as CFString)
+        }
+    }
+}
+
 func readyWindow(manage: Bool) throws -> (window: [String:Any], resized: Bool) {
     var window: [String:Any]
     do { window = try selectedWindow() } catch Failure.invalid("wechat_not_visible") where manage {
         try restoreMinimizedWeChat()
         window = try selectedWindow()
     }
+    if manage { bringWeChatToFront(pid: pid_t(window["pid"] as? Int ?? 0)) }
     let x = window["x"] as! Double, y = window["y"] as! Double
     let width = window["width"] as! Double, height = window["height"] as! Double
     if width.rounded() == 880 && height.rounded() == 640 { return (window, false) }

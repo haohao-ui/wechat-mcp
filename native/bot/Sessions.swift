@@ -180,7 +180,7 @@ struct SessionOpenIO {
     var windowFrame: (UInt32) -> CGRect? = { windowFrameFor(id: $0) }
     var frontmostPID: () -> Int32? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
     var activate: (Int32) -> Void = { pid in
-        if let app = NSRunningApplication(processIdentifier: pid) { app.activate(options: []) }
+        if let app = NSRunningApplication(processIdentifier: pid) { app.activate(options: [.activateIgnoringOtherApps]) }
     }
     var click: (CGRect, CGRect, SessionSafetyCheck) throws -> CGPoint = defaultSessionClick
     var scroll: (CGRect, Int32, Int) throws -> Void = defaultSessionScroll
@@ -293,7 +293,7 @@ func openSessionRow(_ targets: [String], probe: SessionProbe, capture: @escaping
         windowFrame: { windowFrameFor(id: $0) },
         frontmostPID: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
         activate: { pid in
-            if let app = NSRunningApplication(processIdentifier: pid) { app.activate(options: []) }
+            if let app = NSRunningApplication(processIdentifier: pid) { app.activate(options: [.activateIgnoringOtherApps]) }
         },
         click: { rect, container, safety in try defaultSessionClick(rect, container, safety) },
         scroll: { rect, lines, ticks in try defaultSessionScroll(rect, lines, ticks) },
