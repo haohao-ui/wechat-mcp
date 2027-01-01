@@ -33,9 +33,14 @@ fn choose<'a>(
     {
         return Err(Error("manual_only"));
     }
-    let builtin = ["human-handoff", "track-shipment", "return-guide", "order-status"]
-        .into_iter()
-        .find_map(|name| cat.skills.iter().find(|s| s.name == name && matches(s)));
+    let builtin = [
+        "human-handoff",
+        "track-shipment",
+        "return-guide",
+        "order-status",
+    ]
+    .into_iter()
+    .find_map(|name| cat.skills.iter().find(|s| s.name == name && matches(s)));
     let selected = if let Some(s) = builtin {
         require(p.skills.contains(&s.digest), "skill_not_enabled")?;
         Some(s)
@@ -107,7 +112,7 @@ pub(super) fn preview(
             )?);
         }
     } else if s.operation == "instructions" {
-        result["instructions"] = json!(s.body);
+        result["instructions"] = json!(s.instructions());
     } else if s.operation == "calc" {
         result["reply"] = json!(basic::calculator_reply(s, text));
     } else if s.operation == "datetime" {
@@ -358,8 +363,9 @@ async fn run(
             "knowledge_required",
         )?;
         "仅依据已提供的退换货条款说明流程。条件不清楚时请客户联系人工，不承诺退款或已办理。"
+            .to_string()
     } else {
-        &skill.body
+        skill.instructions()
     };
     payload["agent_skill"] =
         json!({"name":skill.name,"instructions":instructions,"scope":"text_only"});

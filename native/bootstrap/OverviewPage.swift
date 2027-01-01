@@ -16,15 +16,18 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
     private let footnoteLabel = ThemePageStyle.caption(L10n.t(.sentNotDelivered))
 
     // 顶部操作按钮（与 Shell 页标题同一视觉层级，右对齐排在本页第一行）。
-    private let recheckButton = OverviewOutlineButton(
+    // 统一使用带 hover / pressed / disabled 视觉的 ThemeSecondaryButton，不再维护页面私有按钮。
+    private let recheckButton = ThemeSecondaryButton(
         title: L10n.t(.actionRecheck),
-        borderColor: Theme.Colors.cardBorder,
-        labelColor: Theme.Colors.textPrimary
+        minimumHeight: 32,
+        horizontalPadding: 24,
+        fontSize: 12
     )
-    private let pauseResumeButton = OverviewOutlineButton(
+    private let pauseResumeButton = ThemeSecondaryButton(
         title: L10n.t(.actionPauseAutoReply),
-        borderColor: Theme.Colors.cardBorder,
-        labelColor: Theme.Colors.textPrimary
+        minimumHeight: 32,
+        horizontalPadding: 24,
+        fontSize: 12
     )
     private let modeControl = ExecutionModeSwitchView()
 
@@ -32,6 +35,19 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
     private let itemsStack = NSStackView()
     /// 顶部操作行容器：无 Shell 的单页测试仍保留；接入 Shell 时按钮交给标题行，容器塌陷为 0 高。
     private let headerRow = NSStackView()
+    /// 操作完成/失败的简短反馈（自动隐藏）。
+    private let feedbackLabel = NSTextField(labelWithString: "")
+
+    // 异步操作与进行中锁：同一时间只允许一个重新检查、一个暂停/恢复操作；
+    // 请求代号用于忽略过期回调。
+    private var recheckInFlight = false
+    private var pauseInFlight = false
+    private var recheckRequestID: UInt64 = 0
+    private var pauseRequestID: UInt64 = 0
+    private var isPausedState = false
+    private var feedbackResetWorkItem: DispatchWorkItem?
+    private(set) var recheckTriggerCount = 0
+    private(set) var pauseTriggerCount = 0
 
 
     public init(context: StatusPanelController) {
@@ -90,8 +106,14 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
         headerSpacer.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
         recheckButton.target = self
         recheckButton.action = #selector(handleRecheck)
+        recheckButton.identifier = NSUserInterfaceItemIdentifier("overview.recheck")
+        recheckButton.toolTip = L10n.t(.actionRecheck)
+        recheckButton.setAccessibilityLabel(L10n.t(.actionRecheck))
         pauseResumeButton.target = self
         pauseResumeButton.action = #selector(handlePauseResume)
+        pauseResumeButton.identifier = NSUserInterfaceItemIdentifier("overview.pauseResume")
+        pauseResumeButton.toolTip = L10n.t(.actionPauseAutoReply)
+        pauseResumeButton.setAccessibilityLabel(L10n.t(.actionPauseAutoReply))
         modeControl.onSelect = { [weak self] mode in
             self?.handleModeSelect(mode)
         }
@@ -103,6 +125,12 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
         headerRow.addArrangedSubview(recheckButton)
         headerRow.addArrangedSubview(pauseResumeButton)
         mainStack.addArrangedSubview(headerRow)
+
+        feedbackLabel.identifier = NSUserInterfaceItemIdentifier("overview.actionFeedback")
+        feedbackLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        feedbackLabel.textColor = Theme.Colors.textSecondary
+        feedbackLabel.isHidden = true
+        mainStack.addArrangedSubview(feedbackLabel)
 
         // 2. 三张并排指标卡（等宽）。
         let metricsRow = NSStackView()
@@ -225,7 +253,10 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
         modeControl.setSelected(mode: copilotMode ? "copilot" : "autonomous")
         pauseResumeButton.isHidden = copilotMode
         let isPaused = (input.bot.healthState == "paused")
-        pauseResumeButton.title = isPaused ? L10n.t(.actionResumeAutoReply) : L10n.t(.actionPauseAutoReply)
+        isPausedState = isPaused
+        if !pauseInFlight {
+            updatePauseButton(paused: isPaused)
+        }
 
         // 渲染各项检查（行间 1px 分隔线）
         itemsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -361,17 +392,21 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
         }
     }
 
-    /// 诊断行右侧次要按钮：白底 + 品牌绿描边/文字（对齐效果图）。
+    /// 诊断行右侧次要按钮：白底 + 品牌绿描边/文字（对齐效果图），复用统一 hover 组件。
     private func rowActionButton(title: String, action: Selector) -> NSButton {
-        OverviewOutlineButton(
+        let button = ThemeSecondaryButton(
             title: title,
-            borderColor: Theme.Colors.cardBorder,
+            target: self,
+            action: action,
             labelColor: Theme.Colors.brand,
+            borderColor: Theme.Colors.cardBorder,
             minimumHeight: 28,
             horizontalPadding: 12,
-            target: self,
-            action: action
+            fontSize: 12
         )
+        button.toolTip = title
+        button.setAccessibilityLabel(title)
+        return button
     }
 
     private func itemTitle(key: String) -> String {
@@ -388,21 +423,130 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
         }
     }
 
+    // MARK: - Async actions
+
     @objc private func handleRecheck() {
-        context.refresh()
-        refreshData()
+        guard !recheckInFlight else { return }
+        recheckTriggerCount += 1
+        recheckRequestID &+= 1
+        let requestID = recheckRequestID
+        setRecheckBusy(true)
+        context.refreshAsync { [weak self] result in
+            guard let self = self else { return }
+            guard requestID == self.recheckRequestID else { return }
+            self.setRecheckBusy(false)
+            switch result {
+            case .success(let payload):
+                self.applyStatus(items: payload.items, input: payload.input)
+                self.refreshSentToday()
+                self.showFeedback(L10n.t(.actionCheckComplete))
+            case .failure(let error):
+                self.showFeedback(self.failureMessage(error), isError: true)
+            }
+        }
     }
 
     @objc private func handlePauseResume() {
-        context.pauseResumeBot()
-        refreshData()
+        guard !pauseInFlight, context.executionMode != "copilot" else { return }
+        pauseTriggerCount += 1
+        pauseRequestID &+= 1
+        let requestID = pauseRequestID
+        // 从最新确认状态（暂停标记/健康文件）决定本次动作与进行中文案，不依赖可能过期的 latestBotState。
+        let resuming = context.freshAutoReplyPausedState()
+        setPauseBusy(true, resuming: resuming)
+        context.toggleAutoReplyAsync { [weak self] result in
+            guard let self = self else { return }
+            guard requestID == self.pauseRequestID else { return }
+            self.pauseInFlight = false
+            switch result {
+            case .success(let paused):
+                self.isPausedState = paused
+                self.updatePauseButton(paused: paused)
+                self.showFeedback(paused ? L10n.t(.actionPausedDone) : L10n.t(.actionResumedDone))
+            case .failure(let error):
+                self.updatePauseButton(paused: self.isPausedState)
+                self.showFeedback(self.pauseFailureMessage(error, resuming: resuming), isError: true)
+            }
+        }
     }
 
     private func handleModeSelect(_ mode: String) {
         guard mode != context.executionMode else { return }
-        context.setExecutionMode(mode)
-        refreshData()
+        if context.setExecutionMode(mode) {
+            refreshData()
+        } else {
+            modeControl.setSelected(mode: context.executionMode)
+            showFeedback(L10n.t(.actionOperationFailed), isError: true)
+        }
     }
+
+    private func setRecheckBusy(_ busy: Bool) {
+        recheckInFlight = busy
+        let title = L10n.t(busy ? .actionChecking : .actionRecheck)
+        recheckButton.title = title
+        recheckButton.toolTip = title
+        recheckButton.setAccessibilityLabel(title)
+        recheckButton.isEnabled = !busy
+    }
+
+    private func setPauseBusy(_ busy: Bool, resuming: Bool) {
+        pauseInFlight = busy
+        if busy {
+            let title = L10n.t(resuming ? .actionResuming : .actionPausing)
+            pauseResumeButton.title = title
+            pauseResumeButton.toolTip = title
+            pauseResumeButton.setAccessibilityLabel(title)
+            pauseResumeButton.isEnabled = false
+        } else {
+            updatePauseButton(paused: isPausedState)
+        }
+    }
+
+    private func updatePauseButton(paused: Bool) {
+        let title = L10n.t(paused ? .actionResumeAutoReply : .actionPauseAutoReply)
+        pauseResumeButton.title = title
+        pauseResumeButton.toolTip = title
+        pauseResumeButton.setAccessibilityLabel(title)
+        pauseResumeButton.isEnabled = !pauseInFlight
+    }
+
+    private func failureMessage(_ error: StatusOperationFailure) -> String {
+        switch error {
+        case .busy, .stale: return L10n.t(.actionBusy)
+        case .unavailable: return L10n.t(.actionOperationFailed)
+        case .failed: return L10n.t(.actionCheckFailed)
+        }
+    }
+
+    private func pauseFailureMessage(_ error: StatusOperationFailure, resuming: Bool) -> String {
+        switch error {
+        case .busy, .stale: return L10n.t(.actionBusy)
+        case .unavailable: return L10n.t(.actionOperationFailed)
+        case .failed:
+            return L10n.t(resuming ? .actionResumeFailed : .actionPauseFailed)
+        }
+    }
+
+    private func showFeedback(_ text: String, isError: Bool = false) {
+        feedbackResetWorkItem?.cancel()
+        feedbackLabel.stringValue = text
+        feedbackLabel.textColor = isError ? Theme.Colors.statusErrorText : Theme.Colors.textSecondary
+        feedbackLabel.isHidden = text.isEmpty
+        let work = DispatchWorkItem { [weak self] in
+            self?.feedbackLabel.stringValue = ""
+            self?.feedbackLabel.isHidden = true
+        }
+        feedbackResetWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: work)
+    }
+
+    // MARK: - Test seams
+
+    var isRecheckInFlightForTest: Bool { recheckInFlight }
+    var isPauseInFlightForTest: Bool { pauseInFlight }
+    var isAutoReplyPausedForTest: Bool { isPausedState }
+    var feedbackTextForTest: String { feedbackLabel.stringValue }
+    var feedbackIsErrorForTest: Bool { feedbackLabel.textColor == Theme.Colors.statusErrorText }
 
     @objc private func confirmRestartDesktopService() {
         let alert = NSAlert()
@@ -667,70 +811,5 @@ final class ExecutionModeSwitchView: NSView {
         selectedMode = (mode == "copilot") ? "copilot" : "autonomous"
         autoButton.isSelectedMode = selectedMode == "autonomous"
         copilotButton.isSelectedMode = selectedMode == "copilot"
-    }
-}
-
-/// 页面内次要按钮：白底、1px 描边、12pt 文字。
-/// 顶部操作按钮用描边灰 + 深色字；诊断行操作按钮用品牌绿描边 + 绿字（对齐效果图）。
-fileprivate final class OverviewOutlineButton: NSButton {
-    private let borderColor: NSColor
-    private let labelColor: NSColor
-    private let minimumHeight: CGFloat
-    private let horizontalPadding: CGFloat
-
-    init(
-        title: String,
-        borderColor: NSColor = Theme.Colors.cardBorder,
-        labelColor: NSColor = Theme.Colors.textPrimary,
-        minimumHeight: CGFloat = 32,
-        horizontalPadding: CGFloat = 24,
-        target: AnyObject? = nil,
-        action: Selector? = nil
-    ) {
-        self.borderColor = borderColor
-        self.labelColor = labelColor
-        self.minimumHeight = minimumHeight
-        self.horizontalPadding = horizontalPadding
-        super.init(frame: .zero)
-        self.target = target
-        self.action = action
-        self.title = title
-        setupAppearance()
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var title: String {
-        didSet { updateAttributedTitle() }
-    }
-
-    private func setupAppearance() {
-        isBordered = false
-        bezelStyle = .regularSquare
-        setButtonType(.momentaryPushIn)
-        focusRingType = .none
-        wantsLayer = true
-        layer?.cornerRadius = 8
-        layer?.borderWidth = 1
-        layer?.borderColor = borderColor.cgColor
-        layer?.backgroundColor = Theme.Colors.cardBackground.cgColor
-        updateAttributedTitle()
-    }
-
-    private func updateAttributedTitle() {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        attributedTitle = NSAttributedString(string: title, attributes: [
-            .foregroundColor: labelColor,
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-            .paragraphStyle: paragraph
-        ])
-    }
-
-    override var intrinsicContentSize: NSSize {
-        let base = super.intrinsicContentSize
-        return NSSize(width: base.width + horizontalPadding, height: max(base.height + 8, minimumHeight))
     }
 }

@@ -39,9 +39,16 @@ public final class ShellViewController: NSViewController, NSTableViewDataSource,
                                            y: region.midY))
     }
     private let sidebarContainer = NSView()
+    private let sidebarTopBar = NSView()
+    private let sidebarAvatarSlot = NSView()
     private let sidebarScroll = NSScrollView()
     private let sidebarToggleButton = SidebarToggleButton(frame: .zero)
     private var sidebarWidthConstraint: NSLayoutConstraint?
+    private var toggleExpandedConstraint: NSLayoutConstraint?
+    private var toggleCollapsedConstraint: NSLayoutConstraint?
+    /// 侧栏顶部固定栏高度与底部预留给登录头像的空白槽高度。
+    static let sidebarToggleBarHeight: CGFloat = 40
+    static let sidebarAvatarSlotHeight: CGFloat = 48
     private static let sidebarPreferenceKey = "wbot.shell.sidebar.collapsed"
     private var sidebarCollapsePreference: Bool?
     private let contentContainer = NSView()
@@ -153,6 +160,8 @@ public final class ShellViewController: NSViewController, NSTableViewDataSource,
             column.minWidth = sidebarWidth
         }
         sidebarToggleButton.collapsedState = collapsed
+        toggleExpandedConstraint?.isActive = !collapsed
+        toggleCollapsedConstraint?.isActive = collapsed
         updateSidebarToggleAccessibility()
         sidebarScroll.contentView.scroll(to: NSPoint(x: 0, y: sidebarScroll.contentView.bounds.minY))
         sidebarTable.reloadData()
@@ -172,7 +181,7 @@ public final class ShellViewController: NSViewController, NSTableViewDataSource,
 
     private func updateSidebarToggleAccessibility() {
         let label = L10n.t(isSidebarCollapsed ? .navExpandSidebar : .navCollapseSidebar)
-        sidebarToggleButton.setAccessibilityLabel(label)
+        sidebarToggleButton.updateAccessibilityLabel(label)
         sidebarToggleButton.toolTip = label
         sidebarToggleButton.setAccessibilityValue(isSidebarCollapsed ? 1 : 0)
     }
@@ -196,7 +205,7 @@ public final class ShellViewController: NSViewController, NSTableViewDataSource,
         sidebarHint.isHidden = true
         view.addSubview(sidebarHint)
 
-        // 左侧侧边栏：上方可滚动导航 + 底部固定的收起/展开按钮
+        // 左侧侧边栏：顶部固定切换栏（40pt）+ 中间可滚动导航 + 底部预留头像槽（48pt，空白）。
         sidebarContainer.translatesAutoresizingMaskIntoConstraints = false
         sidebarContainer.wantsLayer = true
         sidebarContainer.layer?.backgroundColor = Theme.Colors.sidebarBackground.cgColor
@@ -207,29 +216,37 @@ public final class ShellViewController: NSViewController, NSTableViewDataSource,
         sidebarScroll.drawsBackground = false
         sidebarScroll.translatesAutoresizingMaskIntoConstraints = false
         sidebarContainer.addSubview(sidebarScroll)
+        sidebarTopBar.translatesAutoresizingMaskIntoConstraints = false
+        sidebarTopBar.identifier = NSUserInterfaceItemIdentifier("shell.sidebar.topBar")
+        sidebarContainer.addSubview(sidebarTopBar)
+        sidebarAvatarSlot.translatesAutoresizingMaskIntoConstraints = false
+        sidebarAvatarSlot.identifier = NSUserInterfaceItemIdentifier("shell.sidebar.avatarSlot")
+        sidebarContainer.addSubview(sidebarAvatarSlot)
         sidebarToggleButton.translatesAutoresizingMaskIntoConstraints = false
         sidebarToggleButton.target = self
         sidebarToggleButton.action = #selector(toggleSidebar)
         sidebarToggleButton.identifier = NSUserInterfaceItemIdentifier("shell.sidebar.toggle")
-        sidebarContainer.addSubview(sidebarToggleButton)
-        let toggleRule = NSView()
-        toggleRule.wantsLayer = true
-        toggleRule.layer?.backgroundColor = Theme.Colors.cardBorder.cgColor
-        toggleRule.translatesAutoresizingMaskIntoConstraints = false
-        sidebarContainer.addSubview(toggleRule)
+        sidebarTopBar.addSubview(sidebarToggleButton)
+        let toggleExpanded = sidebarToggleButton.trailingAnchor.constraint(equalTo: sidebarTopBar.trailingAnchor, constant: -12)
+        let toggleCollapsed = sidebarToggleButton.centerXAnchor.constraint(equalTo: sidebarTopBar.centerXAnchor)
+        toggleExpandedConstraint = toggleExpanded
+        toggleCollapsedConstraint = toggleCollapsed
         NSLayoutConstraint.activate([
-            sidebarScroll.topAnchor.constraint(equalTo: sidebarContainer.topAnchor),
+            sidebarTopBar.topAnchor.constraint(equalTo: sidebarContainer.topAnchor),
+            sidebarTopBar.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
+            sidebarTopBar.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
+            sidebarTopBar.heightAnchor.constraint(equalToConstant: Self.sidebarToggleBarHeight),
+            sidebarToggleButton.centerYAnchor.constraint(equalTo: sidebarTopBar.centerYAnchor),
+            sidebarToggleButton.widthAnchor.constraint(equalToConstant: 32),
+            sidebarToggleButton.heightAnchor.constraint(equalToConstant: 32),
+            sidebarScroll.topAnchor.constraint(equalTo: sidebarTopBar.bottomAnchor),
             sidebarScroll.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
             sidebarScroll.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
-            sidebarScroll.bottomAnchor.constraint(equalTo: toggleRule.topAnchor),
-            toggleRule.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor, constant: 12),
-            toggleRule.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor, constant: -12),
-            toggleRule.heightAnchor.constraint(equalToConstant: 1),
-            toggleRule.bottomAnchor.constraint(equalTo: sidebarToggleButton.topAnchor),
-            sidebarToggleButton.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
-            sidebarToggleButton.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
-            sidebarToggleButton.bottomAnchor.constraint(equalTo: sidebarContainer.bottomAnchor),
-            sidebarToggleButton.heightAnchor.constraint(equalToConstant: 40)
+            sidebarScroll.bottomAnchor.constraint(equalTo: sidebarAvatarSlot.topAnchor),
+            sidebarAvatarSlot.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
+            sidebarAvatarSlot.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
+            sidebarAvatarSlot.bottomAnchor.constraint(equalTo: sidebarContainer.bottomAnchor),
+            sidebarAvatarSlot.heightAnchor.constraint(equalToConstant: Self.sidebarAvatarSlotHeight)
         ])
 
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("MainCol"))
@@ -278,8 +295,9 @@ public final class ShellViewController: NSViewController, NSTableViewDataSource,
         rule.layer?.backgroundColor = Theme.Colors.cardBorder.cgColor
         rule.translatesAutoresizingMaskIntoConstraints = false
         contentContainer.addSubview(rule)
-        contentContainer.addSubview(titleRow)
         contentContainer.addSubview(pageHost)
+        // 标题行（含页面动作按钮）必须位于内容页之上，避免页面视图覆盖或拦截标题栏按钮点击。
+        contentContainer.addSubview(titleRow, positioned: .above, relativeTo: pageHost)
         NSLayoutConstraint.activate([
             titleRow.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor, constant: 24),
             titleRow.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor, constant: -24),
@@ -579,11 +597,16 @@ private final class SidebarItemView: FlippedView {
     }
 }
 
-/// 侧栏底部固定的收起/展开按钮，图标与文字尺寸对齐导航项。
-private final class SidebarToggleButton: NSButton {
+/// 侧栏顶部固定栏的收起/展开按钮：仅绘制 sidebar.left/right 图标，不绘制文字。
+/// 悬停/按压有背景与图标颜色反馈；title/AX 属性始终保留可读文案供 AppleScript 访问。
+final class SidebarToggleButton: NSButton {
     var collapsedState: Bool = false {
         didSet { needsDisplay = true }
     }
+    private(set) var isHovered: Bool = false
+    private(set) var isPressed: Bool = false
+    private var trackingArea: NSTrackingArea?
+    private var readableLabel: String = ""
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -594,6 +617,7 @@ private final class SidebarToggleButton: NSButton {
         wantsLayer = true
         layer?.cornerRadius = 8
         layer?.masksToBounds = true
+        setAccessibilityRole(.button)
     }
 
     required init?(coder: NSCoder) {
@@ -602,7 +626,107 @@ private final class SidebarToggleButton: NSButton {
 
     override var isFlipped: Bool { true }
 
+    override var isEnabled: Bool {
+        didSet {
+            if !isEnabled {
+                isHovered = false
+                isPressed = false
+            }
+            needsDisplay = true
+        }
+    }
+
+    func updateAccessibilityLabel(_ label: String) {
+        readableLabel = label
+        title = label
+        toolTip = label
+        setAccessibilityLabel(label)
+    }
+
+    override func accessibilityTitle() -> String? {
+        readableLabel.isEmpty ? title : readableLabel
+    }
+
+    override func accessibilityLabel() -> String? {
+        readableLabel.isEmpty ? title : readableLabel
+    }
+
+    // MARK: Testable appearance
+
+    var appearanceIconColor: NSColor {
+        if !isEnabled { return Theme.Colors.textSecondary.withAlphaComponent(0.4) }
+        if isPressed { return Theme.Colors.primaryButtonHover }
+        if isHovered { return Theme.Colors.brand }
+        return Theme.Colors.textSecondary
+    }
+
+    var appearanceBackgroundColor: NSColor? {
+        guard isEnabled else { return nil }
+        if isPressed { return Theme.Colors.brand.withAlphaComponent(0.18) }
+        if isHovered { return Theme.Colors.brand.withAlphaComponent(0.10) }
+        return nil
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        guard isEnabled else { return }
+        isHovered = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        isHovered = false
+        isPressed = false
+        needsDisplay = true
+    }
+
+    override func highlight(_ flag: Bool) {
+        isPressed = flag && isEnabled
+        needsDisplay = true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        isPressed = true
+        needsDisplay = true
+        super.mouseDown(with: event)
+        isPressed = false
+        needsDisplay = true
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            isHovered = false
+            isPressed = false
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHiddenOrHasHiddenAncestor, alphaValue > 0 else { return nil }
+        let local = superview.map { convert(point, from: $0) } ?? point
+        return bounds.contains(local) ? self : nil
+    }
+
     override func draw(_ dirtyRect: NSRect) {
+        if let background = appearanceBackgroundColor {
+            background.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
+        }
         let symbol = collapsedState ? "sidebar.right" : "sidebar.left"
         let fallback = collapsedState ? "chevron.right" : "chevron.left"
         let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
@@ -610,25 +734,16 @@ private final class SidebarToggleButton: NSButton {
             ?? NSImage(systemSymbolName: fallback, accessibilityDescription: nil))?
             .withSymbolConfiguration(config)
         let iconSize = icon?.size ?? NSSize(width: 16, height: 16)
-        let iconX = collapsedState ? (bounds.width - iconSize.width) / 2 : 12
+        let iconX = (bounds.width - iconSize.width) / 2
         let iconY = (bounds.height - iconSize.height) / 2
         if let icon = icon, let tinted = icon.copy() as? NSImage {
             tinted.lockFocus()
-            Theme.Colors.textSecondary.set()
+            appearanceIconColor.set()
             NSRect(origin: .zero, size: tinted.size).fill(using: .sourceAtop)
             tinted.unlockFocus()
             tinted.isTemplate = false
             tinted.draw(in: NSRect(x: iconX, y: iconY, width: iconSize.width, height: iconSize.height))
         }
-        guard !collapsedState else { return }
-        let title = L10n.t(.navCollapseSidebar)
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13, weight: .regular),
-            .foregroundColor: Theme.Colors.textPrimary
-        ]
-        let string = NSAttributedString(string: title, attributes: attributes)
-        let size = string.size()
-        string.draw(at: NSPoint(x: 12 + iconSize.width + 10, y: (bounds.height - size.height) / 2))
     }
 }
 

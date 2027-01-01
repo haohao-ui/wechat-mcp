@@ -875,6 +875,19 @@ const MAX_GROUP_PAGES: usize = 200;
 /// 连续多少次“滚 1 格却量不出位移”就放弃本组并写明原因
 const MAX_UNMEASURED_SINGLE_TICKS: u32 = 8;
 
+/// 一次滚动后两屏之间的位移测量结果。
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ShiftMeasurement {
+    /// 画面没变，或锚点一致地测得几乎没动：列表已经滚不动了
+    Stop,
+    /// 位移可信且在预期范围内
+    Measured(f64),
+    /// 同方向、锚点一致，但明显小于预期：列表到底时多格滚动只剩少量可滚距离
+    Partial(f64),
+    /// 反向、锚点矛盾、超过预期上限或无法可信测量：需要安全恢复
+    Implausible,
+}
+
 fn same_scroll_screen(prev: &Screen, next: &Screen) -> bool {
     prev.avatars == next.avatars
         && prev
@@ -907,9 +920,9 @@ fn measure_shift(
     next: &Screen,
     next_rows: &[ScrollRow],
     expected: Option<f64>,
-) -> Option<f64> {
+) -> ShiftMeasurement {
     if same_scroll_screen(prev_screen, next) {
-        return Some(0.0);
+        return ShiftMeasurement::Stop;
     }
 
     let prior = scroll_row_keys(prev);
@@ -931,29 +944,61 @@ fn measure_shift(
                 .any(|right| (left - right).abs() > ANCHOR_TOLERANCE)
         }) || (named.len() == 1 && avatar_shift_hits(&prior, &current, first) < 2)
         {
-            return None;
+            return ShiftMeasurement::Implausible;
         }
         first
     } else {
         let aim = expected.unwrap_or(90.0);
-        prior
-            .iter()
-            .flat_map(|(before, _)| current.iter().map(move |(after, _)| before - after))
-            .filter(|shift| *shift >= 1.0 && avatar_shift_hits(&prior, &current, *shift) >= 2)
-            .min_by(|left, right| (left - aim).abs().total_cmp(&(right - aim).abs()))?
+        // 名字全都认不出时只能按头像对位：优先选重合行数最多的位移，
+        // 避免把“滚到底只动了 26 点”误认成 26 + 54k 这种行距整数倍。
+        let mut best: Option<(usize, f64)> = None;
+        for (before, _) in &prior {
+            for (after, _) in &current {
+                let candidate = before - after;
+                if candidate < 1.0 {
+                    continue;
+                }
+                let hits = avatar_shift_hits(&prior, &current, candidate);
+                if hits < 2 {
+                    continue;
+                }
+                let better = match best {
+                    None => true,
+                    Some((best_hits, best_shift)) => {
+                        hits > best_hits
+                            || (hits == best_hits
+                                && (candidate - aim).abs() < (best_shift - aim).abs())
+                    }
+                };
+                if better {
+                    best = Some((hits, candidate));
+                }
+            }
+        }
+        let Some((_, best_shift)) = best else {
+            return ShiftMeasurement::Implausible;
+        };
+        best_shift
     };
 
     // 几个锚点一致地量出“没动”：列表已经到底（滚不动了），不是量错
     if shift.abs() <= 2.0 {
-        return Some(0.0);
+        return ShiftMeasurement::Stop;
     }
-    if let Some(expect) = expected
-        && !(0.6 * expect..=1.4 * expect).contains(&shift)
-    {
-        info!(shift, expected = expect, "contacts_sync_shift_implausible");
-        return None;
+    if let Some(expect) = expected {
+        // 有预期时反向、超过 1.4 倍都属于不可信位移；小于 0.6 倍且确为正位移时
+        // 视为列表到底附近的部分滚动（多格滚动只剩少量可滚距离），按实际位移继续。
+        if shift < 0.0 || shift > 1.4 * expect {
+            info!(shift, expected = expect, "contacts_sync_shift_implausible");
+            return ShiftMeasurement::Implausible;
+        }
+        if shift < 0.6 * expect {
+            return ShiftMeasurement::Partial(shift);
+        }
+        return ShiftMeasurement::Measured(shift);
     }
-    Some(shift)
+    // 没有预期（例如恢复滚动、首次单格滚动）：保持原语义，正负位移都可用于判断
+    ShiftMeasurement::Measured(shift)
 }
 
 /// 量不出位移时的诊断（只记数字）：两屏各有几行、几行有名字、几个名字在本屏唯一、两屏共有几个唯一名字
@@ -1080,7 +1125,11 @@ async fn recover_scroll(
     scroll_list(capture, retry, "up", ticks).await?;
     let mut back = screen_of(&call_resilient(capture, retry, "contacts_headers", json!({})).await?);
     let back_rows = group_rows(&back, category).0;
-    let back_shift = measure_shift(rows, prev, &back, &back_rows, None);
+    let back_shift = match measure_shift(rows, prev, &back, &back_rows, None) {
+        ShiftMeasurement::Stop => Some(0.0),
+        ShiftMeasurement::Measured(shift) | ShiftMeasurement::Partial(shift) => Some(shift),
+        ShiftMeasurement::Implausible => None,
+    };
     if back_shift.is_some_and(|shift| shift.abs() <= 2.0) {
         return Ok((back, back_shift));
     }
@@ -1095,7 +1144,12 @@ async fn recover_scroll(
             return Ok((earlier, None));
         }
         let earlier_rows = group_rows(&earlier, category).0;
-        if let Some(shift) = measure_shift(rows, prev, &earlier, &earlier_rows, None)
+        let earlier_shift = match measure_shift(rows, prev, &earlier, &earlier_rows, None) {
+            ShiftMeasurement::Stop => Some(0.0),
+            ShiftMeasurement::Measured(shift) | ShiftMeasurement::Partial(shift) => Some(shift),
+            ShiftMeasurement::Implausible => None,
+        };
+        if let Some(shift) = earlier_shift
             && shift <= 0.0
         {
             return Ok((earlier, Some(shift)));
@@ -1670,22 +1724,42 @@ async fn sync_group(
         let next = scroll_list(capture, retry, "down", ticks).await?;
         let next_rows = group_rows(&next, category).0;
         let expected = reliable_px.map(|px| px * f64::from(ticks));
-        let shift = measure_shift(&rows, &screen, &next, &next_rows, expected);
+        let measurement = measure_shift(&rows, &screen, &next, &next_rows, expected);
+        let logged_shift = match measurement {
+            ShiftMeasurement::Stop => 0.0,
+            ShiftMeasurement::Measured(shift) | ShiftMeasurement::Partial(shift) => shift,
+            ShiftMeasurement::Implausible => -1.0,
+        };
         info!(
             category,
             ticks,
-            shift = shift.unwrap_or(-1.0),
+            shift = logged_shift,
             px_per_tick,
             "contacts_sync_scrolled"
         );
-        match shift {
-            Some(0.0) => {
+        match measurement {
+            ShiftMeasurement::Stop => {
                 reached_end = true;
                 break;
             }
-            Some(shift) if shift >= 1.0 => {
+            ShiftMeasurement::Measured(shift) if shift >= 1.0 => {
                 unmeasured_single = 0;
                 calibration.record(shift, ticks);
+                done_until -= shift;
+                single_steps = single_steps.saturating_sub(1);
+                screen = next;
+            }
+            ShiftMeasurement::Partial(shift) => {
+                // 列表到底时多格滚动只移动少量像素：按实际位移继续处理当前屏剩余行，
+                // 不更新/不重置校准（位移不是整步滚动），不回滚；下次滚不动(Stop)才结束分组。
+                info!(
+                    category,
+                    ticks,
+                    shift,
+                    expected = expected.unwrap_or(-1.0),
+                    "contacts_sync_shift_partial"
+                );
+                unmeasured_single = 0;
                 done_until -= shift;
                 single_steps = single_steps.saturating_sub(1);
                 screen = next;
@@ -1835,6 +1909,11 @@ mod tests {
         extra_scroll_once: Option<f64>,
         extra_on_down: Option<(usize, f64)>,
         scroll_moves: Vec<(String, u32, f64)>,
+        /// 列表最多能滚到的位置（默认按内容高度算；测试可用来模拟最后一页只剩一小段可滚距离）
+        pub scroll_limit: Option<f64>,
+        /// 模拟 OCR 文本框上下抖动：每次渲染文字行整体偏移 0 / +1.5 / -1.5 点，头像位置保持稳定
+        pub ocr_jitter: bool,
+        ocr_render_counter: usize,
         top_avatar_limit: Option<usize>,
         /// 列表滚到这个位置以后，每次滚动读出的名字都带上不同的尾巴（模拟识别抖动，位移量不出）
         scramble_names_from: Option<f64>,
@@ -1873,6 +1952,9 @@ mod tests {
                 extra_scroll_once: None,
                 extra_on_down: None,
                 scroll_moves: Vec::new(),
+                scroll_limit: None,
+                ocr_jitter: false,
+                ocr_render_counter: 0,
                 top_avatar_limit: None,
                 scramble_names_from: None,
                 scramble_counter: 0,
@@ -2144,6 +2226,17 @@ mod tests {
 
         fn render_list_with_hide(&mut self) -> (Vec<OcrLine>, Vec<f64>) {
             let (mut lines, avatars) = self.render_list();
+            if self.ocr_jitter {
+                let delta = match self.ocr_render_counter % 3 {
+                    1 => 1.5,
+                    2 => -1.5,
+                    _ => 0.0,
+                };
+                self.ocr_render_counter = self.ocr_render_counter.wrapping_add(1);
+                for l in &mut lines {
+                    l.y += delta;
+                }
+            }
             if self.hide_delay > 0 {
                 self.hide_delay -= 1;
                 return (lines, avatars);
@@ -2316,7 +2409,10 @@ mod tests {
                     f64::from(ticks) * self.tick_px + self.extra_scroll_once.take().unwrap_or(0.0);
                 if dir == "down" {
                     // 与真机一致：滚到底就停住
-                    let max_offset = (self.content_height() - 600.0).max(0.0);
+                    let natural_max = (self.content_height() - 600.0).max(0.0);
+                    let max_offset = self
+                        .scroll_limit
+                        .map_or(natural_max, |limit| limit.max(0.0).min(natural_max));
                     self.scroll_offset = (self.scroll_offset + distance).clamp(0.0, max_offset);
                 } else {
                     self.scroll_offset = (self.scroll_offset - distance).max(0.0);
@@ -3564,7 +3660,7 @@ mod tests {
         before: &[(f64, &str)],
         after: &[(f64, &str)],
         expected: Option<f64>,
-    ) -> Option<f64> {
+    ) -> ShiftMeasurement {
         let rows = |pairs: &[(f64, &str)]| {
             pairs
                 .iter()
@@ -3605,11 +3701,11 @@ mod tests {
     async fn test_lookalike_names_never_skip_contacts() {
         assert_eq!(
             measured_rows(&[(350.0, "小王")], &[(260.0, "小王总")], None),
-            None
+            ShiftMeasurement::Implausible
         );
         assert_eq!(
             measured_rows(&[(350.0, "甲乙丙丁")], &[(260.0, "甲乙丙戊")], None),
-            None
+            ShiftMeasurement::Implausible
         );
         assert_eq!(
             measured_rows(
@@ -3617,7 +3713,7 @@ mod tests {
                 &[(240.0, "重名"), (370.0, "唯一")],
                 None
             ),
-            None
+            ShiftMeasurement::Implausible
         );
         assert_eq!(
             measured_rows(
@@ -3625,7 +3721,7 @@ mod tests {
                 &[(240.0, "重名"), (294.0, "重 名"), (370.0, "唯一")],
                 None
             ),
-            None
+            ShiftMeasurement::Implausible
         );
         assert_eq!(
             measured_rows(
@@ -3633,7 +3729,7 @@ mod tests {
                 &[(260.0, "小王"), (308.0, "王总")],
                 Some(90.0)
             ),
-            Some(90.0)
+            ShiftMeasurement::Measured(90.0)
         );
         assert_eq!(
             measured_rows(
@@ -3641,7 +3737,7 @@ mod tests {
                 &[(260.0, "小王"), (307.0, "王总")],
                 Some(90.0)
             ),
-            None
+            ShiftMeasurement::Implausible
         );
         assert_eq!(
             measured_rows(
@@ -3649,7 +3745,7 @@ mod tests {
                 &[(260.0, "小王"), (314.0, "")],
                 Some(90.0)
             ),
-            Some(90.0)
+            ShiftMeasurement::Measured(90.0)
         );
         assert_eq!(
             measured_rows(
@@ -3657,11 +3753,11 @@ mod tests {
                 &[(260.0, ""), (314.0, "")],
                 Some(90.0)
             ),
-            Some(90.0)
+            ShiftMeasurement::Measured(90.0)
         );
         assert_eq!(
             measured_rows(&[(350.0, "小王")], &[(350.0, "小王")], Some(90.0)),
-            Some(0.0)
+            ShiftMeasurement::Stop
         );
         let mut calibration = ScrollCalibration::default();
         for shift in [20.0, 900.0, 800.0] {
@@ -3675,15 +3771,22 @@ mod tests {
     async fn test_implausible_shift_not_used_for_calibration() {
         let before = [(350.0, "小王"), (404.0, "王总"), (458.0, "李小王")];
         let after = [(250.0, "小王总"), (368.0, "王总"), (422.0, "李小王")];
-        assert_eq!(measured_rows(&before, &after, None), Some(36.0));
-        assert_eq!(measured_rows(&before, &after, Some(90.0)), None);
+        assert_eq!(
+            measured_rows(&before, &after, None),
+            ShiftMeasurement::Measured(36.0)
+        );
+        // 36 < 0.6 * 90：锚点一致的同方向小位移，判为部分滚动，不用于校准
+        assert_eq!(
+            measured_rows(&before, &after, Some(90.0)),
+            ShiftMeasurement::Partial(36.0)
+        );
         assert_eq!(
             measured_rows(
                 &before,
                 &[(250.0, "小王总"), (260.0, "王总"), (314.0, "李小王")],
                 Some(90.0)
             ),
-            None
+            ShiftMeasurement::Implausible
         );
         let mut ui = VirtualContactsUi::new(vec![lookalike_group()]);
         assert_full_scroll_sync(&mut ui).await;
@@ -3721,6 +3824,232 @@ mod tests {
                 .1,
             1
         );
+    }
+
+    #[test]
+    fn test_shift_measurement_partial_measured_implausible_semantics() {
+        let before_named = [
+            (300.0, "甲乙"),
+            (354.0, "丙丁"),
+            (408.0, "戊己"),
+            (462.0, "庚辛"),
+            (516.0, "壬癸"),
+        ];
+        let after_partial = [
+            (274.0, "甲乙"),
+            (328.0, "丙丁"),
+            (382.0, "戊己"),
+            (436.0, "庚辛"),
+            (490.0, "壬癸"),
+        ];
+        // 2 < 26 < 0.6 * 270：列表到底附近的部分滚动
+        assert_eq!(
+            measured_rows(&before_named, &after_partial, Some(270.0)),
+            ShiftMeasurement::Partial(26.0)
+        );
+        // 名字全部读不出（无名字行 / OCR 抖动）：按头像最大重合行数对位，不能误认成 26 + 54k
+        let before_unnamed = [
+            (300.0, ""),
+            (354.0, ""),
+            (408.0, ""),
+            (462.0, ""),
+            (516.0, ""),
+        ];
+        let after_unnamed = [
+            (274.0, ""),
+            (328.0, ""),
+            (382.0, ""),
+            (436.0, ""),
+            (490.0, ""),
+        ];
+        assert_eq!(
+            measured_rows(&before_unnamed, &after_unnamed, Some(270.0)),
+            ShiftMeasurement::Partial(26.0)
+        );
+        // 反向、超过 1.4 倍预期都不可信，必须安全恢复
+        let after_backwards = [
+            (326.0, "甲乙"),
+            (380.0, "丙丁"),
+            (434.0, "戊己"),
+            (488.0, "庚辛"),
+            (542.0, "壬癸"),
+        ];
+        assert_eq!(
+            measured_rows(&before_named, &after_backwards, Some(270.0)),
+            ShiftMeasurement::Implausible
+        );
+        let after_far = [
+            (-100.0, "甲乙"),
+            (-46.0, "丙丁"),
+            (8.0, "戊己"),
+            (62.0, "庚辛"),
+            (116.0, "壬癸"),
+        ];
+        assert_eq!(
+            measured_rows(&before_named, &after_far, Some(270.0)),
+            ShiftMeasurement::Implausible
+        );
+        // 边界：0.6 倍与 1.4 倍算可信整步位移；几乎没动算滚不动
+        let after_min = [
+            (138.0, "甲乙"),
+            (192.0, "丙丁"),
+            (246.0, "戊己"),
+            (300.0, "庚辛"),
+            (354.0, "壬癸"),
+        ];
+        assert_eq!(
+            measured_rows(&before_named, &after_min, Some(270.0)),
+            ShiftMeasurement::Measured(162.0)
+        );
+        let after_max = [
+            (-78.0, "甲乙"),
+            (-24.0, "丙丁"),
+            (30.0, "戊己"),
+            (84.0, "庚辛"),
+            (138.0, "壬癸"),
+        ];
+        assert_eq!(
+            measured_rows(&before_named, &after_max, Some(270.0)),
+            ShiftMeasurement::Measured(378.0)
+        );
+        let after_still = [
+            (298.0, "甲乙"),
+            (352.0, "丙丁"),
+            (406.0, "戊己"),
+            (460.0, "庚辛"),
+            (514.0, "壬癸"),
+        ];
+        assert_eq!(
+            measured_rows(&before_named, &after_still, Some(270.0)),
+            ShiftMeasurement::Stop
+        );
+        // 没有预期时（首次单格滚动 / 恢复滚动）保持原语义：正负一致位移都测得出
+        assert_eq!(
+            measured_rows(&before_named, &after_partial, None),
+            ShiftMeasurement::Measured(26.0)
+        );
+        assert_eq!(
+            measured_rows(&before_named, &after_backwards, None),
+            ShiftMeasurement::Measured(-26.0)
+        );
+    }
+
+    /// 最后一页多格滚动因到底只移动 26px（旧逻辑会判 implausible 并向上回滚重来）：
+    /// 应按部分滚动继续消费当前屏剩余行，点击 y 严格递增、无向上滚动/lost_track、每人只采一次、complete=true。
+    /// 覆盖无名字行与 OCR 文本框抖动。
+    #[tokio::test]
+    async fn test_last_page_partial_shift_moves_26px_without_jumping_or_rewinding() {
+        for all_unreadable in [false, true] {
+            let mut group =
+                letter_group("personal", "联系人", "人", &[("A", 8), ("B", 0), ("C", 1)]);
+            for (index, item) in group
+                .letter_sections
+                .iter_mut()
+                .flat_map(|(_, items)| items.iter_mut())
+                .enumerate()
+            {
+                if all_unreadable || matches!(index, 1 | 4 | 8) {
+                    item.unreadable = true;
+                }
+            }
+            let mut ui = VirtualContactsUi::new(vec![group]);
+            // 每格 45 点：第一次单格滚 45 点完成校准；之后本屏最后一行 y=526
+            // 触发 6 格滚动（预期 270 点），但列表最多只能滚到 71，实际只移动 26 点。
+            ui.tick_px = 45.0;
+            ui.scroll_limit = Some(71.0);
+            ui.ocr_jitter = true;
+
+            let temp = TestTempDir::new();
+            let state_dir = temp.path().join("state");
+            let store = HistoryStore::open(&state_dir).unwrap();
+            let checkpoint = state_dir.join("contacts-sync-checkpoint.json");
+
+            let no_yield = || false;
+            let report = run_sync(
+                &mut ui,
+                &store,
+                "acct",
+                SyncMode::Full,
+                &checkpoint,
+                &no_yield,
+                1000,
+            )
+            .await
+            .unwrap();
+
+            assert!(
+                report.complete,
+                "all_unreadable={all_unreadable}: {report:?}"
+            );
+            assert_eq!(
+                report.per_category,
+                vec![("personal".to_string(), 9, 9)],
+                "all_unreadable={all_unreadable}"
+            );
+            assert_eq!(report.unreadable_rows, 0);
+            let profiles = store.list_profiles("acct", None).unwrap();
+            let mut ids: Vec<String> = profiles
+                .iter()
+                .map(|p| p["wechat_id"].as_str().unwrap().to_string())
+                .collect();
+            ids.sort();
+            let mut expected: Vec<String> = (1..=9).map(|i| format!("wxid_人_{i:02}")).collect();
+            expected.sort();
+            assert_eq!(ids, expected, "all_unreadable={all_unreadable}");
+
+            let clicks = ui.row_open_clicks.clone();
+            assert_eq!(clicks.len(), 9, "每人只采一次: {clicks:?}");
+            assert!(
+                clicks.windows(2).all(|w| w[0] < w[1]),
+                "点击 y 必须严格递增: {clicks:?}"
+            );
+            assert!(
+                {
+                    let first_down = ui
+                        .scroll_moves
+                        .iter()
+                        .position(|(dir, _, _)| dir == "down")
+                        .unwrap();
+                    let last_down = ui
+                        .scroll_moves
+                        .iter()
+                        .rposition(|(dir, _, _)| dir == "down")
+                        .unwrap();
+                    ui.scroll_moves[first_down..=last_down]
+                        .iter()
+                        .all(|(dir, _, _)| dir != "up")
+                },
+                "处理过程中不能向上回滚: {:?}",
+                ui.scroll_moves
+            );
+            // 结束后只允许一次复位回顶（reset_list_to_top 的 up 30），其后不能再向下滚
+            let last_down = ui
+                .scroll_moves
+                .iter()
+                .rposition(|(dir, _, _)| dir == "down")
+                .unwrap();
+            assert!(
+                ui.scroll_moves[last_down + 1..]
+                    .iter()
+                    .all(|(dir, ticks, _)| dir == "up" && *ticks == 30),
+                "处理结束只做复位回顶: {:?}",
+                ui.scroll_moves
+            );
+            let downs: Vec<(u32, f64)> = ui
+                .scroll_moves
+                .iter()
+                .filter(|(dir, _, _)| dir == "down")
+                .map(|(_, t, d)| (*t, *d))
+                .collect();
+            // 1 格校准 → 6 格滚到 26 点（Partial，不重置校准）→ 仍按 45/格算出 8 格再滚，到底 Stop
+            assert_eq!(
+                downs.iter().map(|(ticks, _)| *ticks).collect::<Vec<_>>(),
+                vec![1, 6, 8],
+                "all_unreadable={all_unreadable}: {downs:?}"
+            );
+            assert_eq!(downs[1].1, 26.0, "最后一页多格滚动实际只移动 26px");
+            assert_eq!(downs[2].1, 0.0, "到底滚不动应判 Stop");
+        }
     }
 
     fn card(first: &str) -> Vec<OcrLine> {

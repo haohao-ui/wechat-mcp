@@ -9,10 +9,46 @@ use crate::core::config::BotConfig;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::time::{Duration, Instant};
+
+struct ProgressWriter<'a> {
+    inner: &'a mut std::fs::File,
+    written: u64,
+    total: u64,
+    state_dir: &'a Path,
+    release_id: &'a str,
+    last: Instant,
+}
+
+impl Write for ProgressWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let count = self.inner.write(buf)?;
+        self.written = self.written.saturating_add(count as u64);
+        if self.last.elapsed() >= Duration::from_millis(180) || self.written >= self.total {
+            let percent = if self.total == 0 {
+                0
+            } else {
+                ((self.written.min(self.total) * 60) / self.total) as u8
+            };
+            super::deploy_install::write_progress(
+                self.state_dir,
+                "downloading",
+                Some(percent),
+                Some(self.release_id),
+            );
+            self.last = Instant::now();
+        }
+        Ok(count)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
 
 fn hex_digest(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -273,6 +309,12 @@ pub async fn download_candidate(
             let candidate = downloads.open_child(&receipt.candidate_id)?;
             let archive = candidate.read_file("artifact.tar.gz", super::source::ARTIFACT_LIMIT)?;
             if artifact_matches(archive, manifest)? {
+                super::deploy_install::write_progress(
+                    &config.state_dir,
+                    "downloaded",
+                    Some(60),
+                    Some(&manifest.release_id),
+                );
                 return Ok(receipt);
             }
         }
@@ -296,13 +338,31 @@ pub async fn download_candidate(
     };
     candidate.write("envelope.json", &bytes)?;
     let mut archive = candidate.create_file("artifact.tar.gz")?;
-    transport
-        .artifact(
-            &manifest.artifact.filename,
-            manifest.artifact.size_bytes,
-            &mut archive,
-        )
-        .await?;
+    super::deploy_install::write_progress(
+        &config.state_dir,
+        "downloading",
+        Some(0),
+        Some(&manifest.release_id),
+    );
+    {
+        let mut progress = ProgressWriter {
+            inner: &mut archive,
+            written: 0,
+            total: manifest.artifact.size_bytes,
+            state_dir: &config.state_dir,
+            release_id: &manifest.release_id,
+            last: Instant::now(),
+        };
+        transport
+            .artifact(
+                &manifest.artifact.filename,
+                manifest.artifact.size_bytes,
+                &mut progress,
+            )
+            .await?;
+        progress.flush()?;
+    }
+    archive.sync_all()?;
     archive.seek(SeekFrom::Start(0))?;
     let mut digest = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
@@ -324,6 +384,12 @@ pub async fn download_candidate(
         manifest_sha256: calculate_manifest_digest(manifest)?,
     };
     candidate.write("receipt.json", &serde_json::to_vec_pretty(&receipt)?)?;
+    super::deploy_install::write_progress(
+        &config.state_dir,
+        "downloaded",
+        Some(60),
+        Some(&manifest.release_id),
+    );
     cleanup.committed = true;
     Ok(receipt)
 }

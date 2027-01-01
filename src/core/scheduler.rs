@@ -27,6 +27,11 @@ pub const TITLE_MISMATCH_LIMIT: usize = 3;
 pub const RECALIBRATION_LIMIT: usize = 5;
 
 pub const ROW_NOT_VISIBLE: &str = "session_row_not_unique_or_missing";
+/// Backoff for recoverable visit/location/visual failures (seconds). Never pauses the session.
+pub const VISIT_RETRY_DELAYS: [f64; 5] = [1.0, 2.0, 5.0, 10.0, 30.0];
+/// After this many consecutive failures the session is only flagged `needs_attention` in its
+/// health details; it keeps waiting/retrying and is never permanently paused.
+pub const VISIT_NEEDS_ATTENTION_AFTER: u32 = 5;
 pub const WINDOW_UNAVAILABLE: &[&str] = &[
     "uncalibrated_theme",
     "unsupported_image_geometry",
@@ -39,7 +44,20 @@ pub const WINDOW_UNAVAILABLE: &[&str] = &[
     "screen_not_main",
     ROW_NOT_VISIBLE,
     "session_row_absent",
+    "session_row_out_of_bounds",
+    "wechat_row_not_topmost",
+    "title_not_verified_after_click",
 ];
+
+#[derive(Debug, Clone, Copy)]
+pub struct VisitRetryState {
+    pub attempts: u32,
+    pub next_at: f64,
+    pub state: &'static str,
+    /// A visible unread badge already woke one immediate retry during this wait; the same
+    /// unchanged badge must not bypass the backoff on every sweep.
+    pub badge_wake_done: bool,
+}
 
 pub trait DynToolClient: Send + Sync {
     fn tool(
@@ -103,6 +121,16 @@ pub fn is_window_unavailable(err_msg: &str) -> bool {
             err_msg.contains(&format!("invalid(\"{code}\")"))
                 || err_msg.contains(&format!("invalid(\"{code}:"))
         })
+        || [
+            "wechat_row_not_topmost",
+            "session_row_not_unique_or_missing",
+            "title_not_verified_after_click",
+            "session_row_absent",
+            "session_row_out_of_bounds",
+            "target_not_reached",
+        ]
+        .iter()
+        .any(|code| err_msg.contains(code))
         || action_interrupted(err_msg)
 }
 
@@ -490,6 +518,9 @@ pub struct BotCoordinator {
     pub list_state: HashMap<String, ListState>,
     pub last_visit: HashMap<String, f64>,
     pub pending: HashMap<String, (f64, i64)>,
+    /// Consecutive recoverable visit failures and when the next retry is allowed. Cleared on
+    /// a successful visit; never used to pause a session.
+    pub visit_retries: HashMap<String, VisitRetryState>,
     pub layout_mismatches: usize,
     next_audit: f64,
     pub hidden_rows: HashSet<String>,
@@ -609,6 +640,7 @@ impl BotCoordinator {
             list_state: HashMap::new(),
             last_visit: HashMap::new(),
             pending: HashMap::new(),
+            visit_retries: HashMap::new(),
             layout_mismatches: 0,
             next_audit: 0.0,
             hidden_rows: HashSet::new(),
@@ -908,6 +940,7 @@ impl BotCoordinator {
         let mut d = Map::new();
         d.insert("rule".to_string(), json!(verdict));
         child.health("ignored", d)?;
+        self.clear_visit_retry(&target.recipient);
         Ok(())
     }
 
@@ -1005,6 +1038,7 @@ impl BotCoordinator {
     }
 
     pub fn clear_layout_waits(&mut self, verified_name: &str) {
+        let mut cleared = Vec::new();
         for (name, child) in &mut self.sessions {
             if name == verified_name || child.paused {
                 continue;
@@ -1020,9 +1054,67 @@ impl BotCoordinator {
                         json!("layout verified on another chat"),
                     );
                     let _ = child.health("watching", d);
+                    cleared.push(name.clone());
                 }
             }
         }
+        for name in cleared {
+            self.visit_retries.remove(&name);
+        }
+    }
+
+    /// Whether a session may be visited now; no recorded retry state means always ready.
+    pub fn visit_retry_ready(&self, recipient: &str, now: f64) -> bool {
+        self.visit_retries
+            .get(recipient)
+            .is_none_or(|retry| now >= retry.next_at)
+    }
+
+    fn record_visit_retry(&mut self, recipient: &str, state: &'static str) -> (u32, f64, f64) {
+        let now = (self.clock)();
+        let entry = self
+            .visit_retries
+            .entry(recipient.to_string())
+            .or_insert(VisitRetryState {
+                attempts: 0,
+                next_at: 0.0,
+                state,
+                badge_wake_done: false,
+            });
+        entry.attempts = entry.attempts.saturating_add(1);
+        entry.state = state;
+        let idx = (entry.attempts as usize - 1).min(VISIT_RETRY_DELAYS.len() - 1);
+        let delay = VISIT_RETRY_DELAYS[idx];
+        entry.next_at = now + delay;
+        (entry.attempts, entry.next_at, delay)
+    }
+
+    fn clear_visit_retry(&mut self, recipient: &str) {
+        self.visit_retries.remove(recipient);
+    }
+
+    fn note_waiting_state(
+        &mut self,
+        recipient: &str,
+        state: &'static str,
+        reason: &str,
+    ) -> Result<()> {
+        let (attempt, next_at, delay) = self.record_visit_retry(recipient, state);
+        let child = self
+            .sessions
+            .get_mut(recipient)
+            .context("unknown recipient")?;
+        let mut d = Map::new();
+        d.insert("reason".to_string(), json!(reason));
+        d.insert("attempt".to_string(), json!(attempt));
+        d.insert("retry_at".to_string(), json!(next_at));
+        d.insert("retry_in_seconds".to_string(), json!(delay));
+        d.insert(
+            "needs_attention".to_string(),
+            json!(attempt >= VISIT_NEEDS_ATTENTION_AFTER),
+        );
+        child.health(state, d)?;
+        Ok(())
     }
 
     pub async fn visit(&mut self, target: &AllowlistEntry) -> Result<()> {
@@ -1083,6 +1175,7 @@ impl BotCoordinator {
             Ok(()) => {
                 self.pending.remove(&recipient);
                 self.session_title_mismatches.insert(recipient.clone(), 0);
+                self.clear_visit_retry(&recipient);
                 if self.layout_mismatches > 0 {
                     self.clear_layout_waits(&recipient);
                 }
@@ -1105,16 +1198,27 @@ impl BotCoordinator {
         Ok(())
     }
 
+    /// Handles a failed visit. Recoverable location/visual errors only enter a waiting state
+    /// and schedule a backed-off retry; the session is never paused. Pending messages and red
+    /// badges are preserved. Manual pause, permission/policy refusals and unrecoverable errors
+    /// keep the original pause behaviour.
     pub async fn handle_visit_error(&mut self, recipient: &str, err_str: &str) -> Result<()> {
+        let truncated = || {
+            if err_str.chars().count() > 400 {
+                err_str.chars().take(400).collect::<String>()
+            } else {
+                err_str.to_string()
+            }
+        };
+
         if err_str == "incomplete bottom bubble; no automatic reply" {
-            let child = self.sessions.get_mut(recipient).unwrap();
-            if !child.paused {
-                let mut d = Map::new();
-                d.insert(
-                    "reason".to_string(),
-                    json!("bottom bubble is incomplete; retry capture without model/send"),
-                );
-                child.health("waiting_for_stable_frame", d)?;
+            let is_paused = self.sessions.get(recipient).map_or(true, |c| c.paused);
+            if !is_paused {
+                self.note_waiting_state(
+                    recipient,
+                    "waiting_for_stable_frame",
+                    "bottom bubble is incomplete; retry capture without model/send",
+                )?;
             }
             return Ok(());
         }
@@ -1129,16 +1233,8 @@ impl BotCoordinator {
                 *count += 1;
                 let current_count = *count;
                 if current_count < TITLE_MISMATCH_LIMIT {
-                    let reason = if err_str.chars().count() > 400 {
-                        err_str.chars().take(400).collect::<String>()
-                    } else {
-                        err_str.to_string()
-                    };
-                    let child = self.sessions.get_mut(recipient).unwrap();
-                    let mut d = Map::new();
-                    d.insert("reason".to_string(), json!(reason));
-                    d.insert("attempt".to_string(), json!(current_count));
-                    child.health("waiting_for_wechat_window", d)?;
+                    let reason = truncated();
+                    self.note_waiting_state(recipient, "waiting_for_wechat_window", &reason)?;
                     self.close_connection().await?;
                     return Ok(());
                 }
@@ -1156,16 +1252,19 @@ impl BotCoordinator {
                 } else {
                     "waiting_for_wechat_window"
                 };
-                let reason = if err_str.chars().count() > 400 {
-                    err_str.chars().take(400).collect::<String>()
-                } else {
-                    err_str.to_string()
-                };
+                let reason = truncated();
+                let (attempt, next_at, delay) = self.record_visit_retry(recipient, state);
                 let child = self.sessions.get_mut(recipient).unwrap();
                 let mut d = Map::new();
                 d.insert("reason".to_string(), json!(reason));
                 d.insert("failures".to_string(), json!(failures));
                 d.insert("attempt".to_string(), json!(self.layout_mismatches));
+                d.insert("retry_at".to_string(), json!(next_at));
+                d.insert("retry_in_seconds".to_string(), json!(delay));
+                d.insert(
+                    "needs_attention".to_string(),
+                    json!(attempt >= VISIT_NEEDS_ATTENTION_AFTER),
+                );
                 child.health(state, d)?;
                 return Ok(());
             }
@@ -1174,18 +1273,12 @@ impl BotCoordinator {
         if is_window_unavailable(err_str) {
             let is_paused = self.sessions.get(recipient).map_or(true, |c| c.paused);
             if !is_paused {
-                let reason = if err_str.chars().count() > 400 {
-                    err_str.chars().take(400).collect::<String>()
-                } else {
-                    err_str.to_string()
-                };
-                let child = self.sessions.get_mut(recipient).unwrap();
-                let mut d = Map::new();
-                d.insert("reason".to_string(), json!(reason));
-                child.health("waiting_for_wechat_window", d)?;
+                let reason = truncated();
+                self.note_waiting_state(recipient, "waiting_for_wechat_window", &reason)?;
                 if err_str.contains("session_row_absent") || err_str.contains(ROW_NOT_VISIBLE) {
                     self.active_name = None;
-                    self.pending.remove(recipient);
+                    // Keep pending: the unanswered message/red badge stays queued and is
+                    // retried after the backoff instead of being dropped.
                 } else if !err_str.contains("screen_not_main") {
                     self.close_connection().await?;
                 }
@@ -1193,11 +1286,9 @@ impl BotCoordinator {
             }
         }
 
-        let p_reason = if err_str.chars().count() > 400 {
-            err_str.chars().take(400).collect::<String>()
-        } else {
-            err_str.to_string()
-        };
+        // Unrecoverable or permission/policy failure: keep the original pause behaviour.
+        let p_reason = truncated();
+        self.clear_visit_retry(recipient);
         let child = self.sessions.get_mut(recipient).unwrap();
         child.paused = true;
         child.pause_reason = Some(p_reason.clone());
@@ -1336,6 +1427,7 @@ impl BotCoordinator {
         }
 
         let rules = self.rules()?;
+        let now = (self.clock)();
         let entries: HashMap<String, AllowlistEntry> = names
             .iter()
             .map(|name| {
@@ -1402,11 +1494,23 @@ impl BotCoordinator {
                         // A paused session cannot re-establish the transport.
                         // Do not strand other contacts behind a paused first row.
                         keep.retain(|n| !self.sessions.get(n).is_some_and(|s| s.paused));
+                        // A closed capture/transport (for example after a waiting error)
+                        // must not strand sessions whose backed-off retry is due now.
+                        for n in names {
+                            if self.sessions.get(n).is_some_and(|s| !s.paused)
+                                && self.visit_retries.get(n).is_some_and(|r| now >= r.next_at)
+                            {
+                                keep.insert(n.clone());
+                            }
+                        }
                         if keep.is_empty() {
                             keep.extend(
                                 names
                                     .iter()
-                                    .find(|n| !self.sessions.get(*n).is_some_and(|s| s.paused))
+                                    .find(|n| {
+                                        !self.sessions.get(*n).is_some_and(|s| s.paused)
+                                            && self.visit_retry_ready(n, now)
+                                    })
                                     .cloned(),
                             );
                         }
@@ -1430,7 +1534,6 @@ impl BotCoordinator {
             }
         }
 
-        let now = (self.clock)();
         let mut due = HashSet::new();
         let mut list_state_changed = false;
 
@@ -1438,6 +1541,10 @@ impl BotCoordinator {
             let row = rows.get(name);
             let prior_opt = self.list_state.get(name).cloned();
             let mut reason: Option<&'static str> = None;
+            let retry_state = self.visit_retries.get(name).copied();
+            let retry_due = retry_state.is_some_and(|r| now >= r.next_at);
+            let mut unread_badge = false;
+            let mut badge_preview_changed = false;
 
             // One list probe drives normal visits. In steady state only a
             // visible unread badge can create a new visit.
@@ -1477,6 +1584,10 @@ impl BotCoordinator {
                 };
                 if fresh_badge {
                     reason = Some("unread_badge");
+                    unread_badge = true;
+                    badge_preview_changed = prior_opt
+                        .as_ref()
+                        .is_some_and(|prior| preview_changed(prior, r));
                 }
             }
 
@@ -1537,7 +1648,32 @@ impl BotCoordinator {
                 reason = Some("pending");
             }
 
-            if row.is_none() && self.active_name.as_deref() != Some(name) {
+            // A backed-off waiting session is only due when its retry time arrives, or on a
+            // genuinely new badge/preview event. The badge scan still runs above while waiting.
+            if let Some(retry) = retry_state {
+                let badge_cleared = row.is_some_and(|r| r.red_pixels < BADGE_PIXELS);
+                if badge_cleared && let Some(entry) = self.visit_retries.get_mut(name) {
+                    entry.badge_wake_done = false;
+                }
+                if retry.attempts > 0 {
+                    let new_badge_event =
+                        unread_badge && (!retry.badge_wake_done || badge_preview_changed);
+                    if new_badge_event || retry_due {
+                        if reason.is_none() {
+                            reason = Some("error_retry");
+                        }
+                        if new_badge_event {
+                            if let Some(entry) = self.visit_retries.get_mut(name) {
+                                entry.badge_wake_done = true;
+                            }
+                        }
+                    } else {
+                        reason = None;
+                    }
+                }
+            }
+
+            if row.is_none() && self.active_name.as_deref() != Some(name) && !retry_due {
                 if let Some(r) = reason {
                     if !self.hidden_rows.contains(name) {
                         self.hidden_rows.insert(name.clone());
@@ -1586,6 +1722,7 @@ impl BotCoordinator {
                                 || s.gap_due()
                                 || self.pending.contains_key(*n))
                     })
+                    && self.visit_retry_ready(n, now)
                     && self.last_visit.get(*n).is_none_or(|t| now - *t >= 3.0)
             })
             .min_by(|a, b| {
@@ -1951,6 +2088,7 @@ impl BotCoordinator {
 
         self.order_visits(&mut allowed);
         self.pending.retain(|name, _| active.contains(name));
+        self.visit_retries.retain(|name, _| active.contains(name));
         let mut visited = Vec::new();
         for target in allowed {
             if self.stop.load(Ordering::SeqCst) {
@@ -4964,6 +5102,357 @@ mod tests {
 
         let child = coord.sessions.get("a").unwrap();
         assert!(!child.paused);
+    }
+
+    #[test]
+    fn recoverable_location_errors_never_pause_and_back_off() {
+        let cases = [
+            "invalid(\"wechat_row_not_topmost\")",
+            "invalid(\"session_row_not_unique_or_missing\")",
+            "invalid(\"title_not_verified_after_click\")",
+            "invalid(\"target_not_reached\")",
+            "invalid(\"session_row_absent\")",
+        ];
+        for err in cases {
+            let td = TestDir::new();
+            let entry = AllowlistEntry {
+                recipient: "a".to_string(),
+                kind: "private".to_string(),
+                aliases: None,
+            };
+            let cfg = create_test_config(td.path(), vec![entry.clone()]);
+            let mut coord = BotCoordinator::new(&cfg).unwrap();
+            let _ = coord.session(&entry).unwrap();
+            let now = Arc::new(Mutex::new(1000.0_f64));
+            let clock_now = now.clone();
+            coord.clock = Arc::new(move || *clock_now.lock().unwrap());
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            for attempt in 1..=8u32 {
+                let before = *now.lock().unwrap();
+                rt.block_on(async {
+                    coord.handle_visit_error("a", err).await.unwrap();
+                });
+                let child = coord.sessions.get("a").unwrap();
+                assert!(
+                    !child.paused,
+                    "recoverable error must not pause (err={err}, attempt={attempt})"
+                );
+                assert!(child.pause_reason.is_none());
+                let h: Value = read_json(child.root.join("health.json")).unwrap();
+                assert_eq!(
+                    h["state"], "waiting_for_wechat_window",
+                    "err={err} attempt={attempt}"
+                );
+                assert_eq!(h["attempt"], attempt, "err={err}");
+                let idx = (attempt as usize - 1).min(VISIT_RETRY_DELAYS.len() - 1);
+                let delay = VISIT_RETRY_DELAYS[idx];
+                assert!((h["retry_in_seconds"].as_f64().unwrap() - delay).abs() < 1e-9);
+                assert!((h["retry_at"].as_f64().unwrap() - (before + delay)).abs() < 1e-9);
+                assert_eq!(h["needs_attention"], attempt >= VISIT_NEEDS_ATTENTION_AFTER);
+                *now.lock().unwrap() = before + delay;
+            }
+            let child = coord.sessions.get("a").unwrap();
+            assert!(
+                !child.paused,
+                "many consecutive failures still never pause: {err}"
+            );
+            let h: Value = read_json(child.root.join("health.json")).unwrap();
+            assert_eq!(h["state"], "waiting_for_wechat_window");
+            assert_eq!(h["needs_attention"], true);
+            assert_eq!(h["attempt"], 8);
+        }
+    }
+
+    #[test]
+    fn waiting_state_backoff_clears_on_success_and_due_after_retry() {
+        let td = TestDir::new();
+        let entry = AllowlistEntry {
+            recipient: "a".to_string(),
+            kind: "private".to_string(),
+            aliases: None,
+        };
+        let cfg = create_test_config(td.path(), vec![entry.clone()]);
+        let mut coord = BotCoordinator::new(&cfg).unwrap();
+        seed_baseline(&mut coord, "a");
+        coord.list_state.insert(
+            "a".to_string(),
+            ListState {
+                digest: Some("d".to_string()),
+                key: Some("k".to_string()),
+                time: Some("12:00".to_string()),
+                min_red: 0,
+                left: false,
+            },
+        );
+        let now = Arc::new(Mutex::new(1000.0_f64));
+        let clock_now = now.clone();
+        coord.clock = Arc::new(move || *clock_now.lock().unwrap());
+        let mut cap = MockCoordinatorCapture::new();
+        cap.rows = vec![SessionRow {
+            name: "a".to_string(),
+            preview_digest: "d".to_string(),
+            preview_key: Some("k".to_string()),
+            preview_time: Some("12:00".to_string()),
+            red_pixels: 0,
+            y: 100,
+        }];
+        coord.capture = Some(Box::new(cap));
+        coord.tool_client = Some(Arc::new(MockToolClient::default()));
+        coord.pending.insert("a".to_string(), (1000.0, 0));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+
+        rt.block_on(async {
+            coord
+                .handle_visit_error("a", "invalid(\"wechat_row_not_topmost\")")
+                .await
+                .unwrap();
+        });
+        assert!(
+            coord.pending.contains_key("a"),
+            "pending message/red badge must survive a recoverable waiting error"
+        );
+        assert_eq!(coord.visit_retries["a"].attempts, 1);
+        assert_eq!(coord.visit_retries["a"].next_at, 1001.0);
+        let child = coord.sessions.get("a").unwrap();
+        assert!(!child.paused);
+
+        *now.lock().unwrap() = 1000.5;
+        let due = rt.block_on(async { coord.due_sessions(&["a".to_string()]).await.unwrap() });
+        assert!(
+            !due.contains("a"),
+            "pending retry must respect the backoff before retry_at: {due:?}"
+        );
+
+        *now.lock().unwrap() = 1001.0;
+        let due = rt.block_on(async { coord.due_sessions(&["a".to_string()]).await.unwrap() });
+        assert!(due.contains("a"), "retry becomes due at retry_at: {due:?}");
+
+        rt.block_on(async { coord.visit(&entry).await.unwrap() });
+        assert!(!coord.sessions["a"].paused);
+        assert!(coord.pending.is_empty());
+        assert!(
+            coord.visit_retries.get("a").is_none(),
+            "successful visit clears the retry counter"
+        );
+
+        *now.lock().unwrap() = 1005.0;
+        rt.block_on(async {
+            coord
+                .handle_visit_error("a", "invalid(\"title_not_verified_after_click\")")
+                .await
+                .unwrap();
+        });
+        let h: Value = read_json(coord.sessions["a"].root.join("health.json")).unwrap();
+        assert_eq!(
+            h["attempt"], 1,
+            "after success the counter starts from 1 again"
+        );
+        assert_eq!(h["retry_in_seconds"], 1.0);
+        assert_eq!(coord.visit_retries["a"].next_at, 1006.0);
+        assert!(!coord.sessions["a"].paused);
+    }
+
+    #[test]
+    fn red_badge_triggers_retry_while_waiting() {
+        let td = TestDir::new();
+        let entry = AllowlistEntry {
+            recipient: "a".to_string(),
+            kind: "private".to_string(),
+            aliases: None,
+        };
+        let cfg = create_test_config(td.path(), vec![entry.clone()]);
+        let mut coord = BotCoordinator::new(&cfg).unwrap();
+        seed_baseline(&mut coord, "a");
+        let now = Arc::new(Mutex::new(1000.0_f64));
+        let clock_now = now.clone();
+        coord.clock = Arc::new(move || *clock_now.lock().unwrap());
+        let mut cap = MockCoordinatorCapture::new();
+        cap.rows = vec![SessionRow {
+            name: "a".to_string(),
+            preview_digest: "d".to_string(),
+            preview_key: Some("k".to_string()),
+            preview_time: Some("12:00".to_string()),
+            red_pixels: 25,
+            y: 100,
+        }];
+        coord.capture = Some(Box::new(cap));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            coord
+                .handle_visit_error("a", "invalid(\"wechat_row_not_topmost\")")
+                .await
+                .unwrap();
+        });
+        assert_eq!(coord.visit_retries["a"].next_at, 1001.0);
+
+        let due = rt.block_on(async { coord.due_sessions(&["a".to_string()]).await.unwrap() });
+        assert!(
+            due.contains("a"),
+            "a visible red badge must trigger a retry even while waiting/backing off"
+        );
+        assert!(coord.pending.contains_key("a"));
+
+        *now.lock().unwrap() = 1000.4;
+        let due = rt.block_on(async { coord.due_sessions(&["a".to_string()]).await.unwrap() });
+        assert!(
+            !due.contains("a"),
+            "the same unchanged red badge must not bypass the backoff on every sweep: {due:?}"
+        );
+
+        *now.lock().unwrap() = 1001.0;
+        let due = rt.block_on(async { coord.due_sessions(&["a".to_string()]).await.unwrap() });
+        assert!(
+            due.contains("a"),
+            "the backoff retry still becomes due: {due:?}"
+        );
+    }
+
+    #[test]
+    fn closed_capture_does_not_block_due_retry() {
+        struct ReconnectCapture {
+            connected: Arc<AtomicBool>,
+            starts: Arc<Mutex<usize>>,
+            target: Option<String>,
+        }
+        impl CoordinatorCapture for ReconnectCapture {
+            fn start<'a>(&'a mut self) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+                let connected = self.connected.clone();
+                let starts = self.starts.clone();
+                Box::pin(async move {
+                    *starts.lock().unwrap() += 1;
+                    connected.store(true, Ordering::SeqCst);
+                    Ok(())
+                })
+            }
+            fn close<'a>(&'a mut self) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+                let connected = self.connected.clone();
+                Box::pin(async move {
+                    connected.store(false, Ordering::SeqCst);
+                    Ok(())
+                })
+            }
+            fn frame<'a>(&'a mut self) -> Pin<Box<dyn Future<Output = Result<Frame>> + Send + 'a>> {
+                let mut frame = test_frame(Vec::new(), "snap");
+                frame.title_lines = vec![self.target.clone().unwrap_or_else(|| "a".to_string())];
+                Box::pin(async move { Ok(frame) })
+            }
+            fn scroll<'a>(
+                &'a mut self,
+                _direction: &'a str,
+                _amount: u32,
+            ) -> Pin<Box<dyn Future<Output = Result<Frame>> + Send + 'a>> {
+                let mut frame = test_frame(Vec::new(), "snap");
+                frame.title_lines = vec![self.target.clone().unwrap_or_else(|| "a".to_string())];
+                Box::pin(async move { Ok(frame) })
+            }
+            fn call<'a>(
+                &'a mut self,
+                _op: &'a str,
+                _params: Value,
+            ) -> Pin<Box<dyn Future<Output = Result<Value>> + Send + 'a>> {
+                Box::pin(async move { Ok(json!({})) })
+            }
+            fn retarget<'a>(
+                &'a mut self,
+                recipient: &'a str,
+                _directory: &'a Path,
+                _names: &'a [String],
+                _group: bool,
+            ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+                self.target = Some(recipient.to_string());
+                Box::pin(async move { Ok(()) })
+            }
+            fn sessions<'a>(
+                &'a mut self,
+                _names: &'a [String],
+            ) -> Pin<Box<dyn Future<Output = Result<Vec<SessionRow>>> + Send + 'a>> {
+                if !self.connected.load(Ordering::SeqCst) {
+                    return Box::pin(async { bail!("transport closed") });
+                }
+                let row = SessionRow {
+                    name: "a".to_string(),
+                    preview_digest: "d".to_string(),
+                    preview_key: Some("k".to_string()),
+                    preview_time: Some("12:00".to_string()),
+                    red_pixels: 0,
+                    y: 100,
+                };
+                Box::pin(async move { Ok(vec![row]) })
+            }
+            fn download<'a>(
+                &'a mut self,
+                _media_id: &'a str,
+                _kind: &'a str,
+            ) -> Pin<Box<dyn Future<Output = Result<PathBuf>> + Send + 'a>> {
+                Box::pin(async { bail!("unused") })
+            }
+            fn last_switch(&self) -> Option<Value> {
+                None
+            }
+            fn ocr_status(&self) -> Option<OcrStatus> {
+                None
+            }
+            fn is_connected(&self) -> bool {
+                self.connected.load(Ordering::SeqCst)
+            }
+        }
+
+        let td = TestDir::new();
+        let entry = AllowlistEntry {
+            recipient: "a".to_string(),
+            kind: "private".to_string(),
+            aliases: None,
+        };
+        let cfg = create_test_config(td.path(), vec![entry.clone()]);
+        let mut coord = BotCoordinator::new(&cfg).unwrap();
+        seed_baseline(&mut coord, "a");
+        let now = Arc::new(Mutex::new(1000.0_f64));
+        let clock_now = now.clone();
+        coord.clock = Arc::new(move || *clock_now.lock().unwrap());
+        let connected = Arc::new(AtomicBool::new(true));
+        let starts = Arc::new(Mutex::new(0usize));
+        coord.capture = Some(Box::new(ReconnectCapture {
+            connected: connected.clone(),
+            starts: starts.clone(),
+            target: Some("a".to_string()),
+        }));
+        coord.tool_client = Some(Arc::new(MockToolClient::default()));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+
+        rt.block_on(async {
+            coord
+                .handle_visit_error("a", "invalid(\"wechat_row_not_topmost\")")
+                .await
+                .unwrap();
+        });
+        assert!(
+            !connected.load(Ordering::SeqCst),
+            "waiting error closed the capture"
+        );
+        assert!(!coord.sessions["a"].paused);
+
+        *now.lock().unwrap() = 1000.5;
+        let due = rt.block_on(async { coord.due_sessions(&["a".to_string()]).await.unwrap() });
+        assert!(
+            !due.contains("a"),
+            "closed capture with a failing probe must still respect backoff: {due:?}"
+        );
+
+        *now.lock().unwrap() = 1001.0;
+        let due = rt.block_on(async { coord.due_sessions(&["a".to_string()]).await.unwrap() });
+        assert!(
+            due.contains("a"),
+            "a closed capture/probe failure must not strand the due retry: {due:?}"
+        );
+        rt.block_on(async { coord.visit(&entry).await.unwrap() });
+        assert!(
+            connected.load(Ordering::SeqCst),
+            "retry reconnected the capture"
+        );
+        assert!(*starts.lock().unwrap() >= 1);
+        assert!(coord.visit_retries.is_empty());
+        assert!(!coord.sessions["a"].paused);
+        assert_eq!(coord.active_name.as_deref(), Some("a"));
     }
 
     #[test]

@@ -132,7 +132,7 @@ const DOC: &str = "---\nname: invoice-help\ndescription: Explain invoices\nmetad
 #[test]
 fn restricted_import_and_account_catalog() {
     let f = Fixture::new();
-    assert!(Skill::import(&DOC.replace("wbot-version", "wbot-requires")).is_err());
+    assert!(Skill::import(&DOC.replace("description:", "unsupported:")).is_err());
     assert!(Skill::import(&DOC.replace("invoice-help", "../a")).is_err());
     let v = f
         .cmd(json!({"op":"import","generation":0,"source":DOC}))
@@ -441,10 +441,7 @@ async fn builtin_basic_skills_work_without_connectors_or_knowledge() {
         assert!(!names.iter().any(|n| n == old));
     }
     let digest = |op: &str| {
-        skills
-            .iter()
-            .find(|s| s["operation"] == op)
-            .unwrap()["digest"]
+        skills.iter().find(|s| s["operation"] == op).unwrap()["digest"]
             .as_str()
             .unwrap()
             .to_string()
@@ -461,13 +458,23 @@ async fn builtin_basic_skills_work_without_connectors_or_knowledge() {
     assert_eq!(p["state"], "matched");
     assert_eq!(p["reply"], "计算结果：13.8*100-12.47*100 = 133");
 
-    let (answer, trace) = execute(&f.store.root, &f.cfg, "buyer", &mut f.turn(&r, "计算 (1+2)*3")).await;
+    let (answer, trace) = execute(
+        &f.store.root,
+        &f.cfg,
+        "buyer",
+        &mut f.turn(&r, "计算 (1+2)*3"),
+    )
+    .await;
     assert_eq!(answer.unwrap().reply, "计算结果：(1+2)*3 = 9");
     assert_eq!(trace.unwrap()["operation"], "calc");
 
-    let (answer, trace) = execute(&f.store.root, &f.cfg, "buyer", &mut f.turn(&r, "现在几点")).await;
+    let (answer, trace) =
+        execute(&f.store.root, &f.cfg, "buyer", &mut f.turn(&r, "现在几点")).await;
     let reply = answer.unwrap().reply;
-    assert!(reply.contains("现在时间") && reply.contains("星期"), "{reply}");
+    assert!(
+        reply.contains("现在时间") && reply.contains("星期"),
+        "{reply}"
+    );
     assert_eq!(trace.unwrap()["operation"], "datetime");
 
     let (answer, trace) = execute(&f.store.root, &f.cfg, "buyer", &mut f.turn(&r, "转人工")).await;
@@ -505,12 +512,155 @@ fn legacy_builtin_skills_are_pruned_and_basics_seeded() {
     let cat = Catalog::load(&f.store, "shop").unwrap();
     let names: Vec<&str> = cat.skills.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(cat.skills.len(), 5);
-    for expected in ["browser.read", "web.search", "calculator", "datetime", "human-handoff"] {
+    for expected in [
+        "browser.read",
+        "web.search",
+        "calculator",
+        "datetime",
+        "human-handoff",
+    ] {
         assert!(names.contains(&expected), "missing {expected}");
     }
     for removed in ["order-status", "track-shipment", "return-guide"] {
         assert!(!names.contains(&removed), "still has {removed}");
     }
+}
+
+const STANDARD_DOC: &str = "---\nname: refund-policy\ndescription: >\n  回答退款政策\n  并提供参考资料\nlicense: MIT\ncompatibility: wbot >= 1.0\nallowed-tools: web.search\nmetadata:\n  wbot-version: '2.0.0'\n  wbot-triggers: faq,policy\n  owner: support\n---\n请根据参考资料回答，不要承诺未提供的条件。";
+
+#[test]
+fn standard_skill_package_supports_metadata_references_and_stable_digests() {
+    let refs = vec![(
+        "references/faq.md".to_string(),
+        "退款需在 7 天内申请。".to_string(),
+    )];
+    let skill = Skill::import_package(STANDARD_DOC, &refs).unwrap();
+    assert_eq!(skill.name, "refund-policy");
+    assert_eq!(skill.version, "2.0.0");
+    assert!(skill.description.contains("回答退款政策"));
+    assert!(skill.description.contains("参考资料"));
+    assert_eq!(skill.license.as_deref(), Some("MIT"));
+    assert_eq!(skill.allowed_tools.as_deref(), Some("web.search"));
+    assert_eq!(
+        skill.metadata.get("owner").map(String::as_str),
+        Some("support")
+    );
+    assert_eq!(skill.digest_version, 2);
+    let text = skill.instructions();
+    assert!(text.contains("请根据参考资料回答"));
+    assert!(text.contains("references/faq.md"));
+    assert!(text.contains("退款需在 7 天内申请"));
+
+    let changed = vec![(
+        "references/faq.md".to_string(),
+        "退款需在 3 天内申请。".to_string(),
+    )];
+    assert_ne!(
+        Skill::import_package(STANDARD_DOC, &refs).unwrap().digest,
+        Skill::import_package(STANDARD_DOC, &changed)
+            .unwrap()
+            .digest
+    );
+    for bad in [
+        "../SKILL.md",
+        "references/../x.md",
+        "/references/a.md",
+        "references/a.sh",
+        "references/.hidden.md",
+        "other/a.md",
+    ] {
+        assert!(
+            Skill::import_package(STANDARD_DOC, &[(bad.to_string(), "x".to_string())]).is_err(),
+            "{bad}"
+        );
+    }
+    let too_many = (0..9)
+        .map(|i| (format!("references/{i}.md"), "x".to_string()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        Skill::import_package(STANDARD_DOC, &too_many)
+            .unwrap_err()
+            .0,
+        "skill_reference_invalid"
+    );
+    let too_large = vec![("references/big.md".to_string(), "x".repeat(17 * 1024))];
+    assert_eq!(
+        Skill::import_package(STANDARD_DOC, &too_large)
+            .unwrap_err()
+            .0,
+        "skill_reference_invalid"
+    );
+}
+
+#[test]
+fn legacy_skill_digest_is_preserved_and_standard_errors_are_typed() {
+    let legacy = Skill::import(DOC).unwrap();
+    assert_eq!(legacy.digest_version, 1);
+    assert!(legacy.metadata.is_empty());
+    let old_projection = json!({
+        "name": "invoice-help",
+        "version": "1.2.0",
+        "description": "Explain invoices",
+        "triggers": ["发票", "invoice"],
+        "body": "Guide to billing page.",
+        "operation": "instructions",
+        "digest": ""
+    });
+    let expected = sha256(&canonical(&old_projection).unwrap());
+    assert_eq!(legacy.digest, expected);
+    assert!(Skill::import(&DOC.replace("invoice-help", "../a")).is_err());
+    assert_eq!(
+        Skill::import(&"---\nname: bad\ndescription: x\nunknown: y\n---\nbody")
+            .unwrap_err()
+            .0,
+        "skill_frontmatter_invalid"
+    );
+}
+
+#[test]
+fn control_import_accepts_references_and_runtime_injects_them() {
+    let f = Fixture::new();
+    let v = f
+        .cmd(json!({
+            "op":"import",
+            "generation":0,
+            "source":STANDARD_DOC,
+            "references":[{"path":"references/faq.md","text":"退款需在 7 天内申请。"}]
+        }))
+        .unwrap();
+    let skill = v["catalog"]["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "refund-policy")
+        .unwrap();
+    assert_eq!(skill["version"], "2.0.0");
+    assert_eq!(skill["references"][0]["path"], "references/faq.md");
+    let digest = skill["digest"].as_str().unwrap();
+    let r = f.stage(json!({"skills":[digest]}));
+    f.write(Mutation::Activate).unwrap();
+    let preview = f
+        .cmd(json!({
+            "op":"preview",
+            "role": serde_json::to_value(r.reference()).unwrap(),
+            "selection": {"skills":[digest]},
+            "text":"policy",
+            "group":false
+        }))
+        .unwrap();
+    assert_eq!(preview["state"], "matched");
+    assert!(
+        preview["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("references/faq.md")
+    );
+    assert!(
+        preview["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("7 天内申请")
+    );
 }
 
 #[path = "mcp_tests.rs"]

@@ -4,6 +4,33 @@ import AppKit
 
 let hostStatusDidRefreshNotification = Notification.Name("WeChatHostStatusDidRefresh")
 
+/// 一次异步状态采集的结果（后台采集，主线程应用并广播）。
+public struct StatusRefreshPayload {
+    public let items: [StatusItem]
+    public let input: StatusInput
+
+    public init(items: [StatusItem], input: StatusInput) {
+        self.items = items
+        self.input = input
+    }
+}
+
+/// 状态面板异步操作的失败类型；供总览页恢复按钮并显示本地化反馈。
+public enum StatusOperationFailure: Error, LocalizedError, Equatable {
+    case busy
+    case stale
+    case unavailable
+    case failed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .busy, .stale: return L10n.t(.actionBusy)
+        case .unavailable: return L10n.t(.actionOperationFailed)
+        case .failed(let message): return message
+        }
+    }
+}
+
 /// 显示当前运行 App 的构建信息；安装记录由更新读模型单独提供。
 public func hostAppVersion() -> String {
     guard let info = Bundle.main.infoDictionary,
@@ -57,8 +84,21 @@ public final class StatusPanelController: NSViewController {
     private var currentConfigURL: URL?
     private var rawConfigDict: [String: Any] = [:]
     private var latestItems: [StatusItem] = []
+    private var latestInput: StatusInput?
     var onFirstWatch: (() -> Void)?
     private var latestBotState: String?
+
+    // 共享操作锁：刷新 / 暂停恢复 / 模式切换同一时间只允许一个操作，避免旧状态互相覆盖。
+    private let operationLock = NSLock()
+    private var operationSerial: UInt64 = 0
+    private var activeOperationName: String?
+    private var refreshGeneration: UInt64 = 0
+    private var pauseGeneration: UInt64 = 0
+    /// 测试隔离：替换状态目录与运行模式，不影响真实用户配置。
+    var stateDirectoryOverride: URL?
+    var executionModeOverride: String?
+    private(set) var refreshInvocationCount = 0
+    private(set) var autoReplyToggleInvocationCount = 0
 
     public var currentRawConfig: [String: Any] { rawConfigDict }
     /// 模型页（issue #2 AC10）保存时用来判断是否需要二次确认「重启后生效」。
@@ -364,16 +404,78 @@ public final class StatusPanelController: NSViewController {
         refresh()
     }
 
+    private func acquireOperation(_ name: String) -> UInt64? {
+        operationLock.lock()
+        defer { operationLock.unlock() }
+        guard activeOperationName == nil else { return nil }
+        operationSerial &+= 1
+        activeOperationName = name
+        return operationSerial
+    }
+
+    private func releaseOperation(_ token: UInt64) {
+        operationLock.lock()
+        defer { operationLock.unlock() }
+        if operationSerial == token { activeOperationName = nil }
+    }
+
+    func activeOperationNameForTest() -> String? {
+        operationLock.lock()
+        defer { operationLock.unlock() }
+        return activeOperationName
+    }
+
+    /// 同步刷新入口：保留给定时器、菜单栏与既有调用方。
     public func refresh() {
-        // Permissions granted after launch: start the desktop service now (start() is idempotent).
+        guard let token = acquireOperation("refresh") else { return }
+        defer { releaseOperation(token) }
+        refreshInvocationCount += 1
         let granted = readDesktopProbe()
         if granted.screen_recording_authorized && granted.accessibility_trusted {
             try? worker.start()
         }
         coreSupervisor.checkAndReconcile()
-        let input = collectStatusInput()
+        let (input, handoffNames) = collectStatusSnapshot()
         let items = evaluate(input)
+        applyCollectedStatus(items: items, input: input, handoffNames: handoffNames)
+    }
+
+    /// 异步刷新入口：后台采集并评估，主线程应用结果并广播，不阻塞主线程。
+    public func refreshAsync(completion: ((Result<StatusRefreshPayload, StatusOperationFailure>) -> Void)? = nil) {
+        guard let token = acquireOperation("refresh") else {
+            completion?(.failure(.busy))
+            return
+        }
+        refreshInvocationCount += 1
+        refreshGeneration &+= 1
+        let generation = refreshGeneration
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            let granted = readDesktopProbe()
+            if granted.screen_recording_authorized && granted.accessibility_trusted {
+                try? self.worker.start()
+            }
+            self.coreSupervisor.checkAndReconcile()
+            let (input, handoffNames) = self.collectStatusSnapshot()
+            let items = evaluate(input)
+            DispatchQueue.main.async {
+                self.releaseOperation(token)
+                guard generation == self.refreshGeneration else {
+                    completion?(.failure(.stale))
+                    return
+                }
+                self.applyCollectedStatus(items: items, input: input, handoffNames: handoffNames)
+                completion?(.success(StatusRefreshPayload(items: items, input: input)))
+            }
+        }
+    }
+
+    /// 把一次采集结果应用到宿主状态 UI，并广播给总览/会话等页面。必须在主线程调用。
+    private func applyCollectedStatus(items: [StatusItem], input: StatusInput, handoffNames: [String]) {
+        handoffSessionNames = handoffNames
+        resumeHandoffButton.isEnabled = !handoffNames.isEmpty
         latestItems = items
+        latestInput = input
         latestBotState = input.bot.healthState
         let copilotReady = executionMode == "copilot" && latestBotState == "paused"
         if (latestBotState == "watching" || copilotReady), case .running = coreSupervisor.currentStatus, let notify = onFirstWatch {
@@ -423,6 +525,14 @@ public final class StatusPanelController: NSViewController {
     }
 
     private func collectStatusInput() -> StatusInput {
+        let (input, handoffNames) = collectStatusSnapshot()
+        handoffSessionNames = handoffNames
+        resumeHandoffButton.isEnabled = !handoffNames.isEmpty
+        return input
+    }
+
+    /// 纯采集/评估快照（可在后台调用）：不直接修改 AppKit 控件，UI 更新由调用方回到主线程完成。
+    private func collectStatusSnapshot() -> (input: StatusInput, handoffNames: [String]) {
         let probe = readDesktopProbe()
 
         // 1. Permissions
@@ -468,15 +578,7 @@ public final class StatusPanelController: NSViewController {
         )
 
         // 3. Bot & Health
-        let configPath = getConfigURL()
-        var stateDir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/WeChatRPABot", isDirectory: true)
-        if FileManager.default.fileExists(atPath: configPath.path),
-           let cfgData = try? Data(contentsOf: configPath),
-           let cfgObj = try? JSONSerialization.jsonObject(with: cfgData, options: []) as? [String: Any],
-           let customStateDir = cfgObj["state_dir"] as? String {
-            stateDir = URL(fileURLWithPath: customStateDir)
-        }
+        let stateDir = effectiveStateDir()
 
         let healthFile = stateDir.appendingPathComponent("health.json")
         var healthState: String? = nil
@@ -497,6 +599,17 @@ public final class StatusPanelController: NSViewController {
             }
         }
 
+        // admin-pause.json 是本地手动暂停的权威状态：核心可能还没把 health.json 更新到 paused，
+        // 或刚删除标记后 health 仍短暂为 paused(admin_pause)。这里按实际状态归一化，避免按钮/状态回跳。
+        let pauseMarker = Self.pauseMarkerActive(at: stateDir)
+        if pauseMarker {
+            healthState = "paused"
+            healthReason = "admin_pause"
+        } else if healthState == "paused" && healthReason == "admin_pause" {
+            healthState = "watching"
+            healthReason = nil
+        }
+
         var brainInput: BrainInput? = nil
         if let hData = try? Data(contentsOf: healthFile),
            let hObj = try? JSONSerialization.jsonObject(with: hData, options: []) as? [String: Any],
@@ -506,8 +619,7 @@ public final class StatusPanelController: NSViewController {
                                     lastPollAt: b["last_poll_at"] as? Double,
                                     now: Date().timeIntervalSince1970)
         }
-        handoffSessionNames = sessionsInput.filter { $0.value.handoff == true }.map { $0.key }.sorted()
-        resumeHandoffButton.isEnabled = !handoffSessionNames.isEmpty
+        let handoffNames = sessionsInput.filter { $0.value.handoff == true }.map { $0.key }.sorted()
 
         let coreEnabled = FileManager.default.fileExists(atPath: coreSupervisor.coreEnabledURL.path)
         let pyLoaded = coreSupervisor.pythonLoadedChecker()
@@ -578,7 +690,7 @@ public final class StatusPanelController: NSViewController {
         }
         let diskInput = DiskInput(freeBytes: freeBytes, attachmentBytes: 0)
 
-        return StatusInput(
+        let input = StatusInput(
             permissions: perm,
             desktopService: desktopSvc,
             bot: botInput,
@@ -588,6 +700,7 @@ public final class StatusPanelController: NSViewController {
             disk: diskInput,
             brain: brainInput
         )
+        return (input, handoffNames)
     }
 
     private func getConfigURL() -> URL {
@@ -595,12 +708,51 @@ public final class StatusPanelController: NSViewController {
             .appendingPathComponent(".WeChatRPABot/config.json")
     }
 
-    private func getStateDir() -> URL {
-        if let custom = rawConfigDict["state_dir"] as? String {
+    private func effectiveStateDir() -> URL {
+        if let override = stateDirectoryOverride { return override }
+        let configPath = getConfigURL()
+        if FileManager.default.fileExists(atPath: configPath.path),
+           let cfgData = try? Data(contentsOf: configPath),
+           let cfgObj = try? JSONSerialization.jsonObject(with: cfgData, options: []) as? [String: Any],
+           let custom = cfgObj["state_dir"] as? String {
             return URL(fileURLWithPath: custom)
         }
         return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/WeChatRPABot", isDirectory: true)
+    }
+
+    private func getStateDir() -> URL {
+        if let override = stateDirectoryOverride { return override }
+        if let custom = rawConfigDict["state_dir"] as? String {
+            return URL(fileURLWithPath: custom)
+        }
+        return effectiveStateDir()
+    }
+
+    static func pauseMarkerActive(at stateDir: URL) -> Bool {
+        FileManager.default.fileExists(atPath: stateDir.appendingPathComponent("admin-pause.json").path)
+    }
+
+    /// 从 health.json 与 admin-pause.json 计算“最新确认”的自动回复暂停状态。
+    static func effectiveAutoReplyPaused(healthState: String?, healthReason: String?, pauseMarker: Bool) -> Bool {
+        if pauseMarker { return true }
+        if healthState == "paused" && healthReason != "admin_pause" { return true }
+        return false
+    }
+
+    /// 轻量同步读取最新确认状态（只读小文件），供总览页在点击时决定动作与进行中文案。
+    public func freshAutoReplyPausedState() -> Bool {
+        let stateDir = getStateDir()
+        let marker = Self.pauseMarkerActive(at: stateDir)
+        let healthFile = stateDir.appendingPathComponent("health.json")
+        var healthState: String? = nil
+        var healthReason: String? = nil
+        if let hData = try? Data(contentsOf: healthFile),
+           let hObj = try? JSONSerialization.jsonObject(with: hData, options: []) as? [String: Any] {
+            healthState = hObj["state"] as? String
+            healthReason = hObj["reason"] as? String
+        }
+        return Self.effectiveAutoReplyPaused(healthState: healthState, healthReason: healthReason, pauseMarker: marker)
     }
 
     private func loadInitialConfig() {
@@ -763,19 +915,78 @@ public final class StatusPanelController: NSViewController {
         if executionMode == "copilot" {
             return
         }
+        toggleAutoReplyAsync { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .success(let paused):
+                self.actionMessageLabel.stringValue = L10n.t(paused ? .uiStatusPanel088 : .uiStatusPanel087)
+            case .failure(let error):
+                self.actionMessageLabel.stringValue = L10n.t(.uiStatusPanel089, error.localizedDescription)
+            }
+        }
+    }
+
+    /// 异步暂停/恢复自动回复：后台从最新确认状态计算动作并执行 + 校验，主线程应用结果。
+    public func toggleAutoReplyAsync(completion: @escaping (Result<Bool, StatusOperationFailure>) -> Void) {
+        guard executionMode != "copilot" else {
+            completion(.failure(.unavailable))
+            return
+        }
+        guard let token = acquireOperation("autoReply") else {
+            completion(.failure(.busy))
+            return
+        }
+        autoReplyToggleInvocationCount += 1
+        pauseGeneration &+= 1
+        let generation = pauseGeneration
         let stateDir = getStateDir()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            let result = self.performAutoReplyToggle(stateDir: stateDir)
+            DispatchQueue.main.async {
+                self.releaseOperation(token)
+                guard generation == self.pauseGeneration else {
+                    completion(.failure(.stale))
+                    return
+                }
+                switch result {
+                case .success(let paused):
+                    self.latestBotState = paused ? "paused" : "watching"
+                    if var input = self.latestInput {
+                        input.bot.healthState = paused ? "paused" : "watching"
+                        input.bot.healthReason = paused ? "admin_pause" : nil
+                        self.applyCollectedStatus(items: evaluate(input), input: input, handoffNames: self.handoffSessionNames)
+                    } else {
+                        self.pauseResumeButton.title = paused ? L10n.t(.uiStatusPanel076) : L10n.t(.uiStatusPanel060)
+                    }
+                    completion(.success(paused))
+                case .failure(let error):
+                    completion(.failure(error))
+                }
+            }
+        }
+    }
+
+    /// 后台执行：用最新确认状态决定暂停还是恢复；执行后校验 admin-pause.json / 健康状态。
+    private func performAutoReplyToggle(stateDir: URL) -> Result<Bool, StatusOperationFailure> {
+        let resuming = freshAutoReplyPausedState()
         do {
-            if latestBotState == "paused" {
+            if resuming {
                 try HostActions.resumeBot(stateDir: stateDir)
-                actionMessageLabel.stringValue = L10n.t(.uiStatusPanel087)
+                guard !Self.pauseMarkerActive(at: stateDir), !freshAutoReplyPausedState() else {
+                    return .failure(.failed(L10n.t(.actionResumeFailed)))
+                }
+                return .success(false)
             } else {
                 try HostActions.pauseBot(stateDir: stateDir)
-                actionMessageLabel.stringValue = L10n.t(.uiStatusPanel088)
+                guard Self.pauseMarkerActive(at: stateDir), freshAutoReplyPausedState() else {
+                    return .failure(.failed(L10n.t(.actionPauseFailed)))
+                }
+                return .success(true)
             }
         } catch {
-            actionMessageLabel.stringValue = L10n.t(.uiStatusPanel089, String(describing: error.localizedDescription))
+            return .failure(.failed(L10n.t(resuming ? .actionResumeFailed : .actionPauseFailed)))
         }
-        refresh()
     }
 
     /// Hands the listed sessions back to automatic replies through `wechat-mcp control resume-session`
@@ -889,19 +1100,28 @@ public final class StatusPanelController: NSViewController {
         let input = collectStatusInput()
         let items = evaluate(input)
         latestItems = items
+        latestInput = input
         latestBotState = input.bot.healthState
         return (items, input)
     }
 
     /// Current execution mode persisted in config.json: autonomous (全自动) or copilot (销售助手).
     public var executionMode: String {
+        if let override = executionModeOverride { return override }
         return (rawConfigDict["execution_mode"] as? String) ?? "autonomous"
     }
 
     /// Switch between autonomous and sales-assistant mode, then restart the core so it
-    /// starts or stops the docked wechat_copilot panel.
-    public func setExecutionMode(_ mode: String) {
+    /// starts or stops the docked wechat_copilot panel. Shares the operation lock with
+    /// refresh and pause/resume so concurrent actions cannot race on stale state.
+    @discardableResult
+    public func setExecutionMode(_ mode: String) -> Bool {
         let normalized = (mode == "copilot") ? "copilot" : "autonomous"
+        guard let token = acquireOperation("mode") else {
+            actionMessageLabel.stringValue = L10n.t(.actionBusy)
+            return false
+        }
+        var ok = true
         var newConfig = rawConfigDict
         newConfig["execution_mode"] = normalized
         do {
@@ -921,8 +1141,11 @@ public final class StatusPanelController: NSViewController {
             }
         } catch {
             actionMessageLabel.stringValue = "切换运行模式失败：\(error.localizedDescription)"
+            ok = false
         }
+        releaseOperation(token)
         refresh()
+        return ok
     }
 
     /// Whether the latest observed bot health is the manually paused state.

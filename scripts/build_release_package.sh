@@ -60,7 +60,7 @@ swiftc -O -target "${ARCH}-apple-macos12" native/bootstrap/*.swift native/eyes/S
 
 echo "==> 组装产物目录: $OUT_DIR"
 rm -rf "$OUT_DIR"
-mkdir -p "$OUT_DIR/bin" "$OUT_DIR/Apps/微信客服助手.app/Contents/MacOS" "$OUT_DIR/Apps/微信客服助手.app/Contents/Resources" "$OUT_DIR/resources"
+mkdir -p "$OUT_DIR/bin" "$OUT_DIR/Apps/Wbot.app/Contents/MacOS" "$OUT_DIR/Apps/Wbot.app/Contents/Resources" "$OUT_DIR/resources"
 
 # 复制二进制组件
 BINARIES=(
@@ -82,25 +82,25 @@ for b in "${BINARIES[@]}"; do
 done
 
 # 组装 微信客服助手.app
-cp "$BUILD_DIR/wechat-cs-host" "$OUT_DIR/Apps/微信客服助手.app/Contents/MacOS/wechat-cs-host"
-chmod 0755 "$OUT_DIR/Apps/微信客服助手.app/Contents/MacOS/wechat-cs-host"
+cp "$BUILD_DIR/wechat-cs-host" "$OUT_DIR/Apps/Wbot.app/Contents/MacOS/wechat-cs-host"
+chmod 0755 "$OUT_DIR/Apps/Wbot.app/Contents/MacOS/wechat-cs-host"
 
-cp native/bootstrap/brain-default-role.json "$OUT_DIR/Apps/微信客服助手.app/Contents/Resources/brain-default-role.json"
-cp -R native/bootstrap/ProviderLogos native/bootstrap/AgentDefaults "$OUT_DIR/Apps/微信客服助手.app/Contents/Resources/"
+cp native/bootstrap/brain-default-role.json "$OUT_DIR/Apps/Wbot.app/Contents/Resources/brain-default-role.json"
+cp -R native/bootstrap/ProviderLogos native/bootstrap/AgentDefaults "$OUT_DIR/Apps/Wbot.app/Contents/Resources/"
 
-cp native/bootstrap/Info.plist "$OUT_DIR/Apps/微信客服助手.app/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$OUT_DIR/Apps/微信客服助手.app/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $SEQUENCE" "$OUT_DIR/Apps/微信客服助手.app/Contents/Info.plist"
-chmod 0644 "$OUT_DIR/Apps/微信客服助手.app/Contents/Info.plist"
+cp native/bootstrap/Info.plist "$OUT_DIR/Apps/Wbot.app/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$OUT_DIR/Apps/Wbot.app/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $SEQUENCE" "$OUT_DIR/Apps/Wbot.app/Contents/Info.plist"
+chmod 0644 "$OUT_DIR/Apps/Wbot.app/Contents/Info.plist"
 
 if [ -f native/bootstrap/gateway.test.json ]; then
-  cp native/bootstrap/gateway.test.json "$OUT_DIR/Apps/微信客服助手.app/Contents/Resources/gateway.test.json"
-  chmod 0644 "$OUT_DIR/Apps/微信客服助手.app/Contents/Resources/gateway.test.json"
+  cp native/bootstrap/gateway.test.json "$OUT_DIR/Apps/Wbot.app/Contents/Resources/gateway.test.json"
+  chmod 0644 "$OUT_DIR/Apps/Wbot.app/Contents/Resources/gateway.test.json"
 fi
 
 if [ -f native/bootstrap/AppIcon.icns ]; then
-  cp native/bootstrap/AppIcon.icns "$OUT_DIR/Apps/微信客服助手.app/Contents/Resources/AppIcon.icns"
-  chmod 0644 "$OUT_DIR/Apps/微信客服助手.app/Contents/Resources/AppIcon.icns"
+  cp native/bootstrap/AppIcon.icns "$OUT_DIR/Apps/Wbot.app/Contents/Resources/AppIcon.icns"
+  chmod 0644 "$OUT_DIR/Apps/Wbot.app/Contents/Resources/AppIcon.icns"
 fi
 
 # 拷贝样例资源

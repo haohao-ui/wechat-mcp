@@ -13,6 +13,20 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct SkillReference {
+    path: String,
+    body: String,
+}
+
+fn default_digest_version() -> u32 {
+    1
+}
+
+fn is_legacy_digest_version(version: &u32) -> bool {
+    *version == 1
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Skill {
@@ -23,6 +37,21 @@ struct Skill {
     body: String,
     operation: String,
     digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    license: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    compatibility: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    metadata: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    allowed_tools: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    references: Vec<SkillReference>,
+    #[serde(
+        default = "default_digest_version",
+        skip_serializing_if = "is_legacy_digest_version"
+    )]
+    digest_version: u32,
 }
 impl Skill {
     fn seal(mut self) -> Result<Self> {
@@ -39,14 +68,37 @@ impl Skill {
             body: String::new(),
             operation: operation.into(),
             digest: String::new(),
+            license: None,
+            compatibility: None,
+            metadata: std::collections::BTreeMap::new(),
+            allowed_tools: None,
+            references: Vec::new(),
+            digest_version: 1,
         }
         .seal()
         .expect("static skill")
     }
-    // Deliberately bounded front matter subset. No scripts, interpolation or external refs.
+
+    fn instructions(&self) -> String {
+        let mut out = self.body.clone();
+        let mut refs = self.references.iter().collect::<Vec<_>>();
+        refs.sort_by(|a, b| a.path.cmp(&b.path));
+        for reference in refs {
+            out.push_str("\n\n## ");
+            out.push_str(&reference.path);
+            out.push_str("\n\n");
+            out.push_str(&reference.body);
+        }
+        out
+    }
+
     fn import(source: &str) -> Result<Self> {
+        Self::import_package(source, &[])
+    }
+
+    fn import_package(source: &str, references: &[(String, String)]) -> Result<Self> {
         require(
-            source.len() <= 16384 && !source.contains('\0'),
+            source.len() <= 32 * 1024 && !source.contains('\0'),
             "skill_format",
         )?;
         let source = source.trim_start_matches('\u{feff}').replace("\r\n", "\n");
@@ -54,50 +106,92 @@ impl Skill {
             .strip_prefix("---\n")
             .and_then(|s| s.split_once("\n---\n"))
             .ok_or(Error("skill_format"))?;
-        let mut fields = std::collections::BTreeMap::new();
-        let mut metadata = false;
-        for line in meta.lines() {
-            if line.trim().is_empty() || line.trim().starts_with('#') {
+        let mut top: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+        let mut metadata: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new();
+        let lines: Vec<&str> = meta.lines().collect();
+        let mut i = 0usize;
+        let mut in_metadata = false;
+        while i < lines.len() {
+            let line = lines[i];
+            if line.trim().is_empty() || line.trim_start().starts_with('#') {
+                i += 1;
                 continue;
             }
-            if line == "metadata:" {
-                metadata = true;
+            let indent = line.chars().take_while(|c| *c == ' ' || *c == '\t').count();
+            if indent > 0 {
+                require(in_metadata, "skill_frontmatter_invalid")?;
+                let (key, raw) = line
+                    .trim()
+                    .split_once(':')
+                    .ok_or(Error("skill_frontmatter_invalid"))?;
+                let key = key.trim();
+                require(
+                    !key.is_empty() && key.len() <= 64 && !key.chars().any(char::is_control),
+                    "skill_frontmatter_invalid",
+                )?;
+                require(!metadata.contains_key(key), "skill_frontmatter_invalid")?;
+                let value = parse_scalar(raw, &lines, &mut i)?;
+                require(
+                    !value.is_empty() && value.len() <= 512,
+                    "skill_frontmatter_invalid",
+                )?;
+                metadata.insert(key.to_string(), value);
                 continue;
             }
-            let nested = line.starts_with("  ");
-            if !nested {
-                metadata = false
-            }
-            let (key, v) = line.trim().split_once(':').ok_or(Error("skill_format"))?;
-            let v = v.trim().trim_matches(['"', '\'']);
+            in_metadata = false;
+            let (key, raw) = line
+                .trim()
+                .split_once(':')
+                .ok_or(Error("skill_frontmatter_invalid"))?;
+            let key = key.trim();
+            let raw = raw.trim();
             require(
-                nested == metadata
-                    && !v.is_empty()
-                    && !v.contains(['&', '*', '!', '|', '>'])
-                    && if nested {
-                        matches!(key, "wbot-triggers" | "wbot-version" | "version" | "author")
-                    } else {
-                        matches!(key, "name" | "description" | "license" | "compatibility")
-                    },
-                "skill_format",
+                matches!(
+                    key,
+                    "name"
+                        | "description"
+                        | "license"
+                        | "compatibility"
+                        | "metadata"
+                        | "allowed-tools"
+                ) && !top.contains_key(key),
+                "skill_frontmatter_invalid",
             )?;
-            require(fields.insert(key, v).is_none(), "skill_format")?;
+            if key == "metadata" {
+                require(raw.is_empty(), "skill_frontmatter_invalid")?;
+                in_metadata = true;
+                i += 1;
+                continue;
+            }
+            let value = parse_scalar(raw, &lines, &mut i)?;
+            require(!value.is_empty(), "skill_frontmatter_invalid")?;
+            top.insert(key.to_string(), value);
         }
-        let name = *fields.get("name").ok_or(Error("skill_format"))?;
-        let version = *fields
+        let name = top.get("name").ok_or(Error("skill_format"))?.as_str();
+        let description = top
+            .get("description")
+            .ok_or(Error("skill_format"))?
+            .as_str();
+        let version = metadata
             .get("wbot-version")
-            .or(fields.get("version"))
-            .unwrap_or(&"1.0.0");
-        let description = *fields.get("description").ok_or(Error("skill_format"))?;
-        let triggers: Vec<String> = fields
+            .or_else(|| metadata.get("version"))
+            .cloned()
+            .unwrap_or_else(|| "1.0.0".to_string());
+        let triggers: Vec<String> = metadata
             .get("wbot-triggers")
-            .copied()
+            .map(String::as_str)
             .unwrap_or(name)
             .split([',', '，'])
             .map(|x| x.trim().to_lowercase())
             .collect();
+        let body = body.trim().to_string();
         require(
-            name.len() <= 64
+            top.get("license").is_none_or(|v| v.len() <= 128)
+                && top.get("compatibility").is_none_or(|v| v.len() <= 512)
+                && top.get("allowed-tools").is_none_or(|v| v.len() <= 512)
+                && metadata.len() <= 32
+                && name.len() <= 64
                 && !name.starts_with('-')
                 && !name.ends_with('-')
                 && !name.contains("--")
@@ -119,22 +213,141 @@ impl Skill {
                 && description.len() <= 1024
                 && triggers.len() <= 12
                 && triggers.iter().all(|s| (2..=48).contains(&s.len()))
-                && !body.trim().is_empty()
-                && body.len() <= 8192,
+                && !body.is_empty()
+                && body.len() <= 16 * 1024,
             "skill_format",
         )?;
+
+        let mut refs = Vec::new();
+        let mut total = body.len();
+        require(references.len() <= 8, "skill_reference_invalid")?;
+        for (path, text) in references {
+            validate_reference_path(path)?;
+            require(
+                !text.contains('\0') && !text.trim().is_empty() && text.len() <= 16 * 1024,
+                "skill_reference_invalid",
+            )?;
+            total = total.saturating_add(text.len());
+            require(total <= 24 * 1024, "skill_limit_exceeded")?;
+            refs.push(SkillReference {
+                path: path.clone(),
+                body: text.trim().to_string(),
+            });
+        }
+        refs.sort_by(|a, b| a.path.cmp(&b.path));
+        require(
+            refs.windows(2).all(|w| w[0].path != w[1].path),
+            "skill_reference_invalid",
+        )?;
+
+        let legacy_metadata = metadata.iter().all(|(k, _)| {
+            matches!(
+                k.as_str(),
+                "wbot-version" | "wbot-triggers" | "version" | "author"
+            )
+        });
+        let has_standard_fields = top.contains_key("license")
+            || top.contains_key("compatibility")
+            || top.contains_key("allowed-tools")
+            || !legacy_metadata
+            || !refs.is_empty();
+        let digest_version = if has_standard_fields { 2 } else { 1 };
+        let stored_metadata = if has_standard_fields {
+            metadata
+        } else {
+            std::collections::BTreeMap::new()
+        };
         Self {
             name: name.into(),
             description: description.into(),
-            version: version.into(),
+            version,
             triggers,
-            body: body.trim().into(),
+            body,
             operation: "instructions".into(),
             digest: String::new(),
+            license: top.get("license").cloned(),
+            compatibility: top.get("compatibility").cloned(),
+            metadata: stored_metadata,
+            allowed_tools: top.get("allowed-tools").cloned(),
+            references: refs,
+            digest_version,
         }
         .seal()
     }
 }
+
+fn parse_scalar(raw: &str, lines: &[&str], index: &mut usize) -> Result<String> {
+    let raw = raw.trim();
+    if matches!(raw, "|" | "|-" | "|+" | ">" | ">-" | ">+") {
+        let folded = raw.starts_with('>');
+        let mut block = Vec::new();
+        let mut j = *index + 1;
+        while j < lines.len() {
+            let line = lines[j];
+            if line.starts_with(' ') || line.starts_with('\t') || line.trim().is_empty() {
+                block.push(line.trim_start_matches([' ', '\t']));
+                j += 1;
+            } else {
+                break;
+            }
+        }
+        *index = j;
+        let joined = if folded {
+            block.join(" ")
+        } else {
+            block.join("\n")
+        };
+        let value = joined.trim().to_string();
+        require(!value.is_empty(), "skill_frontmatter_invalid")?;
+        return Ok(value);
+    }
+    let value = if let Some(rest) = raw.strip_prefix('"') {
+        let rest = rest
+            .strip_suffix('"')
+            .ok_or(Error("skill_frontmatter_invalid"))?;
+        rest.replace("\\\"", "\"")
+            .replace("\\\\", "\\")
+            .replace("\\n", "\n")
+            .replace("\\t", "\t")
+    } else if let Some(rest) = raw.strip_prefix('\'') {
+        let rest = rest
+            .strip_suffix('\'')
+            .ok_or(Error("skill_frontmatter_invalid"))?;
+        rest.replace("''", "'")
+    } else {
+        require(
+            !raw.starts_with(['&', '*', '!', '{', '[', '|', '>', '\'']),
+            "skill_frontmatter_invalid",
+        )?;
+        raw.to_string()
+    };
+    *index += 1;
+    Ok(value)
+}
+
+fn validate_reference_path(path: &str) -> Result<()> {
+    require(
+        !path.is_empty()
+            && path.len() <= 160
+            && !path.starts_with('/')
+            && !path.contains('\\')
+            && !path.contains('\0')
+            && !path.chars().any(char::is_control),
+        "skill_reference_invalid",
+    )?;
+    let parts: Vec<&str> = path.split('/').collect();
+    require(
+        parts.len() >= 2
+            && parts[0] == "references"
+            && parts.iter().all(|part| {
+                !part.is_empty() && *part != "." && *part != ".." && !part.starts_with('.')
+            })
+            && (path.ends_with(".md") || path.ends_with(".txt")),
+        "skill_reference_invalid",
+    )?;
+    Ok(())
+}
+
 #[derive(Serialize, Deserialize, Default)]
 struct Catalog {
     #[serde(default)]
@@ -233,9 +446,7 @@ impl Catalog {
                 "knowledge.read" => require(knowledge, "knowledge_required")?,
                 "instructions" => {}
                 "web.search" | "browser.read" => require(web::builtin(s), "invalid_operation")?,
-                "calc" | "datetime" | "handoff" => {
-                    require(basic::builtin(s), "invalid_operation")?
-                }
+                "calc" | "datetime" | "handoff" => require(basic::builtin(s), "invalid_operation")?,
                 "orders.read" | "shipments.read" => require(
                     self.connections.iter().any(|connection| {
                         Some(&connection.id) == p.connection.as_ref()
@@ -319,6 +530,26 @@ fn validate_fields(req: &Value) -> Result<Value> {
     Ok(json!({"valid":valid,"normalized":normalized,"errors":errors}))
 }
 
+fn import_references(req: &Value) -> Result<Vec<(String, String)>> {
+    let Some(value) = req.get("references") else {
+        return Ok(Vec::new());
+    };
+    let array = value.as_array().ok_or(Error("skill_reference_invalid"))?;
+    let mut out = Vec::with_capacity(array.len());
+    for item in array {
+        let path = item
+            .get("path")
+            .and_then(Value::as_str)
+            .ok_or(Error("skill_reference_invalid"))?;
+        let text = item
+            .get("text")
+            .and_then(Value::as_str)
+            .ok_or(Error("skill_reference_invalid"))?;
+        out.push((path.to_string(), text.to_string()));
+    }
+    Ok(out)
+}
+
 fn agent_response(
     store: &Store,
     ctx: &AccountContext,
@@ -385,7 +616,8 @@ pub(crate) fn control(store: &Store, ctx: &AccountContext, req: &Value) -> Resul
         "list" => {}
         "validate" => return validate_fields(req),
         "import" => {
-            let skill = Skill::import(field("source")?)?;
+            let references = import_references(req)?;
+            let skill = Skill::import_package(field("source")?, &references)?;
             require(cat.skills.len() < 69, "storage_capacity_exceeded")?;
             require(
                 !cat.skills
@@ -713,11 +945,7 @@ pub(crate) fn install_test_skill(
     let digest = skill.digest.clone();
     cat.skills.retain(|s| s.name != name);
     cat.skills.push(skill);
-    store.persist(
-        &Catalog::path(account),
-        &serde_json::to_vec(&cat)?,
-        true,
-    )?;
+    store.persist(&Catalog::path(account), &serde_json::to_vec(&cat)?, true)?;
     Ok(digest)
 }
 

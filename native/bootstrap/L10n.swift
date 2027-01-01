@@ -110,6 +110,7 @@ public enum L10nKey: String, CaseIterable {
     case wsFormat, wsFields, wsTable, wsStale, wsLimit, wsNeedOutput
     case agentSkills, agentLinks, agentShop, agentOrder, agentShip, agentReturns, agentKB, agentOnly, agentExternal, agentImport, agentImportHint, agentInvalid, agentManage, agentAdd, agentHost, agentMerchant, agentCheck, agentOff, agentOn, agentDrop, agentImpact, agentNone, agentUnbound, agentGrant, agentGranted, agentKey, agentKeyHelp, agentLocal, agentVerified, agentDone, agentFail, agentProbe, agentSample, agentNoSend, agentNoMatch, agentMissing, agentUnverified, agentManual, agentNeedKB, agentFound, agentPins, agentGroup, agentEmpty, agentReady, agentConfirm, agentEndpointHelp
     case agentCalculator, agentDateTime, agentHandoff, agentCalculatorHint, agentDateTimeHint, agentHandoffHint
+    case agentSkillReferencesFmt, agentImportIgnoredFmt
     case termPersona, replyModeBuiltin, replyModeExternal, termSent, termAutoReply
     case sentToday, sentNotDelivered, deliveryUnknown
     // 导航
@@ -125,6 +126,7 @@ public enum L10nKey: String, CaseIterable {
     case permScreen, permAccessibility, permFolders
     case actionRestartCore, actionGrant, actionGotoModel, actionOpenSystemSettings
     case actionResumeAutoReply, actionPauseAutoReply, actionRecheck
+    case actionChecking, actionPausing, actionResuming, actionCheckComplete, actionCheckFailed, actionOperationFailed, actionPauseFailed, actionResumeFailed, actionPausedDone, actionResumedDone, actionBusy
     case modelConfigured, modelUnconfigured, modelDefault, modelStateUnknown
     case modelPagePending
     // 总览
@@ -827,6 +829,12 @@ public enum L10nKey: String, CaseIterable {
     case learningScopeSaved, learningAnalyzed, learningApproved, learningRejected, learningDisabled, learningUpdated, learningRolledBack, learningBatchUndone
     case learningCleared, learningDemoAdded, learningImportDone, learningPreviewDone, learningImportPreviewing, learningEditTitleLabel, learningEditDescriptionLabel, learningUntitled
     case learningScopeGroupDisabled, learningPreviewTryTitle, learningPreviewTryDesc, learningPreviewTryPlaceholder, learningPreviewTryButton, learningPreviewTryLoading, learningPreviewTrySceneFmt, learningPreviewTryActive, learningPreviewTryInactive, learningPreviewTryEmpty, learningPreviewTryInactiveHint, learningPreviewTryMissing, learningPreviewTryNoteFmt, learningPreviewTryItemsFmt
+    case updateSimpleCurrentTitle, updateSimpleAvailableTitle, updateSimpleUpdatedFmt, updateSimpleUnknown
+    case updateSimpleNotChecked, updateSimpleUpToDate, updateSimpleUpdateToFmt, updateSimpleConfirmTitleFmt, updateSimpleConfirmBody, updateSimpleInstallButton
+    case updateSimpleChecking, updateSimpleUpdatingFmt, updateSimplePhaseDownloading, updateSimplePhaseDownloaded, updateSimplePhasePreparing, updateSimplePhaseInstalling
+    case updateSimplePhaseCommitting, updateSimplePhaseRestarting, updateSimplePhaseCompleted, updateSimplePhaseRollingBack, updateSimpleRecoveryNeeded
+    case updateSimpleInstallFailed, updateSimpleRestartManually, updateSimpleSourceMissing, updateSimpleIncompatible, updateSimpleNotSupported, updateSimpleCheckFailed, updateSimpleUnverified, updateSimpleProgressTitle
+
     // 连接器（只读网关 / 远程 MCP）
     case connectorSubtitle, connectorAdd, connectorFilterAll, connectorFilterConnected, connectorFilterPending, connectorFilterFailed, connectorCountFmt, connectorEmptyTitle, connectorEmptyDesc, connectorEmptyFiltered, connectorLoadFailed, connectorKindGateway, connectorKindGatewayFull, connectorKindGatewayBadge, connectorKindMcp, connectorKindMcpBadge, connectorKindGatewayDesc, connectorKindMcpDesc, connectorStatusUnverified, connectorStatusConnected, connectorStatusFailed, connectorStatusNeedsAuth, connectorGatewayOps, connectorApprovedToolsFmt, connectorToolsPendingFmt, connectorNoToolsYet, connectorNoApprovedTools, connectorTesting, connectorManage, connectorTestingSuccessFmt, connectorTestingSuccess, connectorDisconnectedFmt, connectorKeychainCleanupFailed, connectorConfirmDisconnectTitleFmt, connectorConfirmDisconnectBody, connectorCardGatewayMetaFmt, connectorCardMcpMetaFmt, connectorNoAccount, connectorManageConnectors, connectorSelectAccount, connectorSelectAccountLabel, connectorSkillNeedsAccount, connectorUsePage, connectorWizardTitle, connectorStepKind, connectorStepInfo, connectorStepCredential, connectorStepReview, connectorNext, connectorBack, connectorFinish, connectorKindIntro, connectorInfoNote, connectorNameLabel, connectorNamePlaceholder, connectorNameHint, connectorMerchantLabel, connectorMerchantPlaceholder, connectorMerchantHint, connectorEndpointHintGateway, connectorEndpointHintMcp, connectorTokenLabel, connectorTokenPlaceholder, connectorTokenSave, connectorTokenSaved, connectorTokenEmpty, connectorTokenKeychainErrorFmt, connectorKeychainHintFmt, connectorKeychainManualHintFmt, connectorOpenKeychain, connectorLocalNoToken, connectorSaveAndTest, connectorProbing, connectorProbeRetry, connectorProbeDraftKept, connectorReviewTitle, connectorReviewDesc, connectorSelectAllReadOnly, connectorClearSelection, connectorToolsEmpty, connectorToolApproved, connectorToolPending, connectorToolRejected, connectorToolUnavailable, connectorToolReadOnlyTag, connectorToolDestructiveTag, connectorToolWriteTag, connectorToolBlockedReason, connectorToolUnavailableReason, connectorToolParamsFmt, connectorToolNoParams, connectorToolServerMetaFmt, connectorToolServerUnknown, connectorSaveApprove, connectorUpdateApproval, connectorSaveApproveSuccessFmt, connectorSelectToolFirst, connectorNoSelectableTools, connectorReadOnlyTestTitle, connectorReadOnlyTestDesc, connectorTestToolLabel, connectorTestArgsLabel, connectorRunTest, connectorRunningTest, connectorTestNoApproved, connectorTestOutputLabel, connectorTestOutputError, connectorTestEmptyOutput, connectorTestArgsInvalid, connectorTestArgsTooLarge, connectorDoneDescGateway, connectorDoneDescMcp, connectorCleanupBusy, connectorCancelCleanupFailed, connectorCleanupFailedBack, connectorManageTitle, connectorImmutableHint, connectorSaveName, connectorNameSaved, connectorTokenSavedTestOk, connectorTokenSavedProbeFailed, connectorTokenDelete, connectorTokenDeleted, connectorTokenDeleteConfirmTitle, connectorTokenDeleteConfirmBody, connectorKeychainStatusFmt, connectorKeychainAccountFmt, connectorKeychainStatusPresent, connectorKeychainStatusMissing, connectorKeychainStatusUnavailable, connectorClose, connectorAddedFmt, connectorValidationFailed, connectorErrorInvalidKind, connectorErrorInvalidName, connectorErrorInvalidEndpoint, connectorErrorInvalidEndpointGateway, connectorErrorInvalidEndpointMcp, connectorErrorInvalidMerchant, connectorErrorCredentialRequired, connectorErrorAuthorizationRequired, connectorErrorConnectionFailed, connectorErrorConnectionTimeout, connectorErrorProtocolUnsupported, connectorErrorResponseInvalid, connectorErrorConnectionDenied, connectorErrorToolNotApproved, connectorErrorStaleTool, connectorErrorToolNotReadonly, connectorErrorToolInputInvalid, connectorErrorConnectionRequired, connectorErrorLimitReached, connectorErrorImmutableEndpoint, connectorErrorRevisionConflict, connectorErrorNotFound, connectorErrorGeneric
 }
@@ -2528,7 +2536,11 @@ public enum L10n {
         case .agentImport:
             return e("导入", "Import skill", "Importer", "Importa", "Importuj")
         case .agentImportHint:
-            return e("选择纯文本 SKILL.md，不支持脚本或工具声明。", "Choose a text-only SKILL.md without scripts or tools.", "SKILL.md texte sans script ni outil.", "SKILL.md senza script o strumenti.", "SKILL.md bez skryptów i narzędzi.")
+            return e("选择 SKILL.md 或技能目录（可含 references 文本资料）；不执行 scripts/assets。", "Choose SKILL.md or a skill folder (may include references); scripts/assets are not executed.", "Choisissez SKILL.md ou un dossier (references possibles) ; scripts/assets ne sont pas exécutés.", "Scegli SKILL.md o una cartella (references possibili); scripts/assets non vengono eseguiti.", "Wybierz SKILL.md lub folder umiejętności (może zawierać references); scripts/assets nie są wykonywane.")
+        case .agentSkillReferencesFmt:
+            return e("%d 个参考文件", "%d references", "%d références", "%d riferimenti", "%d plików referencyjnych")
+        case .agentImportIgnoredFmt:
+            return e("已忽略 %@（本应用不执行脚本或不使用资源）。", "Ignored %@ (scripts are not executed and assets are not used).", "%@ ignoré(s) (scripts non exécutés, ressources non utilisées).", "%@ ignorati (script non eseguiti, risorse non usate).", "Pominięto %@ (skrypty nie są wykonywane, zasoby nieużywane).")
         case .agentInvalid:
             return e("请检查技能格式、版本和触发词", "Check skill format, version and triggers", "Vérifiez le format et la version", "Verifica formato e versione", "Sprawdź format i wersję")
         case .agentManage:
@@ -2634,9 +2646,9 @@ public enum L10n {
         case .navLogs:
             return e("日志", "Logs", "Journaux", "Registri", "Dzienniki")
         case .navCollapseSidebar:
-            return e("收起菜单", "Collapse menu", "Réduire le menu", "Comprimi menu", "Zwiń menu")
+            return e("收起侧栏", "Collapse sidebar", "Réduire la barre latérale", "Comprimi barra laterale", "Zwiń pasek boczny")
         case .navExpandSidebar:
-            return e("展开菜单", "Expand menu", "Développer le menu", "Espandi menu", "Rozwiń menu")
+            return e("展开侧栏", "Expand sidebar", "Développer la barre latérale", "Espandi barra laterale", "Rozwiń pasek boczny")
 
         // MARK: 状态标签
         case .tagNormal:
@@ -2697,6 +2709,28 @@ public enum L10n {
             return e("暂停自动回复", "Pause auto-reply", "Suspendre la réponse automatique", "Sospendi risposta automatica", "Wstrzymaj automatyczne odpowiedzi")
         case .actionRecheck:
             return e("重新检查", "Check again", "Vérifier à nouveau", "Controlla di nuovo", "Sprawdź ponownie")
+        case .actionChecking:
+            return e("检查中…", "Checking…", "Vérification…", "Verifica in corso…", "Sprawdzanie…")
+        case .actionPausing:
+            return e("暂停中…", "Pausing…", "Mise en pause…", "Sospensione…", "Wstrzymywanie…")
+        case .actionResuming:
+            return e("恢复中…", "Resuming…", "Reprise…", "Ripresa…", "Wznawianie…")
+        case .actionCheckComplete:
+            return e("检查完成", "Check complete", "Vérification terminée", "Verifica completata", "Sprawdzanie zakończone")
+        case .actionCheckFailed:
+            return e("检查失败", "Check failed", "Échec de la vérification", "Verifica non riuscita", "Sprawdzanie nie powiodło się")
+        case .actionOperationFailed:
+            return e("操作失败", "Operation failed", "Échec de l'opération", "Operazione non riuscita", "Operacja nie powiodła się")
+        case .actionPauseFailed:
+            return e("暂停失败，请稍后重试", "Could not pause. Try again.", "Impossible de mettre en pause. Réessayez.", "Impossibile sospendere. Riprova.", "Nie udało się wstrzymać. Spróbuj ponownie.")
+        case .actionResumeFailed:
+            return e("恢复失败，请稍后重试", "Could not resume. Try again.", "Impossible de reprendre. Réessayez.", "Impossibile riprendere. Riprova.", "Nie udało się wznowić. Spróbuj ponownie.")
+        case .actionPausedDone:
+            return e("已暂停自动回复", "Auto-reply paused", "Réponse automatique mise en pause", "Risposta automatica sospesa", "Automatyczne odpowiedzi wstrzymane")
+        case .actionResumedDone:
+            return e("已恢复自动回复", "Auto-reply resumed", "Réponse automatique reprise", "Risposta automatica ripresa", "Automatyczne odpowiedzi wznowione")
+        case .actionBusy:
+            return e("正在执行其他操作，请稍后重试", "Another action is in progress. Try again shortly.", "Une autre action est en cours. Réessayez dans un instant.", "Un'altra operazione è in corso. Riprova tra poco.", "Trwa inna operacja. Spróbuj ponownie za chwilę.")
         case .modelConfigured:
             return e("已配置", "Configured", "Configuré", "Configurato", "Skonfigurowano")
         case .modelUnconfigured:
@@ -4708,7 +4742,7 @@ public enum L10n {
             return e("将参考 %d 条习惯：", "%d habits referenced:", "%d habits referenced:", "%d habits referenced:", "%d habits referenced:")
 
         case .connectorSubtitle:
-            return en("连接服务账号，按智能体授予只读操作权限", "Connect service accounts and grant read-only actions per agent")
+            return e("连接外部服务，为智能体提供受控的只读能力。支持内置只读网关和远程 MCP 服务。", "Connect external services to give agents controlled read-only capabilities. Supports the built-in read-only gateway and remote MCP services.", "Connectez des services externes pour offrir aux agents des capacités contrôlées en lecture seule. Prend en charge la passerelle intégrée en lecture seule et les services MCP distants.", "Collega servizi esterni per offrire agli agenti capacità controllate di sola lettura. Supporta il gateway integrato di sola lettura e i servizi MCP remoti.", "Połącz zewnętrzne usługi, aby udostępnić agentom kontrolowane możliwości tylko do odczytu. Obsługuje wbudowaną bramę tylko do odczytu i zdalne usługi MCP.")
         case .connectorAdd:
             return en("添加连接器", "Add connector")
         case .connectorFilterAll:
@@ -4724,7 +4758,7 @@ public enum L10n {
         case .connectorEmptyTitle:
             return en("还没有连接器", "No connectors yet")
         case .connectorEmptyDesc:
-            return en("连接服务账号后，可为智能体授予只读操作权限。支持内置只读网关（订单与物流）和远程 MCP 服务。", "Connect a service account to grant read-only actions to agents. Supports the built-in read-only gateway (orders and shipping) and remote MCP services.")
+            return e("连接外部服务后，可为智能体授予受控的只读能力。支持内置只读网关和远程 MCP 服务。", "Connect an external service to grant controlled read-only capabilities to agents. Supports the built-in read-only gateway and remote MCP services.", "Connectez un service externe pour accorder aux agents des capacités contrôlées en lecture seule. Prend en charge la passerelle intégrée en lecture seule et les services MCP distants.", "Collega un servizio esterno per concedere agli agenti capacità controllate di sola lettura. Supporta il gateway integrato di sola lettura e i servizi MCP remoti.", "Połącz zewnętrzną usługę, aby przyznać agentom kontrolowane możliwości tylko do odczytu. Obsługuje wbudowaną bramę tylko do odczytu i zdalne usługi MCP.")
         case .connectorEmptyFiltered:
             return en("当前筛选下没有连接器", "No connectors match this filter")
         case .connectorLoadFailed:
@@ -4732,7 +4766,7 @@ public enum L10n {
         case .connectorKindGateway:
             return en("内置只读网关", "Built-in read-only gateway")
         case .connectorKindGatewayFull:
-            return en("内置只读网关（订单与物流）", "Built-in read-only gateway (orders & shipping)")
+            return e("内置只读网关", "Built-in read-only gateway", "Passerelle intégrée en lecture seule", "Gateway integrato di sola lettura", "Wbudowana brama tylko do odczytu")
         case .connectorKindGatewayBadge:
             return en("内置只读网关", "Read-only gateway")
         case .connectorKindMcp:
@@ -4740,7 +4774,7 @@ public enum L10n {
         case .connectorKindMcpBadge:
             return en("远程 MCP", "Remote MCP")
         case .connectorKindGatewayDesc:
-            return en("连接单商户只读网关，提供订单查询与物流追踪。所有请求只读，仅用于已核验的私聊。", "Connect a single-merchant read-only gateway for order status and shipment tracking. Read-only requests for verified private chats.")
+            return e("连接只读服务网关，可用能力由网关或服务端适配器定义。所有请求只读，仅用于已核验的私聊。", "Connect a read-only service gateway. Available capabilities are defined by the gateway or server adapter. All requests are read-only and limited to verified private chats.", "Connectez une passerelle de service en lecture seule ; les capacités disponibles sont définies par la passerelle ou l'adaptateur serveur. Toutes les requêtes sont en lecture seule et réservées aux discussions privées vérifiées.", "Collega un gateway di servizio di sola lettura; le capacità disponibili sono definite dal gateway o dall'adattatore del server. Tutte le richieste sono di sola lettura e limitate a chat private verificate.", "Połącz bramę usługi tylko do odczytu; dostępne możliwości definiuje brama lub adapter serwera. Wszystkie żądania są tylko do odczytu i dotyczą wyłącznie zweryfikowanych czatów prywatnych.")
         case .connectorKindMcpDesc:
             return en("连接受信任的远程 MCP 服务，读取工具目录，逐项审核只读工具后启用。不支持写入或启动本机进程。", "Connect a trusted remote MCP service, read its tool catalog and approve read-only tools individually. No writes or local processes.")
         case .connectorStatusUnverified:
@@ -4752,7 +4786,7 @@ public enum L10n {
         case .connectorStatusNeedsAuth:
             return en("需重新授权", "Reauthorization required")
         case .connectorGatewayOps:
-            return en("订单查询、物流追踪", "Order status, shipment tracking")
+            return e("只读服务能力", "Read-only service capabilities", "Capacités de service en lecture seule", "Capacità di servizio in sola lettura", "Możliwości usługi tylko do odczytu")
         case .connectorApprovedToolsFmt:
             return en("已批准 %d 项只读工具", "%d read-only tools approved")
         case .connectorToolsPendingFmt:
@@ -4776,7 +4810,7 @@ public enum L10n {
         case .connectorConfirmDisconnectTitleFmt:
             return en("断开连接「%@」？", "Disconnect “%@”?")
         case .connectorConfirmDisconnectBody:
-            return en("断开后，当前微信账号下的所有智能体将无法调用此连接器的只读操作，依赖它的技能需重新连接并授权后才能使用；本机保存的访问令牌也会一并删除。\n\n影响范围：\n• 使用该连接器实例的智能体（如订单查询、物流追踪）\n• 已发布版本中的相关技能授权", "After disconnecting, all agents on this WeChat account can no longer call this connector's read-only actions. Skills that depend on it need to be reconnected and granted again. The locally stored access token is also removed.\n\nAffected:\n• Agents using this connector instance (e.g. order status, shipment tracking)\n• Related skill grants in published versions")
+            return e("断开后，当前微信账号下的所有智能体将无法调用此连接器的只读操作，依赖它的技能需重新连接并授权后才能使用；本机保存的访问令牌也会一并删除。\n\n影响范围：\n• 使用该连接器实例的智能体\n• 已发布版本中的相关技能授权", "After disconnecting, all agents on this WeChat account can no longer call this connector's read-only actions. Skills that depend on it need to be reconnected and granted again. The locally stored access token is also removed.\n\nAffected:\n• Agents using this connector instance\n• Related skill grants in published versions", "Une fois la connexion rompue, tous les agents de ce compte WeChat ne pourront plus appeler les actions en lecture seule de ce connecteur. Les compétences qui en dépendent devront être reconnectées et autorisées à nouveau. Le jeton d'accès stocké localement sera également supprimé.\n\nPérimètre concerné :\n• Agents utilisant cette instance de connecteur\n• Autorisations de compétences associées dans les versions publiées", "Dopo la disconnessione, tutti gli agenti su questo account WeChat non potranno più chiamare le azioni di sola lettura di questo connettore. Le competenze che dipendono da esso dovranno essere ricollegate e autorizzate di nuovo. Anche il token di accesso salvato localmente verrà rimosso.\n\nAmbito interessato:\n• Agenti che usano questa istanza del connettore\n• Autorizzazioni delle competenze correlate nelle versioni pubblicate", "Po rozłączeniu wszyscy agenci na tym koncie WeChat nie będą mogli wywoływać akcji tylko do odczytu tego konektora. Umiejętności, które od niego zależą, trzeba ponownie połączyć i autoryzować. Lokalnie zapisany token dostępu również zostanie usunięty.\n\nZakres wpływu:\n• Agenci korzystający z tej instancji konektora\n• Powiązane uprawnienia umiejętności w opublikowanych wersjach")
         case .connectorCardGatewayMetaFmt:
             return en("商户 %@ · %@", "Merchant %@ · %@")
         case .connectorCardMcpMetaFmt:
@@ -4816,7 +4850,7 @@ public enum L10n {
         case .connectorNameLabel:
             return en("展示名", "Display name")
         case .connectorNamePlaceholder:
-            return en("例如：华东店订单", "e.g. East store orders")
+            return en("例如：华东门店", "e.g. East store")
         case .connectorNameHint:
             return en("1–64 个字符，创建后仍可修改。", "1–64 characters; editable later.")
         case .connectorMerchantLabel:
@@ -4928,7 +4962,7 @@ public enum L10n {
         case .connectorTestArgsTooLarge:
             return en("参数不能超过 8KB。", "Arguments must be 8KB or less.")
         case .connectorDoneDescGateway:
-            return en("内置只读网关已就绪。前往智能体 → 技能，勾选订单查询或物流追踪并发布后生效。", "The read-only gateway is ready. Grant order status or shipment tracking in the agent's Skills tab, then publish.")
+            return e("内置只读网关已就绪。前往智能体 → 技能，为需要使用它的技能启用并发布后生效。", "The built-in read-only gateway is ready. Go to Agents → Skills, enable it for the skills that need it, then publish.", "La passerelle intégrée en lecture seule est prête. Accédez à Agents → Compétences, activez-la pour les compétences concernées, puis publiez.", "Il gateway integrato di sola lettura è pronto. Vai ad Agenti → Competenze, abilitalo per le competenze necessarie e pubblica.", "Wbudowana brama tylko do odczytu jest gotowa. Przejdź do Agenci → Umiejętności, włącz ją dla potrzebnych umiejętności i opublikuj.")
         case .connectorDoneDescMcp:
             return en("远程 MCP 服务已就绪。前往智能体 → 技能，为需要调用工具的技能选择该服务账号并发布。", "The remote MCP service is ready. Select this service account for skills that need tools, then publish.")
         case .connectorCleanupBusy:
@@ -5019,6 +5053,64 @@ public enum L10n {
             return en("连接器不存在或已断开", "The connector does not exist or was disconnected")
         case .connectorErrorGeneric:
             return en("操作失败，请稍后重试", "Operation failed. Try again later.")
+        case .updateSimpleCurrentTitle:
+            return e("当前版本", "Current version", "Version actuelle", "Versione attuale", "Bieżąca wersja")
+        case .updateSimpleAvailableTitle:
+            return e("可用更新", "Available update", "Mise à jour disponible", "Aggiornamento disponibile", "Dostępna aktualizacja")
+        case .updateSimpleUpdatedFmt:
+            return e("更新时间：%@", "Updated: %@", "Mis à jour : %@", "Aggiornato: %@", "Zaktualizowano: %@")
+        case .updateSimpleUnknown:
+            return e("未知", "Unknown", "Inconnu", "Sconosciuto", "Nieznane")
+        case .updateSimpleNotChecked:
+            return e("尚未检查更新", "Not checked yet", "Pas encore vérifié", "Non ancora verificato", "Jeszcze nie sprawdzono")
+        case .updateSimpleUpToDate:
+            return e("已是最新版本", "Already up to date", "Déjà à jour", "Già aggiornato", "Aktualna wersja")
+        case .updateSimpleUpdateToFmt:
+            return e("更新到 %@", "Update to %@", "Mettre à jour vers %@", "Aggiorna a %@", "Aktualizuj do %@")
+        case .updateSimpleConfirmTitleFmt:
+            return e("更新到 %@？", "Update to %@?", "Mettre à jour vers %@ ?", "Aggiornare a %@?", "Zaktualizować do %@?")
+        case .updateSimpleConfirmBody:
+            return e("更新期间将暂停自动回复并重启应用。确定继续吗？", "Auto-replies pause and the app restarts during the update. Continue?", "Les réponses automatiques seront suspendues et l'application redémarrera pendant la mise à jour. Continuer ?", "Le risposte automatiche verranno sospese e l'app verrà riavviata durante l'aggiornamento. Continuare?", "Automatyczne odpowiedzi zostaną wstrzymane, a aplikacja uruchomi się ponownie. Kontynuować?")
+        case .updateSimpleInstallButton:
+            return e("更新", "Update", "Mettre à jour", "Aggiorna", "Aktualizuj")
+        case .updateSimpleChecking:
+            return e("正在检查更新…", "Checking for updates…", "Vérification des mises à jour…", "Ricerca aggiornamenti…", "Sprawdzanie aktualizacji…")
+        case .updateSimpleUpdatingFmt:
+            return e("正在更新到 %@…", "Updating to %@…", "Mise à jour vers %@…", "Aggiornamento a %@…", "Aktualizowanie do %@…")
+        case .updateSimplePhaseDownloading:
+            return e("正在下载", "Downloading", "Téléchargement", "Download", "Pobieranie")
+        case .updateSimplePhaseDownloaded:
+            return e("下载完成", "Downloaded", "Téléchargé", "Scaricato", "Pobrano")
+        case .updateSimplePhasePreparing:
+            return e("正在校验更新包", "Verifying update", "Vérification du paquet", "Verifica pacchetto", "Weryfikacja pakietu")
+        case .updateSimplePhaseInstalling:
+            return e("正在安装更新", "Installing update", "Installation de la mise à jour", "Installazione aggiornamento", "Instalowanie aktualizacji")
+        case .updateSimplePhaseCommitting:
+            return e("正在完成更新", "Finalizing update", "Finalisation de la mise à jour", "Finalizzazione aggiornamento", "Finalizowanie aktualizacji")
+        case .updateSimplePhaseRestarting:
+            return e("正在重启应用", "Restarting app", "Redémarrage de l'application", "Riavvio app", "Ponowne uruchamianie aplikacji")
+        case .updateSimplePhaseCompleted:
+            return e("更新完成", "Update completed", "Mise à jour terminée", "Aggiornamento completato", "Aktualizacja zakończona")
+        case .updateSimplePhaseRollingBack:
+            return e("更新失败，正在恢复原版本", "Update failed; restoring previous version", "Échec ; restauration de la version précédente", "Aggiornamento non riuscito; ripristino versione precedente", "Aktualizacja nieudana; przywracanie poprzedniej wersji")
+        case .updateSimpleRecoveryNeeded:
+            return e("上次更新未完成，请重新尝试更新。", "The last update did not finish. Try updating again.", "La dernière mise à jour est incomplète. Réessayez.", "L'ultimo aggiornamento non è terminato. Riprova.", "Poprzednia aktualizacja nie została ukończona. Spróbuj ponownie.")
+        case .updateSimpleInstallFailed:
+            return e("更新失败，原版本已保留。请稍后重试。", "Update failed; the previous version was kept. Try again later.", "Échec de la mise à jour ; la version précédente est conservée. Réessayez plus tard.", "Aggiornamento non riuscito; versione precedente mantenuta. Riprova più tardi.", "Aktualizacja nieudana; poprzednia wersja została zachowana. Spróbuj ponownie później.")
+        case .updateSimpleRestartManually:
+            return e("更新已安装，请重新打开应用。", "Update installed. Reopen the app to finish.", "Mise à jour installée. Rouvrez l'application pour terminer.", "Aggiornamento installato. Riapri l'app per completare.", "Aktualizacja zainstalowana. Otwórz aplikację ponownie, aby zakończyć.")
+        case .updateSimpleSourceMissing:
+            return e("暂未配置更新服务，无法检查更新。", "Update service is not configured.", "Le service de mise à jour n'est pas configuré.", "Il servizio aggiornamenti non è configurato.", "Usługa aktualizacji nie jest skonfigurowana.")
+        case .updateSimpleIncompatible:
+            return e("当前设备不兼容此更新。", "This device is not compatible with the update.", "Cet appareil n'est pas compatible avec la mise à jour.", "Questo dispositivo non è compatibile con l'aggiornamento.", "To urządzenie nie jest zgodne z aktualizacją.")
+        case .updateSimpleNotSupported:
+            return e("当前安装方式暂不支持应用内更新。", "In-app updates are not supported for this installation.", "Les mises à jour intégrées ne sont pas prises en charge pour cette installation.", "Gli aggiornamenti in-app non sono supportati per questa installazione.", "Aktualizacje w aplikacji nie są obsługiwane dla tej instalacji.")
+        case .updateSimpleCheckFailed:
+            return e("检查更新失败，请稍后重试。", "Could not check for updates. Try again later.", "Impossible de vérifier les mises à jour. Réessayez plus tard.", "Impossibile verificare gli aggiornamenti. Riprova più tardi.", "Nie można sprawdzić aktualizacji. Spróbuj ponownie później.")
+        case .updateSimpleUnverified:
+            return e("无法验证此更新，请稍后重试。", "This update could not be verified. Try again later.", "Cette mise à jour n'a pas pu être vérifiée. Réessayez plus tard.", "Impossibile verificare questo aggiornamento. Riprova più tardi.", "Nie można zweryfikować tej aktualizacji. Spróbuj ponownie później.")
+        case .updateSimpleProgressTitle:
+            return e("更新进度", "Update progress", "Progression de la mise à jour", "Avanzamento aggiornamento", "Postęp aktualizacji")
         }
     }
 }

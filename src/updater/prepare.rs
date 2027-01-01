@@ -21,8 +21,8 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const APP: &str = "Apps/微信客服助手.app";
-const HOST: &str = "Apps/微信客服助手.app/Contents/MacOS/wechat-cs-host";
+const APP: &str = "Apps/Wbot.app";
+const HOST: &str = "Apps/Wbot.app/Contents/MacOS/wechat-cs-host";
 const BINS: &[&str] = &[
     "wechat-mcp",
     "wechat-updater",
@@ -42,6 +42,8 @@ pub struct PreparedCandidate {
     pub preparation_id: String,
     pub candidate_id: String,
     pub release_id: String,
+    pub sequence: u64,
+    pub channel: String,
     pub manifest_sha256: String,
     pub local_components: Vec<LocalComponent>,
 }
@@ -74,7 +76,7 @@ pub(crate) fn validate_complete_payload(manifest: &ReleaseManifest) -> Result<()
             || !(component.path.starts_with("resources/")
                 || component
                     .path
-                    .starts_with("Apps/微信客服助手.app/Contents/Resources/")
+                    .starts_with("Apps/Wbot.app/Contents/Resources/")
                 || component.path == format!("{APP}/Contents/Info.plist"))
         {
             bail!(
@@ -450,6 +452,8 @@ pub async fn prepare_candidate(
             preparation_id: preparation_id.clone(),
             candidate_id: candidate_id.into(),
             release_id: manifest.release_id.clone(),
+            sequence: manifest.sequence,
+            channel: manifest.channel.clone(),
             manifest_sha256: calculate_manifest_digest(manifest)?,
             local_components,
         };

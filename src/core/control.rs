@@ -2389,12 +2389,20 @@ pub fn execute_control_full_with_paths<W1: std::io::Write, W2: std::io::Write>(
                 Err(e) => (Value::Null, Some(format!("corrupt_sequence_file: {e}"))),
             };
 
+            let install_pending = crate::updater::deploy_install::install_pending(&state_dir);
             let maintenance_active = state_dir.join("core.maintenance").exists()
-                || state_dir.join("core.maintenance.json").exists();
+                || state_dir.join("core.maintenance.json").exists()
+                || install_pending;
 
-            let (tx_status, tx_id, tx_stage, tx_err, rec_req) = if journal_err.is_some()
-                || seq_err.is_some()
-            {
+            let (tx_status, tx_id, tx_stage, tx_err, rec_req) = if install_pending {
+                (
+                    "recovery_required",
+                    None,
+                    Some("install".to_string()),
+                    Some("update_recovery_required".to_string()),
+                    true,
+                )
+            } else if journal_err.is_some() || seq_err.is_some() {
                 (
                     "recovery_required",
                     None,
@@ -2425,17 +2433,32 @@ pub fn execute_control_full_with_paths<W1: std::io::Write, W2: std::io::Write>(
                 }
             };
 
+            let current_release =
+                match crate::updater::journal::load_current_release_record(&state_dir) {
+                    Ok(Some(record)) => json!({
+                        "release_id": record.release_id,
+                        "sequence": record.sequence,
+                        "installed_at": record.installed_at,
+                        "status": "installed",
+                        "source": "signed_package",
+                        "core_version": env!("CARGO_PKG_VERSION"),
+                        "architecture": std::env::consts::ARCH,
+                        "components_consistent": true
+                    }),
+                    _ => json!({
+                        "release_id": Value::Null,
+                        "sequence": Value::Null,
+                        "status": "unknown",
+                        "source": "unknown",
+                        "core_version": env!("CARGO_PKG_VERSION"),
+                        "architecture": std::env::consts::ARCH,
+                        "components_consistent": Value::Null
+                    }),
+                };
+
             let out_obj = json!({
                 "download_cache": crate::updater::download::download_cache_status(&config),
-                "current_release": {
-                    "release_id": Value::Null,
-                    "sequence": Value::Null,
-                    "status": "unknown",
-                    "source": "unknown",
-                    "core_version": env!("CARGO_PKG_VERSION"),
-                    "architecture": std::env::consts::ARCH,
-                    "components_consistent": Value::Null
-                },
+                "current_release": current_release,
                 "candidate_release": journal.as_ref().map(|j| json!({
                     "release_id": j.target_release_id,
                     "sequence": j.target_sequence

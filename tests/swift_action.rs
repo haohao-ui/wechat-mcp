@@ -450,6 +450,21 @@ fn a_failed_row_recheck_never_posts_mouse_down() {
 }
 
 #[test]
+fn before_press_ocr_change_does_not_cancel_the_click() {
+    if !has_swiftc() {
+        return;
+    }
+    // The pre-press gate is window safety only. OCR changing while the pointer moves must
+    // not turn the action into "moved but never clicked".
+    let out = run_scenario("before_press_ocr_changed", 39);
+    assert!(out["error"].is_null(), "{:?}", out);
+    let kinds = get_kinds(&out);
+    let len = kinds.len();
+    assert_eq!(&kinds[len - 2..], &["left_down", "left_up"], "{:?}", kinds);
+    assert!(kinds[..len - 2].iter().all(|k| k == "moved"), "{:?}", kinds);
+}
+
+#[test]
 fn test_click_event_order() {
     if !has_swiftc() {
         eprintln!("swiftc not available, skipping test");

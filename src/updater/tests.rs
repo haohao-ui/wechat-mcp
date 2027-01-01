@@ -1102,8 +1102,8 @@ fn test_cli_rejects_test_pubkey_and_mutations_without_side_effects() {
     let stderr_check = String::from_utf8_lossy(&output_check.stderr);
     assert!(stderr_check.contains("trust_root_unconfigured"));
 
-    // 3. apply / recover 仍禁用；真实 rollback 由独立测试验证
-    for action in &["apply", "recover"] {
+    // 3. legacy apply 仍禁用；recover 在没有安装事务时只读返回 nothing_to_recover
+    for action in &["apply"] {
         let entries_before: Vec<_> = fs::read_dir(&temp.0).unwrap().collect();
         let output_act = std::process::Command::new(&exe)
             .args([
@@ -1125,6 +1125,15 @@ fn test_cli_rejects_test_pubkey_and_mutations_without_side_effects() {
         assert!(!state_dir.join("core.maintenance").exists());
         assert!(!temp.0.join("current").exists());
     }
+    let entries_before: Vec<_> = fs::read_dir(&temp.0).unwrap().collect();
+    let recovered = std::process::Command::new(&exe)
+        .args(["recover", "--config", cfg_file.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(recovered.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&recovered.stdout).contains("nothing_to_recover"));
+    assert_eq!(entries_before.len(), fs::read_dir(&temp.0).unwrap().count());
+    assert!(!state_dir.join("core.maintenance").exists());
 }
 
 #[test]
@@ -2493,7 +2502,7 @@ fn test_real_built_release_package_verification_and_unlisted_rejection() {
     let has_gw_test = manifest
         .components
         .iter()
-        .any(|c| c.path == "Apps/微信客服助手.app/Contents/Resources/gateway.test.json");
+        .any(|c| c.path == "Apps/Wbot.app/Contents/Resources/gateway.test.json");
     assert!(
         has_gw_test,
         "gateway.test.json fixture resource MUST be declared in manifest components"

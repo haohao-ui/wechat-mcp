@@ -303,21 +303,68 @@ public final class ThemePrimaryButton: NSButton {
 }
 
 // 1b. 次要按钮 (Secondary Button)：白底描边圆角 8，危险操作红字
+// 带 hover / pressed / disabled 状态，供总览页标题栏和诊断行等统一复用。
 public final class ThemeSecondaryButton: NSButton {
     public var isDestructive: Bool = false {
         didSet { updateAppearance() }
     }
 
-    public override var isEnabled: Bool {
+    /// 可选文字/描边覆盖，用于诊断行等品牌绿按钮。
+    public var labelColorOverride: NSColor? {
         didSet { updateAppearance() }
+    }
+    public var borderColorOverride: NSColor? {
+        didSet { updateAppearance() }
+    }
+    public var minimumHeight: CGFloat = 32 {
+        didSet { invalidateIntrinsicContentSize() }
+    }
+    public var horizontalPadding: CGFloat = 24 {
+        didSet { invalidateIntrinsicContentSize() }
+    }
+    public var fontSize: CGFloat = 13 {
+        didSet { updateAppearance() }
+    }
+
+    /// 可测试的交互状态：hover 由 tracking area 驱动，pressed 由 highlight/mouseDown 驱动。
+    public private(set) var isHovered: Bool = false
+    public private(set) var isPressed: Bool = false
+    private var trackingArea: NSTrackingArea?
+
+    public override var isEnabled: Bool {
+        didSet {
+            if !isEnabled {
+                isHovered = false
+                isPressed = false
+            }
+            updateAppearance()
+        }
     }
 
     public override var title: String {
-        didSet { updateAppearance() }
+        didSet {
+            updateAppearance()
+            invalidateIntrinsicContentSize()
+        }
     }
 
-    public init(title: String, target: AnyObject? = nil, action: Selector? = nil, isDestructive: Bool = false) {
+    public init(
+        title: String,
+        target: AnyObject? = nil,
+        action: Selector? = nil,
+        isDestructive: Bool = false,
+        labelColor: NSColor? = nil,
+        borderColor: NSColor? = nil,
+        minimumHeight: CGFloat = 32,
+        horizontalPadding: CGFloat = 24,
+        fontSize: CGFloat = 13
+    ) {
         self.isDestructive = isDestructive
+        self.labelColorOverride = labelColor
+        self.borderColorOverride = borderColor
+        self.minimumHeight = minimumHeight
+        self.horizontalPadding = horizontalPadding
+        self.fontSize = fontSize
         super.init(frame: .zero)
         self.target = target
         self.action = action
@@ -336,31 +383,116 @@ public final class ThemeSecondaryButton: NSButton {
         bezelStyle = .regularSquare
         setButtonType(.momentaryPushIn)
         focusRingType = .none
+        layer?.cornerRadius = 8
+        layer?.borderWidth = 1
+        layer?.masksToBounds = true
         updateAppearance()
+    }
+
+    // MARK: Testable appearance resolution
+
+    var appearanceBackgroundColor: NSColor {
+        if !isEnabled { return Theme.Colors.inputDisabledBg }
+        if isPressed {
+            return isDestructive ? Theme.Colors.statusErrorBg : Theme.Colors.brand.withAlphaComponent(0.18)
+        }
+        if isHovered {
+            return isDestructive ? Theme.Colors.statusErrorBg : Theme.Colors.brandLight
+        }
+        return Theme.Colors.cardBackground
+    }
+
+    var appearanceBorderColor: NSColor {
+        if !isEnabled { return Theme.Colors.cardBorder.withAlphaComponent(0.7) }
+        if isPressed || isHovered {
+            return isDestructive ? Theme.Colors.inputErrorText : Theme.Colors.brand
+        }
+        return borderColorOverride ?? Theme.Colors.cardBorder
+    }
+
+    var appearanceTextColor: NSColor {
+        if !isEnabled { return Theme.Colors.inputDisabledText }
+        if isDestructive { return Theme.Colors.inputErrorText }
+        if isPressed { return Theme.Colors.primaryButtonHover }
+        if isHovered {
+            if labelColorOverride == Theme.Colors.brand { return Theme.Colors.primaryButtonHover }
+            return Theme.Colors.brand
+        }
+        return labelColorOverride ?? Theme.Colors.textPrimary
+    }
+
+    // MARK: Interaction
+
+    public override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    public override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        guard isEnabled else { return }
+        isHovered = true
+        updateAppearance()
+    }
+
+    public override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        isHovered = false
+        isPressed = false
+        updateAppearance()
+    }
+
+    public override func highlight(_ flag: Bool) {
+        isPressed = flag && isEnabled
+        updateAppearance()
+    }
+
+    public override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        isPressed = true
+        updateAppearance()
+        super.mouseDown(with: event)
+        isPressed = false
+        updateAppearance()
+    }
+
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            isHovered = false
+            isPressed = false
+            updateAppearance()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    /// 命中区域为完整 bounds，避免圆角/自绘区域导致边缘点击失效。
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHiddenOrHasHiddenAncestor, alphaValue > 0 else { return nil }
+        let local = superview.map { convert(point, from: $0) } ?? point
+        return bounds.contains(local) ? self : nil
     }
 
     public override func draw(_ dirtyRect: NSRect) {
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
-        Theme.Colors.cardBackground.setFill()
+        appearanceBackgroundColor.setFill()
         path.fill()
-        Theme.Colors.cardBorder.setStroke()
+        appearanceBorderColor.setStroke()
         path.lineWidth = 1
         path.stroke()
-
-        let textColor: NSColor
-        if isDestructive {
-            textColor = Theme.Colors.inputErrorText
-        } else if !isEnabled {
-            textColor = Theme.Colors.inputDisabledText
-        } else {
-            textColor = Theme.Colors.textPrimary
-        }
 
         let p = NSMutableParagraphStyle()
         p.alignment = .center
         let attr = NSAttributedString(string: title, attributes: [
-            .foregroundColor: textColor,
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+            .foregroundColor: appearanceTextColor,
+            .font: NSFont.systemFont(ofSize: fontSize, weight: .medium),
             .paragraphStyle: p
         ])
         let size = attr.size()
@@ -373,21 +505,13 @@ public final class ThemeSecondaryButton: NSButton {
         layer?.cornerRadius = 8
         layer?.borderWidth = 1
         layer?.masksToBounds = true
-        layer?.backgroundColor = Theme.Colors.cardBackground.cgColor
-        layer?.borderColor = Theme.Colors.cardBorder.cgColor
-        let textColor: NSColor
-        if isDestructive {
-            textColor = Theme.Colors.inputErrorText
-        } else if !isEnabled {
-            textColor = Theme.Colors.inputDisabledText
-        } else {
-            textColor = Theme.Colors.textPrimary
-        }
+        layer?.backgroundColor = appearanceBackgroundColor.cgColor
+        layer?.borderColor = appearanceBorderColor.cgColor
         let p = NSMutableParagraphStyle()
         p.alignment = .center
         attributedTitle = NSAttributedString(string: title, attributes: [
-            .foregroundColor: textColor,
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+            .foregroundColor: appearanceTextColor,
+            .font: NSFont.systemFont(ofSize: fontSize, weight: .medium),
             .paragraphStyle: p
         ])
         needsDisplay = true
@@ -395,7 +519,7 @@ public final class ThemeSecondaryButton: NSButton {
 
     public override var intrinsicContentSize: NSSize {
         let base = super.intrinsicContentSize
-        return NSSize(width: max(base.width + 24, 76), height: 32)
+        return NSSize(width: max(base.width + horizontalPadding, 52), height: max(base.height + 8, minimumHeight))
     }
 }
 

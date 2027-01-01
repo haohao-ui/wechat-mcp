@@ -1,5 +1,6 @@
 pub mod app_rollback;
 pub mod check;
+pub mod deploy_install;
 pub mod download;
 pub mod executor;
 pub mod journal;

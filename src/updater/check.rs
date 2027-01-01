@@ -133,8 +133,21 @@ pub async fn check_release(
         }
     }
     let highest = journal::load_highest_accepted_sequence(&config.state_dir)?;
+    let manifest_digest = calculate_manifest_digest(manifest)?;
+    let deployed_match = if manifest.sequence > highest {
+        false
+    } else {
+        crate::updater::deploy_install::deployed_release_matches(
+            &config.state_dir,
+            &manifest.release_id,
+            manifest.sequence,
+            &manifest_digest,
+        )?
+    };
     let status = if manifest.sequence > highest {
         "available"
+    } else if deployed_match {
+        "already_installed"
     } else {
         let record_bytes = journal::read_limited_private_file(
             &config.state_dir.join("current_release.json"),

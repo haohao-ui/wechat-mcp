@@ -6,7 +6,7 @@ use wechat_mcp::updater::manifest;
 
 fn print_usage() {
     eprintln!(
-        "Usage: wechat-updater <status|check|download|apply|rollback|rollback-status|rollback-recover|recover> [--config <path>] [--manifest <path>] [--trusted-keys <path>]"
+        "Usage: wechat-updater <status|check|download|install|progress|apply|rollback|rollback-status|rollback-recover|recover> [--config <path>] [--manifest <path>] [--trusted-keys <path>]"
     );
 }
 
@@ -118,6 +118,7 @@ fn main() {
                 root.map(|p| p.as_path()),
                 None,
             ) == journal::StartupDualCheckDecision::AllowStartup;
+            let install_pending = wechat_mcp::updater::deploy_install::install_pending(&state_dir);
             let download_ready = guard_ready
                 && !maintenance
                 && matches!(status_str, "idle" | "committed")
@@ -126,13 +127,109 @@ fn main() {
                 "status": status_str,
                 "highest_accepted_sequence": highest_seq,
                 "current_release": current_meta,
-                "maintenance_active": maintenance || journal_err.is_some() || seq_err.is_some(),
+                "maintenance_active": maintenance || journal_err.is_some() || seq_err.is_some() || install_pending,
                 "journal": journal,
                 "error": journal_err.or(seq_err),
                 "download_cache": wechat_mcp::updater::download::download_cache_status(&cfg),
-                "capabilities": {"schema":1,"download":download_ready,"prepare":download_ready,"install":false,"rollback":false,"recover":false},
+                "install": wechat_mcp::updater::deploy_install::install_status(&state_dir),
+                "progress": wechat_mcp::updater::deploy_install::read_progress(&state_dir),
+                "capabilities": {"schema":1,"download":download_ready,"prepare":download_ready,"install":download_ready && wechat_mcp::updater::deploy_install::install_supported(),"rollback":false,"recover":true},
             });
             println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+            std::process::exit(0);
+        }
+        "progress" => {
+            if args.len() != 4 || args[2] != "--config" {
+                eprintln!("error: progress requires --config <path>");
+                std::process::exit(2);
+            }
+            let cfg = match config::BotConfig::load(&args[3]) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("error: invalid_config: {e:#}");
+                    std::process::exit(2);
+                }
+            };
+            let value = wechat_mcp::updater::deploy_install::read_progress(&cfg.state_dir)
+                .map(|p| serde_json::to_value(p).unwrap_or_default())
+                .unwrap_or_else(|| serde_json::json!({"phase":"idle"}));
+            println!("{}", serde_json::to_string(&value).unwrap_or_default());
+            std::process::exit(0);
+        }
+        "install" => {
+            let mut config_path = None;
+            let mut candidate_id = None;
+            let mut index = 2;
+            while index < args.len() {
+                match args[index].as_str() {
+                    "--config" if config_path.is_none() && index + 1 < args.len() => {
+                        config_path = Some(args[index + 1].clone());
+                        index += 2;
+                    }
+                    "--candidate" if candidate_id.is_none() && index + 1 < args.len() => {
+                        candidate_id = Some(args[index + 1].clone());
+                        index += 2;
+                    }
+                    _ => {
+                        eprintln!("error: invalid_install_argument");
+                        std::process::exit(2);
+                    }
+                }
+            }
+            let Some(config_path) = config_path else {
+                eprintln!("error: install requires --config <path> --candidate <uuid>");
+                std::process::exit(2);
+            };
+            let Some(candidate_id) = candidate_id else {
+                eprintln!("error: install requires --candidate <uuid>");
+                std::process::exit(2);
+            };
+            let cfg = match config::BotConfig::load(config_path) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("error: invalid_config: {e:#}");
+                    std::process::exit(2);
+                }
+            };
+            let runtime = match tokio::runtime::Runtime::new() {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("error: runtime: {e}");
+                    std::process::exit(1);
+                }
+            };
+            match runtime.block_on(wechat_mcp::updater::deploy_install::install_candidate(
+                &cfg,
+                &candidate_id,
+                true,
+            )) {
+                Ok(receipt) => println!("{}", serde_json::to_string(&receipt).unwrap_or_default()),
+                Err(e) => {
+                    eprintln!("error: {e:#}");
+                    std::process::exit(1);
+                }
+            }
+            std::process::exit(0);
+        }
+        "recover" => {
+            if args.len() != 4 || args[2] != "--config" {
+                eprintln!("error: recover requires --config <path>");
+                std::process::exit(2);
+            }
+            let cfg = match config::BotConfig::load(&args[3]) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("error: invalid_config: {e:#}");
+                    std::process::exit(2);
+                }
+            };
+            match wechat_mcp::updater::deploy_install::recover_install(&cfg, true) {
+                Ok(receipt) => println!("{}", serde_json::to_string(&receipt).unwrap_or_default()),
+                Err(e) => {
+                    eprintln!("error: {e:#}");
+                    std::process::exit(1);
+                }
+            }
             std::process::exit(0);
         }
         "check"
@@ -420,7 +517,7 @@ fn main() {
                 }
             }
         }
-        "apply" | "recover" => {
+        "apply" => {
             // 检查是否有未知参数，若有未知参数报错退出码 2
             let action = &args[1];
             let mut i = 2;
@@ -439,7 +536,7 @@ fn main() {
 
             // 协调者限定批准：全部真实写操作入口必须无副作用返回 unsupported，不得写真实 state / 钥匙串 / 切换版本。
             eprintln!(
-                "error: unsupported: real update {action} is disabled in this phase (fixture adapters only)"
+                "error: unsupported: legacy update {action} requires --candidate --dry-run; use install --candidate <uuid> for the signed deploy layout"
             );
             std::process::exit(1);
         }

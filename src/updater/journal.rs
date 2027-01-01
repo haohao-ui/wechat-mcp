@@ -1185,6 +1185,9 @@ pub fn check_startup_guard_readonly_with_root(
     install_root: Option<&Path>,
     legacy_dir: Option<&Path>,
 ) -> StartupDualCheckDecision {
+    if let Some(decision) = super::deploy_install::startup_decision(state_dir) {
+        return decision;
+    }
     // 0. 探测旧 legacy 状态根（若已配置且与当前 state_dir 不同，发现未完成维护标记或损坏严格 Fail-Closed，绝不删除）
     if let Some(leg) = legacy_dir {
         if leg != state_dir && detect_legacy_maintenance_marker(leg) {

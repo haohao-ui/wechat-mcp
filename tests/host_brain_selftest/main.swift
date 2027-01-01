@@ -316,7 +316,33 @@ func runTests() -> Int32 {
               ConnectorLogic.filter(statusConnections, by: .pending).map { $0.id } == ["c2", "c4"] &&
               ConnectorLogic.filter(statusConnections, by: .failed).map { $0.id } == ["c3"])
         check("connector_status_detail", statusConnections[2].statusDetail == "连接超时，请稍后重试" && statusConnections[3].statusDetail == "授权已失效，请重新配置令牌" && statusConnections[0].statusDetail.isEmpty)
-        check("connector_gateway_summary", ConnectorLogic.summary(for: statusConnections[0]) == "订单查询、物流追踪")
+        check("connector_gateway_summary", ConnectorLogic.summary(for: statusConnections[0]) == "只读服务能力")
+        let fixedConnectorCopyKeys: [L10nKey] = [
+            .connectorSubtitle, .connectorEmptyDesc, .connectorKindGatewayFull,
+            .connectorKindGatewayDesc, .connectorGatewayOps,
+            .connectorConfirmDisconnectBody, .connectorDoneDescGateway,
+            .connectorNamePlaceholder
+        ]
+        let forbiddenConnectorCopy = [
+            "订单与物流", "订单查询、物流追踪", "订单查询", "物流追踪", "订单",
+            "orders and shipping", "orders & shipping",
+            "order status, shipment tracking", "order status or shipment tracking"
+        ]
+        check("connector_fixed_copy_no_order_or_shipping", AppLanguage.allCases.allSatisfy { language in
+            fixedConnectorCopyKeys.allSatisfy { key in
+                let text = L10n.text(key, in: language)
+                return !forbiddenConnectorCopy.contains { text.contains($0) }
+            }
+        }, "fixed connector copy still contains order/shipping wording")
+        check("connector_fixed_copy_new_wording",
+              L10n.text(.connectorKindGatewayFull, in: .zh) == "内置只读网关" &&
+              L10n.text(.connectorKindGatewayDesc, in: .zh) == "连接只读服务网关，可用能力由网关或服务端适配器定义。所有请求只读，仅用于已核验的私聊。" &&
+              L10n.text(.connectorGatewayOps, in: .zh) == "只读服务能力" &&
+              L10n.text(.connectorDoneDescGateway, in: .zh).contains("为需要使用它的技能启用并发布后生效") &&
+              L10n.text(.connectorSubtitle, in: .zh) == "连接外部服务，为智能体提供受控的只读能力。支持内置只读网关和远程 MCP 服务。" &&
+              !L10n.text(.connectorConfirmDisconnectBody, in: .zh).contains("订单") &&
+              !L10n.text(.connectorConfirmDisconnectBody, in: .en).contains("order") &&
+              L10n.text(.connectorKindGatewayFull, in: .en) == "Built-in read-only gateway")
         check("connector_mcp_summary_empty", ConnectorLogic.summary(for: statusConnections[1]) == "尚未发现工具")
 
         let toolsJSON = #"""
@@ -916,13 +942,89 @@ func runTests() -> Int32 {
             toggleShell.view.frame = NSRect(x: 0, y: 0, width: 900, height: 640)
             toggleShell.selectPage(id: "brain")
             toggleShell.view.layoutSubtreeIfNeeded()
-            let toggle = sv(toggleShell.view).compactMap { $0 as? NSButton }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.06))
+            toggleShell.view.layoutSubtreeIfNeeded()
+            let toggle = sv(toggleShell.view).compactMap { $0 as? SidebarToggleButton }
                 .first { $0.identifier?.rawValue == "shell.sidebar.toggle" }
             check("sidebar_toggle_exists", toggle != nil)
-            check("sidebar_toggle_starts_collapsed", toggleShell.isSidebarCollapsed && toggle?.toolTip == L10n.t(.navExpandSidebar))
+            let expandLabel = L10n.t(.navExpandSidebar)
+            let collapseLabel = L10n.t(.navCollapseSidebar)
+            check("sidebar_toggle_copy", expandLabel == "展开侧栏" && collapseLabel == "收起侧栏")
             func sidebarTable() -> NSTableView? {
                 sv(toggleShell.view).compactMap { $0 as? NSTableView }.first
             }
+            let toggleScroll = sidebarTable()?.enclosingScrollView
+            let sidebarContainer = toggleScroll?.superview
+            let topBar = sv(toggleShell.view).first { $0.identifier?.rawValue == "shell.sidebar.topBar" }
+            let avatarSlot = sv(toggleShell.view).first { $0.identifier?.rawValue == "shell.sidebar.avatarSlot" }
+            func inShell(_ view: NSView?) -> NSRect {
+                guard let view = view else { return .zero }
+                return view.convert(view.bounds, to: toggleShell.view)
+            }
+            let containerRect = inShell(sidebarContainer)
+            let collapsedToggleRect = inShell(toggle)
+            let avatarRect = inShell(avatarSlot)
+            let scrollRect = inShell(toggleScroll)
+            check("sidebar_toggle_ax_readable",
+                  toggle?.toolTip == expandLabel &&
+                  toggle?.title == expandLabel &&
+                  toggle.flatMap { $0.accessibilityLabel() } == expandLabel &&
+                  toggle.flatMap { $0.accessibilityTitle() } == expandLabel,
+                  "tooltip \(toggle?.toolTip ?? "nil"), title \(toggle?.title ?? "nil")")
+            check("sidebar_toggle_starts_collapsed", toggleShell.isSidebarCollapsed && toggle?.toolTip == L10n.t(.navExpandSidebar))
+            check("sidebar_toggle_in_top_bar",
+                  toggle?.superview === topBar && topBar?.subviews.contains { $0 === toggle } == true &&
+                  abs((topBar?.frame.height ?? 0) - ShellViewController.sidebarToggleBarHeight) <= 1 &&
+                  collapsedToggleRect.minY > containerRect.maxY - ShellViewController.sidebarToggleBarHeight &&
+                  collapsedToggleRect.maxY <= containerRect.maxY + 1,
+                  "toggle \(collapsedToggleRect) container \(containerRect) topBar \((topBar?.frame ?? .zero))")
+            check("sidebar_toggle_collapsed_centered", abs(collapsedToggleRect.midX - containerRect.midX) <= 2,
+                  "midX \(collapsedToggleRect.midX) container midX \(containerRect.midX)")
+            check("sidebar_toggle_no_visible_text",
+                  sv(toggle!).compactMap { $0 as? NSTextField }.isEmpty &&
+                  (topBar.map { sv($0).compactMap { $0 as? NSTextField } } ?? []).isEmpty,
+                  "toggle/top bar must not draw any text label")
+            check("sidebar_avatar_slot_reserved",
+                  avatarSlot != nil &&
+                  abs(avatarRect.height - ShellViewController.sidebarAvatarSlotHeight) <= 1 &&
+                  abs(avatarRect.minY - containerRect.minY) <= 1 &&
+                  avatarSlot?.subviews.isEmpty == true,
+                  "avatar slot \(avatarRect) subviews \((avatarSlot?.subviews.count ?? -1))")
+            check("sidebar_scroll_ends_above_avatar_slot", scrollRect.minY >= avatarRect.maxY - 1,
+                  "scroll \(scrollRect) avatar \(avatarRect)")
+            let sidebarButtons = sidebarContainer.map { sv($0).compactMap { $0 as? NSButton } } ?? []
+            let toggleButtons = sidebarButtons.filter { $0.identifier?.rawValue == "shell.sidebar.toggle" }
+            check("sidebar_bottom_no_toggle",
+                  toggleButtons.count == 1 && toggleButtons.first === toggle &&
+                  collapsedToggleRect.minY > avatarRect.maxY &&
+                  (avatarSlot.map { sv($0).compactMap { $0 as? NSButton } } ?? []).isEmpty,
+                  "toggle buttons \(toggleButtons.count), toggle \(collapsedToggleRect), avatar \(avatarRect)")
+            let enterExit = NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [],
+                                                  timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+                                                  trackingNumber: 0, userData: nil)!
+            toggle?.updateTrackingAreas()
+            toggle?.mouseEntered(with: enterExit)
+            check("sidebar_toggle_hover_state",
+                  toggle?.isHovered == true &&
+                  toggle?.appearanceBackgroundColor == Theme.Colors.brand.withAlphaComponent(0.10) &&
+                  toggle?.appearanceIconColor == Theme.Colors.brand)
+            toggle?.highlight(true)
+            check("sidebar_toggle_pressed_state",
+                  toggle?.isPressed == true &&
+                  toggle?.appearanceBackgroundColor == Theme.Colors.brand.withAlphaComponent(0.18) &&
+                  toggle?.appearanceIconColor == Theme.Colors.primaryButtonHover)
+            toggle?.highlight(false)
+            toggle?.mouseExited(with: enterExit)
+            check("sidebar_toggle_hover_reset",
+                  toggle?.isHovered == false && toggle?.isPressed == false &&
+                  toggle?.appearanceBackgroundColor == nil &&
+                  toggle?.appearanceIconColor == Theme.Colors.textSecondary)
+            toggle?.isEnabled = false
+            check("sidebar_toggle_disabled_state",
+                  toggle?.isEnabled == false && toggle?.isHovered == false &&
+                  toggle?.appearanceBackgroundColor == nil &&
+                  toggle?.appearanceIconColor == Theme.Colors.textSecondary.withAlphaComponent(0.4))
+            toggle?.isEnabled = true
             check("sidebar_toggle_collapsed_width",
                   abs((sidebarTable()?.enclosingScrollView?.superview?.frame.width ?? 0) - HostWindowLayout.collapsedSidebarWidth) < 2,
                   "width \((sidebarTable()?.enclosingScrollView?.superview?.frame.width ?? 0))")
@@ -939,7 +1041,18 @@ func runTests() -> Int32 {
             toggle?.performClick(nil)
             RunLoop.current.run(until: Date().addingTimeInterval(0.06))
             toggleShell.view.layoutSubtreeIfNeeded()
+            let expandedContainerRect = inShell(sidebarContainer)
+            let expandedToggleRect = inShell(toggle)
             check("sidebar_toggle_expands", !toggleShell.isSidebarCollapsed && toggle?.toolTip == L10n.t(.navCollapseSidebar))
+            check("sidebar_toggle_expanded_ax",
+                  toggle?.title == collapseLabel &&
+                  toggle.flatMap { $0.accessibilityLabel() } == collapseLabel &&
+                  toggle.flatMap { $0.accessibilityTitle() } == collapseLabel)
+            check("sidebar_toggle_top_right",
+                  expandedToggleRect.minY > expandedContainerRect.maxY - ShellViewController.sidebarToggleBarHeight &&
+                  expandedToggleRect.midX > expandedContainerRect.midX + 20 &&
+                  abs(expandedToggleRect.maxX - (expandedContainerRect.maxX - 12)) <= 2,
+                  "toggle \(expandedToggleRect) container \(expandedContainerRect)")
             check("sidebar_toggle_expanded_width",
                   abs((sidebarTable()?.enclosingScrollView?.superview?.frame.width ?? 0) - HostWindowLayout.expandedSidebarWidth) < 2,
                   "width \((sidebarTable()?.enclosingScrollView?.superview?.frame.width ?? 0))")
@@ -979,6 +1092,262 @@ func runTests() -> Int32 {
             let expandedFixture = renderOpaquePNG(view: toggleShell.view, size: NSSize(width: 900, height: 640),
                 outputURL: fixtureDir.appendingPathComponent("sidebar-toggle.png"))
             check("sidebar_toggle_fixture", expandedFixture)
+        }
+
+        // 12e. Overview action buttons: hover/pressed visuals, async locks, pause/resume, copilot hide.
+        do {
+            func ovDesc(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(ovDesc) }
+            func waitUntil(_ timeout: TimeInterval = 5, _ condition: () -> Bool) -> Bool {
+                let until = Date().addingTimeInterval(timeout)
+                while !condition() && Date() < until { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+                return condition()
+            }
+            let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent("wbot-overview-\(UUID().uuidString)")
+            let stateDir = tempRoot.appendingPathComponent("state")
+            try? FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: tempRoot) }
+            let pauseFile = stateDir.appendingPathComponent("admin-pause.json")
+            func markerExists() -> Bool { FileManager.default.fileExists(atPath: pauseFile.path) }
+            func writeHealth(_ state: String, reason: String? = nil) {
+                var obj: [String: Any] = ["state": state, "updated_at": Date().timeIntervalSince1970]
+                if let reason = reason { obj["reason"] = reason }
+                if let data = try? JSONSerialization.data(withJSONObject: obj) {
+                    try? data.write(to: stateDir.appendingPathComponent("health.json"), options: .atomic)
+                }
+            }
+            let context = StatusPanelController(worker: SocketWorker())
+            context.stateDirectoryOverride = stateDir
+            context.executionModeOverride = "autonomous"
+            let overview = OverviewPageController(context: context)
+            let ovWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 640),
+                                    styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            ovWindow.isReleasedWhenClosed = false
+            ovWindow.contentViewController = overview
+            _ = overview.view
+            ovWindow.contentView?.layoutSubtreeIfNeeded()
+            overview.view.layoutSubtreeIfNeeded()
+            func actionButton(_ id: String) -> ThemeSecondaryButton? {
+                ovDesc(overview.view).compactMap { $0 as? ThemeSecondaryButton }.first { $0.identifier?.rawValue == id }
+            }
+            let recheck = actionButton("overview.recheck")
+            let pause = actionButton("overview.pauseResume")
+            check("overview_action_buttons_unified", recheck != nil && pause != nil && recheck?.identifier?.rawValue == "overview.recheck" && pause?.identifier?.rawValue == "overview.pauseResume")
+            check("overview_action_buttons_tooltip_ax",
+                  recheck?.toolTip == L10n.t(.actionRecheck) && recheck?.accessibilityLabel() == L10n.t(.actionRecheck) &&
+                  pause?.toolTip == L10n.t(.actionPauseAutoReply) && pause?.accessibilityLabel() == L10n.t(.actionPauseAutoReply))
+            let enter = NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [],
+                                               timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+                                               trackingNumber: 0, userData: nil)!
+            let exit = NSEvent.enterExitEvent(with: .mouseExited, location: .zero, modifierFlags: [],
+                                              timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+                                              trackingNumber: 0, userData: nil)!
+            recheck?.updateTrackingAreas()
+            recheck?.mouseEntered(with: enter)
+            check("overview_button_hover_visual",
+                  recheck?.isHovered == true &&
+                  recheck?.appearanceBackgroundColor == Theme.Colors.brandLight &&
+                  recheck?.appearanceBorderColor == Theme.Colors.brand &&
+                  recheck?.appearanceTextColor == Theme.Colors.brand)
+            recheck?.highlight(true)
+            check("overview_button_pressed_visual",
+                  recheck?.isPressed == true &&
+                  recheck?.appearanceBackgroundColor == Theme.Colors.brand.withAlphaComponent(0.18) &&
+                  recheck?.appearanceBorderColor == Theme.Colors.brand &&
+                  recheck?.appearanceTextColor == Theme.Colors.primaryButtonHover)
+            recheck?.highlight(false)
+            recheck?.mouseExited(with: exit)
+            check("overview_button_hover_reset",
+                  recheck?.isHovered == false && recheck?.isPressed == false &&
+                  recheck?.appearanceBackgroundColor == Theme.Colors.cardBackground &&
+                  recheck?.appearanceBorderColor == Theme.Colors.cardBorder &&
+                  recheck?.appearanceTextColor == Theme.Colors.textPrimary)
+            pause?.updateTrackingAreas()
+            pause?.mouseEntered(with: enter)
+            check("overview_pause_button_hover_visual",
+                  pause?.isHovered == true && pause?.appearanceTextColor == Theme.Colors.brand &&
+                  pause?.appearanceBorderColor == Theme.Colors.brand)
+            pause?.mouseExited(with: exit)
+            recheck?.isEnabled = false
+            check("overview_button_disabled_visual",
+                  recheck?.appearanceTextColor == Theme.Colors.inputDisabledText &&
+                  recheck?.appearanceBackgroundColor == Theme.Colors.inputDisabledBg &&
+                  recheck?.appearanceBorderColor == Theme.Colors.cardBorder.withAlphaComponent(0.7))
+            recheck?.isEnabled = true
+            if let b = recheck {
+                let center = NSPoint(x: b.frame.midX, y: b.frame.midY)
+                let corner = NSPoint(x: b.frame.minX + 1, y: b.frame.minY + 1)
+                let edge = NSPoint(x: b.frame.maxX - 1, y: b.frame.midY)
+                let outside = NSPoint(x: b.frame.minX - 2, y: b.frame.midY)
+                check("overview_button_hit_full_bounds",
+                      b.hitTest(center) === b && b.hitTest(corner) === b && b.hitTest(edge) === b && b.hitTest(outside) == nil)
+            } else { check("overview_button_hit_full_bounds", false) }
+
+            writeHealth("watching")
+            overview.refreshData()
+            check("overview_pause_initial", pause?.title == L10n.t(.actionPauseAutoReply) && pause?.isHidden == false && overview.isAutoReplyPausedForTest == false)
+            let recheckBefore = context.refreshInvocationCount
+            recheck?.performClick(nil)
+            recheck?.performClick(nil)
+            check("overview_recheck_busy_immediately",
+                  overview.isRecheckInFlightForTest &&
+                  recheck?.title == L10n.t(.actionChecking) && recheck?.isEnabled == false &&
+                  recheck?.toolTip == L10n.t(.actionChecking) && recheck?.accessibilityLabel() == L10n.t(.actionChecking) &&
+                  overview.recheckTriggerCount == 1 && context.refreshInvocationCount == recheckBefore + 1 &&
+                  context.activeOperationNameForTest() == "refresh",
+                  "title \(recheck?.title ?? "nil") triggers \(overview.recheckTriggerCount) refreshCount \(context.refreshInvocationCount)")
+            check("overview_recheck_completes", waitUntil { !overview.isRecheckInFlightForTest && context.activeOperationNameForTest() == nil })
+            check("overview_recheck_restores_and_feedback",
+                  recheck?.title == L10n.t(.actionRecheck) && recheck?.isEnabled == true &&
+                  recheck?.toolTip == L10n.t(.actionRecheck) && recheck?.accessibilityLabel() == L10n.t(.actionRecheck) &&
+                  overview.recheckTriggerCount == 1 &&
+                  overview.feedbackTextForTest == L10n.t(.actionCheckComplete) && !overview.feedbackIsErrorForTest,
+                  "title \(recheck?.title ?? "nil") feedback \(overview.feedbackTextForTest)")
+            // Busy lock: while another refresh owns the operation lock, a recheck fails fast and restores the button.
+            context.refreshAsync { _ in }
+            recheck?.performClick(nil)
+            check("overview_recheck_busy_failure_restores",
+                  recheck?.title == L10n.t(.actionRecheck) && recheck?.isEnabled == true &&
+                  !overview.isRecheckInFlightForTest &&
+                  overview.feedbackTextForTest == L10n.t(.actionBusy) && overview.feedbackIsErrorForTest,
+                  "title \(recheck?.title ?? "nil") feedback \(overview.feedbackTextForTest)")
+            check("overview_recheck_busy_lock_released", waitUntil { context.activeOperationNameForTest() == nil })
+
+            // Pause: rapid double click triggers only one background action, then title/state follow the actual file state.
+            try? FileManager.default.removeItem(at: pauseFile)
+            writeHealth("watching")
+            overview.refreshData()
+            let pauseBefore = context.autoReplyToggleInvocationCount
+            pause?.performClick(nil)
+            pause?.performClick(nil)
+            check("overview_pause_busy_immediately",
+                  pause?.title == L10n.t(.actionPausing) && pause?.isEnabled == false &&
+                  overview.isPauseInFlightForTest && overview.pauseTriggerCount == 1 &&
+                  context.autoReplyToggleInvocationCount == pauseBefore + 1 &&
+                  context.activeOperationNameForTest() == "autoReply",
+                  "title \(pause?.title ?? "nil") triggers \(overview.pauseTriggerCount) toggles \(context.autoReplyToggleInvocationCount)")
+            check("overview_pause_completes", waitUntil { !overview.isPauseInFlightForTest && context.activeOperationNameForTest() == nil })
+            check("overview_pause_result_and_title",
+                  markerExists() && overview.isAutoReplyPausedForTest &&
+                  pause?.title == L10n.t(.actionResumeAutoReply) && pause?.isEnabled == true &&
+                  pause?.toolTip == L10n.t(.actionResumeAutoReply) && pause?.accessibilityLabel() == L10n.t(.actionResumeAutoReply) &&
+                  overview.feedbackTextForTest == L10n.t(.actionPausedDone) && !overview.feedbackIsErrorForTest,
+                  "marker \(markerExists()) title \(pause?.title ?? "nil") feedback \(overview.feedbackTextForTest)")
+            pause?.performClick(nil)
+            check("overview_resume_busy_immediately",
+                  pause?.title == L10n.t(.actionResuming) && pause?.isEnabled == false && overview.isPauseInFlightForTest && overview.pauseTriggerCount == 2)
+            check("overview_resume_completes", waitUntil { !overview.isPauseInFlightForTest && context.activeOperationNameForTest() == nil })
+            check("overview_resume_result_and_title",
+                  !markerExists() && !overview.isAutoReplyPausedForTest &&
+                  pause?.title == L10n.t(.actionPauseAutoReply) && pause?.isEnabled == true &&
+                  overview.feedbackTextForTest == L10n.t(.actionResumedDone) && !overview.feedbackIsErrorForTest,
+                  "marker \(markerExists()) title \(pause?.title ?? "nil") feedback \(overview.feedbackTextForTest)")
+
+            // Stale latestBotState/UI: external pause marker exists while UI still says Pause; click must compute Resume from fresh state.
+            writeHealth("watching")
+            overview.refreshData()
+            try? Data("{\"paused\":true}".utf8).write(to: pauseFile)
+            check("overview_fresh_state_detects_external_pause", context.freshAutoReplyPausedState() == true && pause?.title == L10n.t(.actionPauseAutoReply))
+            pause?.performClick(nil)
+            check("overview_pause_action_uses_fresh_state", pause?.title == L10n.t(.actionResuming) && pause?.isEnabled == false)
+            check("overview_fresh_state_resume_completes", waitUntil { !overview.isPauseInFlightForTest && context.activeOperationNameForTest() == nil })
+            check("overview_fresh_state_resume_result",
+                  !markerExists() && !overview.isAutoReplyPausedForTest && pause?.title == L10n.t(.actionPauseAutoReply))
+
+            // Failure: unusable state directory makes pause fail; button restores and shows localized error.
+            let blocked = tempRoot.appendingPathComponent("blocked-file")
+            try? Data("x".utf8).write(to: blocked)
+            let savedDir = context.stateDirectoryOverride
+            context.stateDirectoryOverride = blocked.appendingPathComponent("state")
+            overview.refreshData()
+            let failBefore = context.autoReplyToggleInvocationCount
+            pause?.performClick(nil)
+            check("overview_pause_failure_busy", pause?.title == L10n.t(.actionPausing) && pause?.isEnabled == false)
+            check("overview_pause_failure_restores", waitUntil { !overview.isPauseInFlightForTest && context.activeOperationNameForTest() == nil })
+            check("overview_pause_failure_localized_feedback",
+                  pause?.title == L10n.t(.actionPauseAutoReply) && pause?.isEnabled == true &&
+                  overview.feedbackTextForTest == L10n.t(.actionPauseFailed) && overview.feedbackIsErrorForTest &&
+                  context.autoReplyToggleInvocationCount == failBefore + 1,
+                  "title \(pause?.title ?? "nil") feedback \(overview.feedbackTextForTest)")
+            context.stateDirectoryOverride = savedDir
+
+            // Copilot hides the pause/resume action and never starts the action.
+            context.executionModeOverride = "copilot"
+            writeHealth("paused", reason: "admin_pause")
+            try? Data("{\"paused\":true}".utf8).write(to: pauseFile)
+            overview.refreshData()
+            let copilotCount = overview.pauseTriggerCount
+            check("overview_copilot_hides_pause", pause?.isHidden == true)
+            pause?.performClick(nil)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            check("overview_copilot_ignores_pause",
+                  overview.pauseTriggerCount == copilotCount && !overview.isPauseInFlightForTest && markerExists())
+            context.executionModeOverride = "autonomous"
+            overview.refreshData()
+            check("overview_autonomous_shows_pause", pause?.isHidden == false && pause?.title == L10n.t(.actionResumeAutoReply))
+            try? FileManager.default.removeItem(at: pauseFile)
+            writeHealth("watching")
+            overview.refreshData()
+
+            // Title bar hit testing: Shell hosts the two buttons; full button bounds hit the buttons, not the page behind.
+            let shell = ShellViewController()
+            _ = shell.view
+            let overview2 = OverviewPageController(context: context)
+            shell.register(page: overview2, id: "overview", title: L10n.t(.navOverview))
+            let brainDummy = NSViewController(); brainDummy.view = NSView()
+            shell.register(page: brainDummy, id: "brain", title: L10n.t(.termPersona))
+            shell.selectPage(id: "overview")
+            let shellWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 640),
+                                       styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            shellWindow.isReleasedWhenClosed = false
+            shellWindow.contentViewController = shell
+            shellWindow.contentView?.layoutSubtreeIfNeeded()
+            shell.view.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            shell.view.layoutSubtreeIfNeeded()
+            func shellButton(_ id: String) -> ThemeSecondaryButton? {
+                ovDesc(shell.view).compactMap { $0 as? ThemeSecondaryButton }.first { $0.identifier?.rawValue == id }
+            }
+            let recheck2 = shellButton("overview.recheck")
+            let pause2 = shellButton("overview.pauseResume")
+            check("overview_titlebar_buttons_in_shell",
+                  recheck2 != nil && pause2 != nil && recheck2?.isDescendant(of: shell.view) == true &&
+                  recheck2?.window === shellWindow && pause2?.window === shellWindow)
+            if let recheck2 = recheck2, let pause2 = pause2 {
+                let r1 = recheck2.convert(recheck2.bounds, to: shell.view)
+                let r2 = pause2.convert(pause2.bounds, to: shell.view)
+                check("overview_titlebar_buttons_do_not_overlap", !r1.intersects(r2) && r1.width > 40 && r1.height >= 28)
+                let content = recheck2.superview?.superview?.superview
+                let points = [
+                    NSPoint(x: recheck2.bounds.midX, y: recheck2.bounds.midY),
+                    NSPoint(x: 3, y: 3),
+                    NSPoint(x: recheck2.bounds.maxX - 3, y: recheck2.bounds.maxY - 3)
+                ]
+                let hits: [NSView?] = points.map { pt in
+                    guard let content = content, let superview = content.superview else { return nil }
+                    let inSuper = recheck2.convert(pt, to: superview)
+                    return content.hitTest(inSuper)
+                }
+                check("overview_titlebar_hit_full_bounds",
+                      hits.allSatisfy { hit in hit === recheck2 || hit?.isDescendant(of: recheck2) == true },
+                      "hits \(hits.map { String(describing: $0) })")
+                let pausePoints = [
+                    NSPoint(x: pause2.bounds.midX, y: pause2.bounds.midY),
+                    NSPoint(x: 2, y: 2)
+                ]
+                let pauseHits: [NSView?] = pausePoints.map { pt in
+                    guard let content = content, let superview = content.superview else { return nil }
+                    return content.hitTest(pause2.convert(pt, to: superview))
+                }
+                check("overview_titlebar_pause_hit_full_bounds",
+                      pauseHits.allSatisfy { hit in hit === pause2 || hit?.isDescendant(of: pause2) == true },
+                      "hits \(pauseHits.map { String(describing: $0) })")
+                // In-page header keeps the same buttons available for standalone page tests.
+                check("overview_titlebar_buttons_removed_from_page_header",
+                      !ovDesc(overview2.view).contains { $0 === recheck2 || $0 === pause2 })
+            } else {
+                check("overview_titlebar_hit_full_bounds", false)
+                check("overview_titlebar_pause_hit_full_bounds", false)
+            }
         }
 
         let testFields: [NSTextField] = [NSTextField(), NSSecureTextField(), NSComboBox(), NSSearchField()]
@@ -1495,7 +1864,7 @@ func runTests() -> Int32 {
         page.refresh()
         check("connector_page_loaded", connWait { connButton("connectors.empty.add") != nil })
         check("connector_page_header_actions", connButton("connectors.add") != nil && connButton("connectors.refresh") != nil)
-        check("connector_page_empty_text", connTexts().contains("还没有连接器") && connTexts().contains("连接服务账号，按智能体授予只读操作权限"))
+        check("connector_page_empty_text", connTexts().contains("还没有连接器") && connTexts().contains(L10n.t(.connectorSubtitle)))
         check("connector_page_no_inline_title", !connTexts().contains("连接器"))
         let emptyURL = fixtureDir.appendingPathComponent("connector-page-empty.png")
         check("connector_page_empty_written", connRender(emptyURL))
@@ -1559,7 +1928,7 @@ func runTests() -> Int32 {
         check("connector_probe_generations", server.probeGenerations.count == probesBefore + 2 && server.revisionConflicts == 0, "probes \(server.probeGenerations), conflicts \(server.revisionConflicts)")
         connClick("connector.wizard.done")
         check("connector_two_connections_listed", connWait { connButton("connector.test.conn-1") != nil && connButton("connector.test.conn-2") != nil })
-        check("connector_card_content", connTexts().contains("本地物流 MCP") && connTexts().contains("失败网关") && connTexts().contains("已连接") && connTexts().contains("订单查询、物流追踪") && connTexts().contains("已批准 1 项只读工具"))
+        check("connector_card_content", connTexts().contains("本地物流 MCP") && connTexts().contains("失败网关") && connTexts().contains("已连接") && connTexts().contains("只读服务能力") && connTexts().contains("已批准 1 项只读工具") && !connTexts().contains("订单查询、物流追踪") && !connTexts().contains("订单与物流"))
         let listURL = fixtureDir.appendingPathComponent("connector-page.png")
         check("connector_page_written", connRender(listURL))
         if let filter = connDesc(pageView).compactMap({ $0 as? WorkspaceTabBar }).first(where: { $0.identifier?.rawValue == "connectors.filter" }) {

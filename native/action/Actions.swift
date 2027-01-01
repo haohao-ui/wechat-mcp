@@ -57,6 +57,15 @@ final class Actions {
     }
 
     /// Returns where it pressed (a context menu opens there, not at the control's centre).
+    ///
+    /// `beforePress` is the window-safety gate: it runs after the pointer arrives and
+    /// immediately before mouse-down, and must only check that the intended WeChat window is
+    /// still the same window, still frontmost under the landing point and that the landing
+    /// point is still inside `container`. It must never OCR or re-read the target row: OCR
+    /// jitter before the press must not cancel a valid click. When the gate throws, no button
+    /// event is posted (the caller retries immediately from a fresh capture); when it returns,
+    /// the press follows directly, so there is no state that moves the mouse and silently
+    /// skips the click.
     @discardableResult
     func click(_ rect: CGRect, button: CGMouseButton = .left, within container: CGRect? = nil,
                beforePress: (CGPoint) throws -> Void = { _ in }) throws -> CGPoint {
@@ -64,6 +73,7 @@ final class Actions {
         guard let point = plan.press else { throw ActionError.targetNotReached }
         try executor.run(plan.moves)
         executor.sink.sleep(plan.dwell)
+        // Safety gate only; never OCR here. Throwing cancels the press without posting it.
         try beforePress(point)
         try executor.press(at:point, button:button, dwell:0, hold:plan.hold)
         return point

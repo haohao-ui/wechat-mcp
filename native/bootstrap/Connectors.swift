@@ -463,7 +463,7 @@ enum ConnectorLogic {
         }
     }
 
-    /// Short summary shown on the card: gateway operations or MCP approval state.
+    /// Short summary shown on the card: generic read-only gateway capabilities or MCP approval state.
     static func summary(for connection: ConnectorInstance) -> String {
         if connection.kindValue == .readonlyGateway { return L10n.t(.connectorGatewayOps) }
         let tools = connection.tools

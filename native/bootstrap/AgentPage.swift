@@ -1,9 +1,14 @@
 import AppKit
 import Foundation
 
+struct AgentReference: Decodable {
+    let path, body: String
+}
+
 struct AgentSkill: Decodable {
     let name, version, description, operation, digest, body: String
     let triggers: [String]
+    let references: [AgentReference]?
 
     var title: String {
         switch operation {
@@ -35,14 +40,19 @@ struct AgentSkill: Decodable {
 
     var requiresStore: Bool { operation == "orders.read" || operation == "shipments.read" }
     var subtitle: String {
+        let base: String
         switch operation {
-        case "browser.read": return L10n.t(.agentBrowserHint)
-        case "web.search": return L10n.t(.agentSearchHint)
-        case "calc": return L10n.t(.agentCalculatorHint)
-        case "datetime": return L10n.t(.agentDateTimeHint)
-        case "handoff": return L10n.t(.agentHandoffHint)
-        default: return requiresStore ? L10n.t(.agentOnly) : (description.isEmpty ? L10n.t(.agentKB) : description)
+        case "browser.read": base = L10n.t(.agentBrowserHint)
+        case "web.search": base = L10n.t(.agentSearchHint)
+        case "calc": base = L10n.t(.agentCalculatorHint)
+        case "datetime": base = L10n.t(.agentDateTimeHint)
+        case "handoff": base = L10n.t(.agentHandoffHint)
+        default: base = requiresStore ? L10n.t(.agentOnly) : (description.isEmpty ? L10n.t(.agentKB) : description)
         }
+        if let count = references?.count, count > 0 {
+            return base + " · " + L10n.t(.agentSkillReferencesFmt, count)
+        }
+        return base
     }
 }
 
@@ -143,7 +153,7 @@ private func agentMessage(_ code: String) -> String {
     case "manual_only", "ambiguous": key = .agentManual
     case "skill_not_enabled", "skill_disabled": key = .agentMissing
     case "knowledge_required": key = .agentNeedKB
-    case "skill_conflict", "skill_format": key = .agentInvalid
+    case "skill_conflict", "skill_format", "skill_frontmatter_invalid", "skill_reference_invalid", "skill_limit_exceeded": key = .agentInvalid
     case "matched": key = .agentFound
     default: return L10n.t(.agentFail) + " · " + code
     }
@@ -631,18 +641,62 @@ final class AgentPanel: NSObject {
         let panel = NSOpenPanel()
         panel.message = L10n.t(.agentImportHint)
         panel.canChooseDirectories = true
+        panel.canChooseFiles = true
         panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, var url = panel.url else { return }
-        if url.hasDirectoryPath { url.appendPathComponent("SKILL.md") }
-        guard url.lastPathComponent == "SKILL.md",
-              let meta = try? url.resourceValues(forKeys: [.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
-              meta.isRegularFile == true, meta.isSymbolicLink != true, (meta.fileSize ?? Int.max) <= 16384,
-              let source = try? String(contentsOf: url, encoding: .utf8) else {
+        guard panel.runModal() == .OK, let picked = panel.url else { return }
+        let root = picked.hasDirectoryPath ? picked : picked.deletingLastPathComponent()
+        let skillURL = picked.hasDirectoryPath ? picked.appendingPathComponent("SKILL.md") : picked
+        guard skillURL.lastPathComponent == "SKILL.md",
+              let (source, refs, ignored) = Self.readSkillPackage(skillURL: skillURL, root: root) else {
             notice.stringValue = L10n.t(.agentInvalid)
             return
         }
-        guard confirm(.agentImport, String(source.prefix(500))) else { return }
-        load("import", ["source": source])
+        var preview = String(source.prefix(500))
+        if !refs.isEmpty {
+            preview += "\n\n" + refs.compactMap { $0["path"] }.joined(separator: "\n")
+        }
+        if !ignored.isEmpty {
+            preview += "\n\n" + L10n.t(.agentImportIgnoredFmt, ignored.joined(separator: "/"))
+        }
+        guard confirm(.agentImport, preview) else { return }
+        var request: [String: Any] = ["source": source]
+        if !refs.isEmpty { request["references"] = refs }
+        load("import", request)
+    }
+
+    private static func readSkillPackage(skillURL: URL, root: URL) -> (String, [[String: String]], [String])? {
+        let fm = FileManager.default
+        guard let meta = try? skillURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              meta.isRegularFile == true, meta.isSymbolicLink != true, (meta.fileSize ?? Int.max) <= 32 * 1024,
+              let data = try? Data(contentsOf: skillURL), data.count <= 32 * 1024,
+              let source = String(data: data, encoding: .utf8), !source.contains("\0") else { return nil }
+        var refs: [[String: String]] = []
+        let refsURL = root.appendingPathComponent("references", isDirectory: true)
+        if fm.fileExists(atPath: refsURL.path) {
+            guard let refsMeta = try? refsURL.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                  refsMeta.isDirectory == true, refsMeta.isSymbolicLink != true,
+                  let enumerator = fm.enumerator(at: refsURL, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey, .fileSizeKey], options: [.skipsHiddenFiles]) else { return nil }
+            for case let url as URL in enumerator {
+                guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey, .fileSizeKey]) else { return nil }
+                if values.isDirectory == true { continue }
+                guard values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
+                let ext = url.pathExtension.lowercased()
+                guard ext == "md" || ext == "txt", refs.count < 8, (values.fileSize ?? Int.max) <= 16 * 1024,
+                      let data = try? Data(contentsOf: url), data.count <= 16 * 1024,
+                      let text = String(data: data, encoding: .utf8),
+                      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                let full = url.standardizedFileURL.path
+                let prefix = refsURL.standardizedFileURL.path + "/"
+                guard full.hasPrefix(prefix) else { return nil }
+                refs.append(["path": "references/" + String(full.dropFirst(prefix.count)), "text": text])
+            }
+            refs.sort { ($0["path"] ?? "") < ($1["path"] ?? "") }
+        }
+        var ignored: [String] = []
+        for name in ["scripts", "assets"] where fm.fileExists(atPath: root.appendingPathComponent(name).path) {
+            ignored.append(name)
+        }
+        return (source, refs, ignored)
     }
 
     @objc private func simulate() {

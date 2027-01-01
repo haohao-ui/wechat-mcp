@@ -85,26 +85,27 @@
 
 **入口。** 全局「技能」负责导入、定义、版本、依赖、影响范围和紧急停用。「我的智能体 → 技能」只负责选择技能、设置触发条件、选择连接实例、调试和发布。常用技能优先显示一句用途与账号，详细规则点开查看。
 
-建议支持内置、插件附带和本地目录三种来源。本地格式参考 [Agent Skills 规范](https://agentskills.io/specification)，首版仅导入纯文本指令与声明过的静态资料。`metadata` 下的 `wbot-*` 为本方案扩展，值均为字符串。权限仍以受信任的工具登记和管理员授权为准。
+支持内置、插件附带和本地目录三种来源。本地格式遵循 [Agent Skills 规范](https://agentskills.io/specification)：`SKILL.md` 可带 `references/` 下的 `.md`/`.txt` 静态资料，`scripts/` 与 `assets/` 当前不执行并在导入时提示忽略。`metadata` 下的 `wbot-*` 为本方案扩展，值均为字符串；`allowed-tools` 仅保存为说明，权限仍以受信任的工具登记和管理员授权为准。详见 [通用技能规范](../../wbot-agent-skills.md)。
 
 ```markdown
 ---
-name: track-shipment
-description: 已验证的客户在私聊中询问包裹进度或送达日期时使用。
+name: invoice-help
+description: 回答发票申请与开票流程问题，并依据 references 中的流程说明给出办理入口。
+license: MIT
+compatibility: Wbot >= 1.0
 metadata:
-  wbot-version: "2.1.0"
-  wbot-requires: "shipping/shipments.read"
-  wbot-chat-kinds: "private"
+  wbot-version: "1.0.0"
+  wbot-triggers: "发票,开票,invoice"
+  owner: support
 ---
 
-1. 要求可信订单引用。缺少归属验证时，提示在店铺完成验证。
-2. 调用物流查询，只使用返回的最新节点、更新时间和预计日期。
-3. 日期为空时只说明当前进度。查询失败时不编造物流记录。
+仅依据 `references/invoice-flow.md` 说明申请发票的入口、办理条件和流程。
+若缺少对应条款，说明需要人工核实。不要声称已经开票或已提交申请。
 ```
 
 | 步骤 | 产品行为 | 工程约束 |
 |---|---|---|
-| 导入 | 预览名称、来源、版本、依赖和冲突 | 校验 UTF-8、目录名、元数据、大小、路径边界和哈希，拒绝符号链接、脚本和重复 ID 覆盖 |
+| 导入 | 预览名称、来源、版本、触发词、引用数量和被忽略的 scripts/assets | 校验 UTF-8、目录名、元数据、大小、路径边界和哈希，拒绝符号链接与路径穿越，忽略 scripts/assets，拒绝重复 ID 覆盖 |
 | 编辑 | 设置适用对象、触发意图、反例、优先级及缺失信息处理 | 官方包只读，修改时复制为自有技能，保留上游版本 |
 | 匹配 | 先按会话、开关、权限过滤，再做意图选择 | 先送名称和描述，命中后加载正文。依赖缺失的明确业务意图进入降级，不能交给普通问答编结果 |
 | 试运行 | 正例、反例、权限不足、缺参数、工具超时 | 断言选中技能、允许操作、禁止字段及预期动作，不依赖逐字回复 |

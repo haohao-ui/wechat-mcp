@@ -132,7 +132,26 @@ pub fn dump_frame_impl(
 
 pub const ROW_NOT_VISIBLE: &str = "session_row_not_unique_or_missing";
 pub const ACTION_INTERRUPTED: &[&str] = &["user_input_detected", "target_not_reached"];
+/// Recoverable row-location / visual errors retried at the worker-call level. Absence is
+/// deliberately not here: only a confirmed [session_row_absent] may trigger exact-name search.
+pub const OPEN_SESSION_RETRYABLE: &[&str] = &[
+    "wechat_row_not_topmost",
+    "session_row_not_unique_or_missing",
+    "title_not_verified_after_click",
+    "target_not_reached",
+];
+pub const OPEN_SESSION_MAX_ATTEMPTS: usize = 3;
 pub const MAX_EXTRACTED: usize = 24000;
+
+pub fn open_session_retryable(error: &str) -> bool {
+    OPEN_SESSION_RETRYABLE
+        .iter()
+        .any(|code| error.contains(code))
+}
+
+pub fn session_row_absent(error: &str) -> bool {
+    error.contains("session_row_absent")
+}
 
 pub fn action_interrupted(error: &str) -> bool {
     // The MCP navigator wraps native click failures differently from the worker.
@@ -396,7 +415,7 @@ impl WorkerClient {
                     }
                     Err(err) => {
                         let err_str = err.to_string();
-                        if must_wait(&err_str) {
+                        if must_wait(&err_str) || open_session_retryable(&err_str) {
                             return Err(err);
                         }
                         self.close_transport().await;
@@ -405,7 +424,7 @@ impl WorkerClient {
             }
             Err(err) => {
                 let err_str = err.to_string();
-                if must_wait(&err_str) {
+                if must_wait(&err_str) || open_session_retryable(&err_str) {
                     return Err(err);
                 }
                 self.close_transport().await;
@@ -437,7 +456,7 @@ impl WorkerClient {
                         }
                         Err(err) => {
                             let err_str = err.to_string();
-                            if must_wait(&err_str) {
+                            if must_wait(&err_str) || open_session_retryable(&err_str) {
                                 return Err(err);
                             }
                             tracing::warn!("quiet_relaunch_failed: {}", err_str);
@@ -447,7 +466,7 @@ impl WorkerClient {
                 }
                 Err(err) => {
                     let err_str = err.to_string();
-                    if must_wait(&err_str) {
+                    if must_wait(&err_str) || open_session_retryable(&err_str) {
                         return Err(err);
                     }
                     tracing::warn!("quiet_relaunch_failed: {}", err_str);
@@ -689,41 +708,77 @@ impl WorkerClient {
         self.call("calibrate", json!({})).await
     }
 
+    /// Calls the worker's row-click operation with bounded call-level retries for recoverable
+    /// location/visual errors. Only a confirmed [session_row_absent] may fall back to exact-name
+    /// navigation; after navigation the title/target must be verified again before success.
     pub async fn open_session(&mut self, target: &str, target_names: &[String]) -> Result<Value> {
-        let result = self
-            .call(
-                "open_session",
-                json!({"target": target, "target_names": target_names}),
-            )
-            .await;
-        // Only a confirmed absence permits navigation. An ambiguous row,
-        // user interruption or layout failure must never trigger a search.
-        if result
-            .as_ref()
-            .is_err_and(|e| e.to_string().contains("invalid(\"session_row_absent\")"))
-        {
-            if self.navigator.is_some() && !self.stop_requested() {
-                let missing = || anyhow::anyhow!("invalid(\"session_row_not_unique_or_missing\")");
-                self.navigate(target_names).await.map_err(|_| missing())?;
-                return self
-                    .call(
-                        "open_session",
-                        json!({"target":target,"target_names":target_names}),
-                    )
-                    .await
-                    .map_err(|e| {
-                        if e.to_string().contains("session_row_absent") {
-                            missing()
-                        } else {
-                            e
-                        }
-                    });
-            }
-            bail!("invalid(\"session_row_not_unique_or_missing\")");
+        let result = self.open_session_with_retries(target, target_names).await;
+        let err = match result {
+            Ok(val) => return Ok(val),
+            Err(err) => err,
+        };
+        if !session_row_absent(&err.to_string()) {
+            return Err(err);
         }
-        result
+        let missing = || anyhow::anyhow!("invalid(\"session_row_not_unique_or_missing\")");
+        if self.navigator.is_some() && !self.stop_requested() {
+            self.navigate(target_names).await.map_err(|_| missing())?;
+            match self.open_session_with_retries(target, target_names).await {
+                Ok(val) => {
+                    // The worker only reports opened=true after it verified the exact title.
+                    if val.get("opened").and_then(Value::as_bool) != Some(true) {
+                        bail!("invalid(\"title_not_verified_after_click\")");
+                    }
+                    Ok(val)
+                }
+                Err(after) => {
+                    let msg = after.to_string();
+                    if session_row_absent(&msg) || msg.contains(ROW_NOT_VISIBLE) {
+                        Err(missing().into())
+                    } else {
+                        Err(after)
+                    }
+                }
+            }
+        } else {
+            Err(missing().into())
+        }
     }
 
+    async fn open_session_with_retries(
+        &mut self,
+        target: &str,
+        target_names: &[String],
+    ) -> Result<Value> {
+        let mut last_error: Option<anyhow::Error> = None;
+        for attempt in 0..OPEN_SESSION_MAX_ATTEMPTS {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(150 * attempt as u64)).await;
+            }
+            match self
+                .call(
+                    "open_session",
+                    json!({"target": target, "target_names": target_names}),
+                )
+                .await
+            {
+                Ok(val) => return Ok(val),
+                Err(err) => {
+                    let msg = err.to_string();
+                    if !open_session_retryable(&msg) || attempt + 1 == OPEN_SESSION_MAX_ATTEMPTS {
+                        return Err(err);
+                    }
+                    last_error = Some(err);
+                }
+            }
+        }
+        Err(last_error.unwrap_or_else(|| anyhow::anyhow!("invalid(\"target_not_reached\")")))
+    }
+
+    /// Switches the worker to `recipient`. State (recipient/names/group/directory) is only
+    /// updated after the switch is confirmed: either the row click was verified or the
+    /// exact-name fallback (inside [open_session]) verified the title. A failed switch leaves
+    /// the previous target intact and returns the error for the coordinator to wait/retry.
     pub async fn retarget(
         &mut self,
         recipient: &str,
@@ -732,6 +787,8 @@ impl WorkerClient {
         group: bool,
     ) -> Result<()> {
         let target_names = names.unwrap_or_else(|| vec![recipient.to_string()]);
+        let previous_names = self.names.clone();
+        let previous_group = self.group;
         self.names = target_names.clone();
         self.group = group;
 
@@ -739,23 +796,22 @@ impl WorkerClient {
         match switch_res {
             Ok(val) => {
                 self.last_switch = Some(val);
+                self.recipient = recipient.to_string();
+                self.directory = directory.as_ref().to_path_buf();
+                self.frame().await?;
+                Ok(())
             }
             Err(err) => {
+                self.names = previous_names;
+                self.group = previous_group;
                 let err_str = err.to_string();
-                if must_wait(&err_str) {
-                    return Err(err);
-                }
                 self.last_switch = Some(json!({
                     "opened": false,
                     "fallback": err_str.chars().take(200).collect::<String>()
                 }));
-                self.navigate(&self.names).await?;
+                Err(err)
             }
         }
-        self.recipient = recipient.to_string();
-        self.directory = directory.as_ref().to_path_buf();
-        self.frame().await?;
-        Ok(())
     }
 
     pub async fn download(&mut self, media_id: &str, _kind: &str) -> Result<PathBuf> {
@@ -1390,16 +1446,37 @@ impl CoordinatorCapture for WorkerClient {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
         let names_vec = names.to_vec();
         Box::pin(async move {
+            // start() needs the target before connecting, so stage it and restore everything
+            // if the start or switch is not confirmed.
+            let saved_recipient = self.recipient.clone();
+            let saved_names = self.names.clone();
+            let saved_group = self.group;
+            let saved_directory = self.directory.clone();
             self.recipient = recipient.to_string();
             self.names = names_vec.clone();
             self.group = group;
             self.directory = directory.to_path_buf();
             if !self.is_connected() {
-                self.start().await?;
+                if let Err(err) = self.start().await {
+                    self.recipient = saved_recipient;
+                    self.names = saved_names;
+                    self.group = saved_group;
+                    self.directory = saved_directory;
+                    return Err(err);
+                }
                 return Ok(());
             }
-            self.retarget(recipient, directory, Some(names_vec), group)
+            if let Err(err) = self
+                .retarget(recipient, directory, Some(names_vec), group)
                 .await
+            {
+                self.recipient = saved_recipient;
+                self.names = saved_names;
+                self.group = saved_group;
+                self.directory = saved_directory;
+                return Err(err);
+            }
+            Ok(())
         })
     }
 
@@ -1691,10 +1768,13 @@ mod tests {
     async fn test_missing_row_waits_without_search() {
         let temp = TestDir::new();
         let sock = temp.path().join("worker.sock");
-        let _server = MockWorkerServer::spawn(sock.clone(), |req| {
+        let open_calls = Arc::new(AtomicUsize::new(0));
+        let calls = open_calls.clone();
+        let _server = MockWorkerServer::spawn(sock.clone(), move |req| {
             let id = req["id"].as_u64().unwrap_or(1);
             let op = req["operation"].as_str().unwrap_or("");
             if op == "open_session" {
+                calls.fetch_add(1, Ordering::SeqCst);
                 json!({
                     "id": id,
                     "protocol_version": 1,
@@ -1731,6 +1811,11 @@ mod tests {
                 .contains("session_row_not_unique_or_missing")
         );
         assert_eq!(nav.calls.lock().await.len(), 0);
+        assert_eq!(
+            open_calls.load(Ordering::SeqCst),
+            OPEN_SESSION_MAX_ATTEMPTS,
+            "a recoverable missing/ambiguous row is retried a bounded number of times, never searched"
+        );
     }
 
     // --- test_calibrate.py ---
@@ -2316,6 +2401,7 @@ mod tests {
             .unwrap_err();
         assert!(err.to_string().contains("layout_missing"));
         assert_eq!(nav.calls.lock().await.len(), 0);
+        assert_eq!(client.recipient, "a");
     }
 
     #[tokio::test]
@@ -2505,7 +2591,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_native_retarget_falls_back_when_click_is_refused() {
+    async fn test_native_retarget_fails_without_false_success_when_click_is_refused() {
         let temp = TestDir::new();
         let sock = temp.path().join("worker.sock");
         let _server = MockWorkerServer::spawn(sock.clone(), |req| {
@@ -2526,13 +2612,26 @@ mod tests {
 
         let nav = Arc::new(MockNavigator::new());
         let mut client = setup_test_client(&temp, sock, Some(nav.clone()));
+        let old_dir = client.directory.clone();
         client.connect(5).await.unwrap();
 
         let new_dir = temp.path().join("b");
-        client.retarget("b", &new_dir, None, false).await.unwrap();
-        assert_eq!(client.recipient, "b");
-        let calls = nav.calls.lock().await;
-        assert_eq!(*calls, vec![Some("b".to_string())]);
+        let err = client
+            .retarget("b", &new_dir, None, false)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("wechat_row_not_topmost"), "{err}");
+        assert_eq!(
+            nav.calls.lock().await.len(),
+            0,
+            "only a confirmed absent row may trigger exact-name search"
+        );
+        assert_eq!(
+            client.recipient, "a",
+            "a failed switch must not update the current recipient"
+        );
+        assert_eq!(client.directory, old_dir);
+        assert_eq!(client.names, vec!["a".to_string()]);
         assert_eq!(client.last_switch.as_ref().unwrap()["opened"], false);
     }
 
@@ -2540,16 +2639,22 @@ mod tests {
     async fn test_fallback_navigation_tries_alias_names() {
         let temp = TestDir::new();
         let sock = temp.path().join("worker.sock");
-        let _server = MockWorkerServer::spawn(sock.clone(), |req| {
+        let open_calls = Arc::new(AtomicUsize::new(0));
+        let calls = open_calls.clone();
+        let _server = MockWorkerServer::spawn(sock.clone(), move |req| {
             let id = req["id"].as_u64().unwrap_or(1);
             let op = req["operation"].as_str().unwrap_or("");
             if op == "open_session" {
-                json!({
-                    "id": id,
-                    "protocol_version": 1,
-                    "ok": false,
-                    "error": "wechat_row_not_topmost"
-                })
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    json!({
+                        "id": id,
+                        "protocol_version": 1,
+                        "ok": false,
+                        "error": "invalid(\"session_row_absent\")"
+                    })
+                } else {
+                    json!({"id": id, "protocol_version": 1, "ok": true, "result": {"opened": true, "clicked": false}})
+                }
             } else {
                 json!({"id": id, "protocol_version": 1, "ok": true, "result": {"bubbles": []}})
             }
@@ -2567,6 +2672,130 @@ mod tests {
             .unwrap();
         let calls = nav.calls.lock().await;
         assert_eq!(*calls, vec![Some("🍓a".to_string()), Some("a".to_string())]);
+    }
+
+    #[tokio::test]
+    async fn test_open_session_retries_recoverable_location_errors() {
+        for code in OPEN_SESSION_RETRYABLE {
+            let temp = TestDir::new();
+            let sock = temp.path().join("worker.sock");
+            let open_calls = Arc::new(AtomicUsize::new(0));
+            let calls = open_calls.clone();
+            let code = code.to_string();
+            let code_in_server = code.clone();
+            let _server = MockWorkerServer::spawn(sock.clone(), move |req| {
+                let id = req["id"].as_u64().unwrap_or(1);
+                if req["operation"] == "open_session" {
+                    if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                        return json!({
+                            "id": id,
+                            "protocol_version": 1,
+                            "ok": false,
+                            "error": format!("invalid(\"{code_in_server}\")")
+                        });
+                    }
+                }
+                json!({"id": id, "protocol_version": 1, "ok": true, "result": {"opened": true, "clicked": true}})
+            })
+            .await;
+
+            let nav = Arc::new(MockNavigator::new());
+            let mut client = setup_test_client(&temp, sock, Some(nav.clone()));
+            client.connect(5).await.unwrap();
+            let val = client.open_session("b", &["b".into()]).await.unwrap();
+            assert_eq!(val["opened"], true, "code {code}");
+            assert_eq!(
+                open_calls.load(Ordering::SeqCst),
+                2,
+                "code {code} must be retried"
+            );
+            assert_eq!(
+                nav.calls.lock().await.len(),
+                0,
+                "code {code} must not search"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_open_session_exhausted_retry_returns_error_without_search() {
+        let temp = TestDir::new();
+        let sock = temp.path().join("worker.sock");
+        let open_calls = Arc::new(AtomicUsize::new(0));
+        let calls = open_calls.clone();
+        let _server = MockWorkerServer::spawn(sock.clone(), move |req| {
+            let id = req["id"].as_u64().unwrap_or(1);
+            if req["operation"] == "open_session" {
+                calls.fetch_add(1, Ordering::SeqCst);
+                return json!({
+                    "id": id,
+                    "protocol_version": 1,
+                    "ok": false,
+                    "error": "invalid(\"title_not_verified_after_click\")"
+                });
+            }
+            json!({"id": id, "protocol_version": 1, "ok": true, "result": {}})
+        })
+        .await;
+
+        let nav = Arc::new(MockNavigator::new());
+        let mut client = setup_test_client(&temp, sock, Some(nav.clone()));
+        client.connect(5).await.unwrap();
+        let err = client.open_session("b", &["b".into()]).await.unwrap_err();
+        assert!(err.to_string().contains("title_not_verified_after_click"));
+        assert_eq!(
+            open_calls.load(Ordering::SeqCst),
+            OPEN_SESSION_MAX_ATTEMPTS,
+            "retries are bounded"
+        );
+        assert_eq!(nav.calls.lock().await.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn test_absent_fallback_requires_verified_title() {
+        let temp = TestDir::new();
+        let sock = temp.path().join("worker.sock");
+        let open_calls = Arc::new(AtomicUsize::new(0));
+        let calls = open_calls.clone();
+        let _server = MockWorkerServer::spawn(sock.clone(), move |req| {
+            let id = req["id"].as_u64().unwrap_or(1);
+            let op = req["operation"].as_str().unwrap_or("");
+            if op == "open_session" {
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return json!({
+                        "id": id,
+                        "protocol_version": 1,
+                        "ok": false,
+                        "error": "invalid(\"session_row_absent\")"
+                    });
+                }
+                // Search ran but the title/target is still not verified.
+                return json!({"id": id, "protocol_version": 1, "ok": true, "result": {"opened": false}});
+            }
+            json!({"id": id, "protocol_version": 1, "ok": true, "result": {"bubbles": []}})
+        })
+        .await;
+
+        let nav = Arc::new(MockNavigator::new());
+        let mut client = setup_test_client(&temp, sock, Some(nav.clone()));
+        let old_dir = client.directory.clone();
+        client.connect(5).await.unwrap();
+        let new_dir = temp.path().join("b");
+        let err = client
+            .retarget("b", &new_dir, Some(vec!["b".to_string()]), false)
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("title_not_verified_after_click"),
+            "{err}"
+        );
+        assert_eq!(*nav.calls.lock().await, vec![Some("b".to_string())]);
+        assert_eq!(
+            client.recipient, "a",
+            "an unverified search fallback is not a successful retarget"
+        );
+        assert_eq!(client.directory, old_dir);
+        assert_eq!(client.last_switch.as_ref().unwrap()["opened"], false);
     }
 
     #[tokio::test]
@@ -2665,6 +2894,19 @@ mod tests {
         assert!(must_wait("session_row_not_unique_or_missing"));
         assert!(!must_wait("wechat_row_not_topmost"));
         assert!(!must_wait("unsupported_operation"));
+        for code in [
+            "wechat_row_not_topmost",
+            "session_row_not_unique_or_missing",
+            "title_not_verified_after_click",
+            "target_not_reached",
+        ] {
+            assert!(
+                open_session_retryable(&format!("invalid(\"{code}\")")),
+                "{code}"
+            );
+        }
+        assert!(!open_session_retryable("invalid(\"session_row_absent\")"));
+        assert!(!open_session_retryable("invalid(\"layout_missing\")"));
     }
 
     #[test]

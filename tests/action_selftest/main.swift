@@ -142,7 +142,16 @@ func execScenario(_ name: String, _ seed: UInt64) -> [String:Any] {
     do {
         switch name {
         case "moved_row":
+            // Safety gate failure: no mouse-down may be posted.
             try actions.click(rect) { _ in throw ActionError.targetNotReached }
+        case "before_press_ocr_changed":
+            // OCR text changing before the press must not cancel the click; beforePress only
+            // carries the window-safety gate, so a passing gate still presses.
+            var ocr = "before"
+            try actions.click(rect) { point in
+                ocr = "changed"
+                precondition(rect.contains(point))
+            }
         case "scroll": try actions.scroll(in:rect, lines:10, ticks:3)
         case "right_click": let p = try actions.rightClick(rect); pressed = [Double(p.x), Double(p.y)]
         case "within":

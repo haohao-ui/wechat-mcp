@@ -5,16 +5,35 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(super) fn skills() -> [Skill; 3] {
     [
-        Skill::builtin("calculator", "calc", &["计算", "算一下", "算一算", "计算器"]),
+        Skill::builtin(
+            "calculator",
+            "calc",
+            &["计算", "算一下", "算一算", "计算器"],
+        ),
         Skill::builtin(
             "datetime",
             "datetime",
-            &["今天几号", "今天日期", "现在几点", "现在时间", "今天星期几", "星期几", "当前时间"],
+            &[
+                "今天几号",
+                "今天日期",
+                "现在几点",
+                "现在时间",
+                "今天星期几",
+                "星期几",
+                "当前时间",
+            ],
         ),
         Skill::builtin(
             "human-handoff",
             "handoff",
-            &["转人工", "人工客服", "人工服务", "找人工", "联系人工", "投诉"],
+            &[
+                "转人工",
+                "人工客服",
+                "人工服务",
+                "找人工",
+                "联系人工",
+                "投诉",
+            ],
         ),
     ]
 }
@@ -151,7 +170,7 @@ impl Parser {
                 let raw: String = self.chars[start..self.pos].iter().collect();
                 require(
                     dots <= 1 && raw.chars().any(|c| c.is_ascii_digit()),
-                    "invalid_expression"
+                    "invalid_expression",
                 )?;
                 raw.parse::<f64>().map_err(|_| Error("invalid_expression"))
             }
@@ -161,9 +180,15 @@ impl Parser {
 }
 
 fn eval(expr: &str) -> Result<f64> {
-    require(!expr.is_empty() && expr.chars().count() <= 120, "invalid_expression")?;
+    require(
+        !expr.is_empty() && expr.chars().count() <= 120,
+        "invalid_expression",
+    )?;
     require(!expr.contains(['\r', '\n']), "invalid_expression")?;
-    let mut parser = Parser { chars: expr.chars().collect(), pos: 0 };
+    let mut parser = Parser {
+        chars: expr.chars().collect(),
+        pos: 0,
+    };
     let value = parser.expr()?;
     require(parser.peek().is_none(), "invalid_expression")?;
     require(value.is_finite(), "invalid_expression")?;
@@ -244,7 +269,10 @@ mod tests {
         assert_eq!(format_number(eval("13.8*100-12.47*100").unwrap()), "133");
         assert_eq!(format_number(eval("(1+2)*3").unwrap()), "9");
         assert_eq!(format_number(eval("100*15%").unwrap()), "15");
-        assert_eq!(format_number(eval(&normalize("12.47×500")).unwrap()), "6235");
+        assert_eq!(
+            format_number(eval(&normalize("12.47×500")).unwrap()),
+            "6235"
+        );
         assert_eq!(format_number(eval("-2+1.5").unwrap()), "-0.5");
         assert!(eval("1/0").is_err());
         assert!(eval("__import__('os')").is_err());

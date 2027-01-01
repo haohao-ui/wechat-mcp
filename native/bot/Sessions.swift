@@ -118,97 +118,406 @@ func verifiedRow(_ rows: [SessionRow], accepted: Set<String>, original: SessionR
         && abs(row.x-original.x) <= 3 && abs(row.y-original.y) <= 3
 }
 
-func rowHitBox(_ row: SessionRow, in list: CGRect) throws -> CGRect {
-    let center = CGPoint(x: list.minX + row.x, y: list.minY + row.y)
+/// Whole-row hit band: covers the avatar/name area of one session row, not a few points
+/// around the OCR text. A press anywhere in the band selects the same row, so OCR jitter
+/// of the name cannot move the target out from under the pointer.
+func rowHitBox(_ row: SessionRow, in list: CGRect, rowHeight: Double = 64) throws -> CGRect {
+    // The OCR name must still sit in the name column (not the avatar or the time on the right).
     guard row.x >= list.width * 0.18, row.x <= list.width * 0.75,
-          list.insetBy(dx: 4, dy: 6).contains(center) else {
+          list.width >= 160, list.height >= 48 else {
         throw Failure.invalid("session_row_out_of_bounds")
     }
-    return CGRect(x: center.x-2, y: center.y-2, width: 4, height: 4)
+    let centerY = list.minY + row.y
+    let wanted = max(44.0, min(rowHeight - 4.0, 60.0))
+    var minY = centerY - wanted / 2
+    var maxY = centerY + wanted / 2
+    minY = max(minY, list.minY + 2)
+    maxY = min(maxY, list.maxY - 2)
+    if maxY - minY < 40 {
+        if minY > list.minY + 2 {
+            minY = max(list.minY + 2, maxY - 40)
+        } else {
+            maxY = min(list.maxY - 2, minY + 40)
+        }
+    }
+    let minX = list.minX + 4
+    let maxX = list.maxX - 10
+    guard maxX - minX >= 100, maxY - minY >= 36 else {
+        throw Failure.invalid("session_row_out_of_bounds")
+    }
+    return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
 }
 
-/// Opens an allowlisted chat by clicking its session-list row, then verifies the exact title.
-/// Any doubt throws, and the caller falls back to the slower MCP navigation.
-func openSessionRow(_ targets: [String], probe: SessionProbe, capture: () throws -> ([String:Any], CGImage)) throws -> [String:Any] {
-    let accepted = Set(targets.map(cleanTitle))
-    func isTarget(_ titles: [String]) -> Bool { titles.count == 1 && titleMatches(titles[0], accepted) }
-    let began = ProcessInfo.processInfo.systemUptime
-    guard AXIsProcessTrusted() else { throw Failure.invalid("post_event_not_allowed") }
-    let (window, image) = try capture()
-    if isTarget(try titleNames(image)) { return ["opened":true, "clicked":false, "seconds":0.0] }
-    _ = try probe.probe(image, names:targets)
-    let layout = try currentLayout()
-    let sessionListRect = try layoutRegion(layout, "session_list")
-    let x = window["x"] as! Double, y = window["y"] as! Double
-    var matches = probe.cachedRows.filter { accepted.contains(cleanTitle($0.name)) }
-
-    // A scan down the list left the unread rows offscreen. Recheck the
-    // top, then let the coordinator use exact-name navigation for absent rows.
-    if matches.isEmpty {
-        let rect = sessionListRect.offsetBy(dx:x, dy:y)
-        for _ in 0..<3 {
-            let before = probe.cachedHash
-            try act { try botActions.scroll(in: rect, lines:Int32(layout.scroll.linesPerTick), ticks: 5) }
-            pauseUI(0.2)
-            let (next, shot) = try capture()
-            guard next["window_id"] as? UInt32 == window["window_id"] as? UInt32,
-                  next["x"] as? Double == x, next["y"] as? Double == y else {
-                throw Failure.invalid("target_not_reached")
-            }
-            _ = try probe.probe(shot, names:targets)
-            matches = probe.cachedRows.filter { accepted.contains(cleanTitle($0.name)) }
-            if !matches.isEmpty || before == probe.cachedHash { break }
+private extension Failure {
+    var code: String {
+        switch self {
+        case .invalid(let value): return value
         }
-        if matches.isEmpty { throw Failure.invalid("session_row_absent") }
     }
-    guard matches.count == 1, let row = matches.first else { throw Failure.invalid("session_row_not_unique_or_missing") }
-    let list = sessionListRect.offsetBy(dx:x, dy:y)
-    let target = try rowHitBox(row, in:list)
-    let point = CGPoint(x:target.midX,y:target.midY)
-    // The topmost window under the point must be WeChat's: never click into another app.
+}
+
+/// A window snapshot used while opening a session row. Every capture is converted to one of
+/// these so retries and scans always use the freshly observed window geometry.
+struct SessionWindow {
+    let id: UInt32
+    let pid: Int32
+    let frame: CGRect
+}
+
+typealias SessionSafetyCheck = (CGPoint) throws -> Void
+
+/// Injectable side effects for [openSessionRow]. Production passes the AppKit/CGEvent
+/// implementations; offline tests pass deterministic fakes (no desktop access).
+struct SessionOpenIO {
+    var trusted: () -> Bool = { AXIsProcessTrusted() }
+    var capture: () throws -> ([String:Any], CGImage)
+    var titleNames: (CGImage) throws -> [String] = { try sessionTitleNames($0) }
+    var readRows: (CGImage, [String]) throws -> [SessionRow]
+    var sessionListRect: () throws -> CGRect = { try layoutRegion(try currentLayout(), "session_list") }
+    var rowHeight: () -> Double = { (try? currentLayout().sessionRow.height) ?? 64 }
+    var scrollLinesPerTick: () -> Int32 = { Int32((try? currentLayout().scroll.linesPerTick) ?? 10) }
+    var topWindowAt: (CGPoint) -> [String:Any]? = { topWindowInfo(at: $0) }
+    var windowFrame: (UInt32) -> CGRect? = { windowFrameFor(id: $0) }
+    var frontmostPID: () -> Int32? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+    var activate: (Int32) -> Void = { pid in
+        if let app = NSRunningApplication(processIdentifier: pid) { app.activate(options: []) }
+    }
+    var click: (CGRect, CGRect, SessionSafetyCheck) throws -> CGPoint = defaultSessionClick
+    var scroll: (CGRect, Int32, Int) throws -> Void = defaultSessionScroll
+    var sleep: (Double) -> Void = { pauseUI($0) }
+    var now: () -> Double = { ProcessInfo.processInfo.systemUptime }
+}
+
+private func sessionTitleNames(_ full: CGImage) throws -> [String] { try titleNames(full) }
+
+private func topWindowInfo(at point: CGPoint) -> [String:Any]? {
     let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? []
-    let hit = rows.first { entry in
+    return rows.first { entry in
         guard entry[kCGWindowLayer as String] as? Int == 0,
               let bounds = entry[kCGWindowBounds as String] as? [String:Any],
               let rect = CGRect(dictionaryRepresentation:bounds as CFDictionary) else { return false }
         return rect.contains(point)
     }
-    guard let hit = hit, hit[kCGWindowNumber as String] as? UInt32 == window["window_id"] as? UInt32 else {
-        throw Failure.invalid("wechat_row_not_topmost")
+}
+
+private func windowFrameFor(id: UInt32) -> CGRect? {
+    let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? []
+    guard let entry = rows.first(where: { $0[kCGWindowNumber as String] as? UInt32 == id }),
+          let bounds = entry[kCGWindowBounds as String] as? [String:Any],
+          let rect = CGRect(dictionaryRepresentation:bounds as CFDictionary) else { return nil }
+    return rect
+}
+
+private func defaultSessionClick(_ rect: CGRect, _ container: CGRect, _ safety: SessionSafetyCheck) throws -> CGPoint {
+    var point = CGPoint.zero
+    try act { point = try botActions.click(rect, within: container, beforePress: safety) }
+    return point
+}
+
+private func defaultSessionScroll(_ rect: CGRect, _ lines: Int32, _ ticks: Int) throws {
+    try act { try botActions.scroll(in: rect, lines: lines, ticks: ticks) }
+}
+
+private func int32Value(_ value: Any?) -> Int32? {
+    if let number = value as? NSNumber { return number.int32Value }
+    if let value = value as? Int { return Int32(value) }
+    if let value = value as? Int32 { return value }
+    return nil
+}
+
+private func uint32Value(_ value: Any?) -> UInt32? {
+    if let number = value as? NSNumber { return number.uint32Value }
+    if let value = value as? UInt32 { return value }
+    if let value = value as? Int { return UInt32(value) }
+    return nil
+}
+
+private func parseSessionWindow(_ raw: [String:Any]) throws -> SessionWindow {
+    guard let id = uint32Value(raw["window_id"]),
+          let pid = int32Value(raw["pid"]),
+          let x = raw["x"] as? Double, let y = raw["y"] as? Double,
+          let width = raw["width"] as? Double, let height = raw["height"] as? Double,
+          width > 0, height > 0 else {
+        throw Failure.invalid("target_not_reached")
     }
-    if let app = NSRunningApplication(processIdentifier:(hit[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value ?? 0),
-       !app.isActive {
-        app.activate(options:[])
-        Thread.sleep(forTimeInterval:0.15)
+    return SessionWindow(id: id, pid: pid, frame: CGRect(x: x, y: y, width: width, height: height))
+}
+
+private func windowMatches(_ entry: [String:Any], _ window: SessionWindow) -> Bool {
+    guard uint32Value(entry[kCGWindowNumber as String] ?? entry["window_id"]) == window.id else { return false }
+    if let pid = int32Value(entry[kCGWindowOwnerPID as String] ?? entry["pid"]) {
+        return pid == window.pid
     }
-    func sameWindow(_ current: [String:Any]) -> Bool {
-        current["window_id"] as? UInt32 == window["window_id"] as? UInt32 &&
-        current["x"] as? Double == x && current["y"] as? Double == y &&
-        current["width"] as? Double == window["width"] as? Double &&
-        current["height"] as? Double == window["height"] as? Double
-    }
-    try act {
-        try botActions.click(target, within:list) { landing in
-            let (next, shot) = try capture()
-            guard sameWindow(next), target.contains(landing) else { throw Failure.invalid("target_not_reached") }
-            _ = try probe.probe(shot, names:targets)
-            guard verifiedRow(probe.cachedRows, accepted:accepted, original:row) else {
-                throw Failure.invalid("session_row_not_unique_or_missing")
-            }
-            let front = NSWorkspace.shared.frontmostApplication
-            guard front?.processIdentifier == (hit[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value else {
-                throw Failure.invalid("wechat_row_not_topmost")
-            }
+    return true
+}
+
+private func sessionRowsDigest(_ rows: [SessionRow]) -> String {
+    rows.map { "\(cleanTitle($0.name))@\(Int($0.y.rounded()))" }.joined(separator: "|")
+}
+
+private func sessionRowRetryable(_ code: String) -> Bool {
+    code == "wechat_row_not_topmost"
+        || code == "session_row_not_unique_or_missing"
+        || code == "title_not_verified_after_click"
+        || code == "target_not_reached"
+        || code == "screen_not_main"
+        || code.hasPrefix("screen_not_main:")
+}
+
+private func transientTitleCaptureError(_ code: String) -> Bool {
+    code == "wechat_row_not_topmost"
+        || code == "target_not_reached"
+        || code == "screen_not_main"
+        || code.hasPrefix("screen_not_main:")
+        || code == "window_capture_failed"
+        || code == "wechat_not_visible"
+        || code == "vision_timeout"
+        || code == "desktop_busy"
+}
+
+/// Opens an allowlisted chat by clicking its session-list row, then verifies the exact title.
+/// Any doubt throws a specific error code and the coordinator waits/retries; the caller falls
+/// back to the slower exact-name MCP navigation only for a confirmed [session_row_absent].
+func openSessionRow(_ targets: [String], probe: SessionProbe, capture: @escaping () throws -> ([String:Any], CGImage)) throws -> [String:Any] {
+    let io = SessionOpenIO(
+        capture: capture,
+        titleNames: { try titleNames($0) },
+        readRows: { image, names in
+            _ = try probe.probe(image, names: names)
+            return probe.cachedRows
+        },
+        sessionListRect: { try layoutRegion(try currentLayout(), "session_list") },
+        rowHeight: { (try? currentLayout().sessionRow.height) ?? 64 },
+        scrollLinesPerTick: { Int32((try? currentLayout().scroll.linesPerTick) ?? 10) },
+        topWindowAt: { topWindowInfo(at: $0) },
+        windowFrame: { windowFrameFor(id: $0) },
+        frontmostPID: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+        activate: { pid in
+            if let app = NSRunningApplication(processIdentifier: pid) { app.activate(options: []) }
+        },
+        click: { rect, container, safety in try defaultSessionClick(rect, container, safety) },
+        scroll: { rect, lines, ticks in try defaultSessionScroll(rect, lines, ticks) },
+        sleep: { pauseUI($0) },
+        now: { ProcessInfo.processInfo.systemUptime }
+    )
+    return try openSessionRow(targets, io: io)
+}
+
+private let sessionOpenMaxAttempts = 3
+private let sessionOpenBackoffStep = 0.2
+private let sessionTitleVerifySeconds = 4.0
+private let sessionMaxUpScrollSteps = 10
+private let sessionMaxDownScrollSteps = 12
+private let sessionScrollSettleSeconds = 0.2
+private let sessionScrollTicks = 5
+
+/// Testable core of [openSessionRow]. Up to three attempts with a short backoff for safety
+/// failures, row-uniqueness jitter and an unverified title. Each attempt re-captures the
+/// screen and recomputes the window and row geometry; old coordinates are never reused.
+func openSessionRow(_ targets: [String], io: SessionOpenIO) throws -> [String:Any] {
+    let accepted = Set(targets.map(cleanTitle))
+    func isTarget(_ titles: [String]) -> Bool { titles.count == 1 && titleMatches(titles[0], accepted) }
+    let began = io.now()
+    guard io.trusted() else { throw Failure.invalid("post_event_not_allowed") }
+    var lastError: Failure?
+    for attempt in 0..<sessionOpenMaxAttempts {
+        if attempt > 0 { io.sleep(sessionOpenBackoffStep * Double(attempt)) }
+        do {
+            return try openSessionAttempt(targets, accepted: accepted, isTarget: isTarget, io: io, began: began)
+        } catch let failure as Failure {
+            guard sessionRowRetryable(failure.code) else { throw failure }
+            lastError = failure
         }
     }
-    let deadline = ProcessInfo.processInfo.systemUptime + 2.5
-    while ProcessInfo.processInfo.systemUptime < deadline {
-        Thread.sleep(forTimeInterval:0.15)
-        let (last, after) = try capture()
-        guard sameWindow(last) else { throw Failure.invalid("target_not_reached") }
-        if isTarget(try titleNames(after)) {
-            return ["opened":true, "clicked":true, "seconds":ProcessInfo.processInfo.systemUptime - began]
+    throw lastError ?? Failure.invalid("target_not_reached")
+}
+
+private struct LocatedSessionRow {
+    let row: SessionRow
+    let window: SessionWindow
+    let list: CGRect
+}
+
+private func listRect(for window: SessionWindow, io: SessionOpenIO) throws -> CGRect {
+    try io.sessionListRect().offsetBy(dx: window.frame.minX, dy: window.frame.minY)
+}
+
+private func openSessionAttempt(_ targets: [String], accepted: Set<String>,
+                                isTarget: ([String]) -> Bool, io: SessionOpenIO, began: Double) throws -> [String:Any] {
+    let (firstRaw, firstImage) = try io.capture()
+    let firstWindow = try parseSessionWindow(firstRaw)
+    if isTarget(try io.titleNames(firstImage)) {
+        return ["opened":true, "clicked":false, "seconds": io.now() - began]
+    }
+    let located = try locateSessionRow(targets, accepted: accepted, window: firstWindow, image: firstImage, io: io)
+    let target = try rowHitBox(located.row, in: located.list, rowHeight: io.rowHeight())
+    let point = CGPoint(x: target.midX, y: target.midY)
+    try verifyCurrentWindow(located.window, io: io)
+    try activateAndConfirmTopmost(window: located.window, at: point, io: io)
+    _ = try clickRow(target: target, list: located.list, window: located.window, io: io)
+    if try awaitTargetTitle(isTarget, window: located.window, io: io) {
+        return ["opened":true, "clicked":true, "seconds": io.now() - began]
+    }
+    // The press landed inside the target row but the chat did not switch (the list may
+    // have reordered while the pointer moved). Re-measure the fresh screen and, only when
+    // the row is still uniquely present, allow one supplementary press.
+    let relocated: LocatedSessionRow
+    do {
+        relocated = try locateSessionRow(targets, accepted: accepted, io: io)
+    } catch let failure as Failure {
+        if failure.code == "session_row_absent" {
+            throw Failure.invalid("title_not_verified_after_click")
         }
+        throw failure
+    }
+    let target2 = try rowHitBox(relocated.row, in: relocated.list, rowHeight: io.rowHeight())
+    let point2 = CGPoint(x: target2.midX, y: target2.midY)
+    try verifyCurrentWindow(relocated.window, io: io)
+    try activateAndConfirmTopmost(window: relocated.window, at: point2, io: io)
+    _ = try clickRow(target: target2, list: relocated.list, window: relocated.window, io: io)
+    if try awaitTargetTitle(isTarget, window: relocated.window, io: io) {
+        return ["opened":true, "clicked":true, "seconds": io.now() - began]
     }
     throw Failure.invalid("title_not_verified_after_click")
+}
+
+private func verifyCurrentWindow(_ window: SessionWindow, io: SessionOpenIO) throws {
+    guard let frame = io.windowFrame(window.id),
+          abs(frame.minX - window.frame.minX) <= 1, abs(frame.minY - window.frame.minY) <= 1,
+          abs(frame.width - window.frame.width) <= 1, abs(frame.height - window.frame.height) <= 1 else {
+        throw Failure.invalid("target_not_reached")
+    }
+}
+
+private func activateAndConfirmTopmost(window: SessionWindow, at point: CGPoint, io: SessionOpenIO) throws {
+    for attempt in 0..<3 {
+        if io.frontmostPID() == window.pid,
+           let top = io.topWindowAt(point), windowMatches(top, window) {
+            return
+        }
+        if attempt == 0 { io.activate(window.pid) }
+        io.sleep(0.1)
+    }
+    if io.frontmostPID() == window.pid,
+       let top = io.topWindowAt(point), windowMatches(top, window) {
+        return
+    }
+    throw Failure.invalid("wechat_row_not_topmost")
+}
+
+private func clickRow(target: CGRect, list: CGRect, window: SessionWindow, io: SessionOpenIO) throws -> CGPoint {
+    var landing = CGPoint.zero
+    do {
+        landing = try io.click(target, list) { point in
+            // Safety only: no OCR/capture here. Never press when another window/app is in front.
+            guard list.contains(point) else { throw Failure.invalid("target_not_reached") }
+            guard io.frontmostPID() == window.pid else { throw Failure.invalid("wechat_row_not_topmost") }
+            guard let top = io.topWindowAt(point), windowMatches(top, window) else {
+                throw Failure.invalid("wechat_row_not_topmost")
+            }
+            guard let frame = io.windowFrame(window.id),
+                  abs(frame.minX - window.frame.minX) <= 1, abs(frame.minY - window.frame.minY) <= 1,
+                  abs(frame.width - window.frame.width) <= 1, abs(frame.height - window.frame.height) <= 1 else {
+                throw Failure.invalid("target_not_reached")
+            }
+        }
+    } catch let failure as Failure {
+        throw failure
+    } catch let error as ActionError {
+        throw Failure.invalid(error.description)
+    }
+    guard target.contains(landing) else { throw Failure.invalid("target_not_reached") }
+    return landing
+}
+
+private func awaitTargetTitle(_ isTarget: ([String]) -> Bool, window: SessionWindow, io: SessionOpenIO) throws -> Bool {
+    let deadline = io.now() + sessionTitleVerifySeconds
+    while io.now() < deadline {
+        io.sleep(0.15)
+        do {
+            let (raw, after) = try io.capture()
+            let current = try parseSessionWindow(raw)
+            guard current.id == window.id else { throw Failure.invalid("target_not_reached") }
+            if isTarget(try io.titleNames(after)) { return true }
+        } catch let failure as Failure where transientTitleCaptureError(failure.code) {
+            continue
+        }
+    }
+    return false
+}
+
+/// Finds the unique matching row on a fresh capture. When the row is not on the current
+/// screen, scrolls upward a bounded number of steps to the top, then scans downward one
+/// screen at a time. Only a complete bounded scan that still finds nothing reports
+/// [session_row_absent].
+private func locateSessionRow(_ targets: [String], accepted: Set<String>,
+                              window: SessionWindow? = nil, image: CGImage? = nil,
+                              io: SessionOpenIO) throws -> LocatedSessionRow {
+    var currentWindow: SessionWindow
+    var currentImage: CGImage
+    if let window = window, let image = image {
+        currentWindow = window
+        currentImage = image
+    } else {
+        let (raw, shot) = try io.capture()
+        currentWindow = try parseSessionWindow(raw)
+        currentImage = shot
+    }
+    var list = try listRect(for: currentWindow, io: io)
+    var rows = try io.readRows(currentImage, targets)
+    func matching(_ rows: [SessionRow]) -> [SessionRow] {
+        rows.filter { accepted.contains(cleanTitle($0.name)) }
+    }
+    func freshProbe() throws {
+        let (raw, shot) = try io.capture()
+        let next = try parseSessionWindow(raw)
+        guard next.id == currentWindow.id else { throw Failure.invalid("target_not_reached") }
+        currentWindow = next
+        currentImage = shot
+        list = try listRect(for: next, io: io)
+        rows = try io.readRows(shot, targets)
+    }
+    var matches = matching(rows)
+    if matches.count > 1 { throw Failure.invalid("session_row_not_unique_or_missing") }
+    if matches.isEmpty {
+        // Bounded scroll back to the top first (the list may have been left at the bottom).
+        var digest = sessionRowsDigest(rows)
+        for _ in 0..<sessionMaxUpScrollSteps {
+            try prepareForScroll(window: currentWindow, list: list, io: io)
+            try io.scroll(list, io.scrollLinesPerTick(), sessionScrollTicks)
+            io.sleep(sessionScrollSettleSeconds)
+            try freshProbe()
+            let next = sessionRowsDigest(rows)
+            if next == digest { break }
+            digest = next
+        }
+        // Then scan downward screen by screen until the row appears or the bottom is reached.
+        matches = matching(rows)
+        if matches.count > 1 { throw Failure.invalid("session_row_not_unique_or_missing") }
+        var before = sessionRowsDigest(rows)
+        var step = 0
+        while matches.isEmpty && step < sessionMaxDownScrollSteps {
+            step += 1
+            try prepareForScroll(window: currentWindow, list: list, io: io)
+            try io.scroll(list, -io.scrollLinesPerTick(), sessionScrollTicks)
+            io.sleep(sessionScrollSettleSeconds)
+            try freshProbe()
+            matches = matching(rows)
+            if matches.count > 1 { throw Failure.invalid("session_row_not_unique_or_missing") }
+            let after = sessionRowsDigest(rows)
+            if after == before { break }
+            before = after
+        }
+        if matches.isEmpty { throw Failure.invalid("session_row_absent") }
+    }
+    guard matches.count == 1, let row = matches.first else {
+        throw Failure.invalid("session_row_not_unique_or_missing")
+    }
+    return LocatedSessionRow(row: row, window: currentWindow, list: list)
+}
+
+private func prepareForScroll(window: SessionWindow, list: CGRect, io: SessionOpenIO) throws {
+    let center = CGPoint(x: list.midX, y: list.midY)
+    try verifyCurrentWindow(window, io: io)
+    try activateAndConfirmTopmost(window: window, at: center, io: io)
 }

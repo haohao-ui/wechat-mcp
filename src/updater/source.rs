@@ -116,7 +116,7 @@ impl Transport {
         &self,
         filename: &str,
         expected_size: u64,
-        out: &mut File,
+        out: &mut impl Write,
     ) -> Result<()> {
         validate_leaf(filename)?;
         if expected_size == 0 || expected_size > ARTIFACT_LIMIT {
@@ -126,7 +126,6 @@ impl Transport {
         if size != expected_size {
             bail!("artifact_size_mismatch");
         }
-        out.sync_all()?;
         Ok(())
     }
 

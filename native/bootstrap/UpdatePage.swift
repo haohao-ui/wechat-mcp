@@ -59,6 +59,7 @@ public func runUpdatePageCommand(executable: String, arguments: [String], timeou
 public struct UpdateReleaseInfo: Codable, Equatable {
     public let releaseId: String?
     public let sequence: UInt64?
+    public let installedAt: Double?
     public let status: String?
     public let source: String?
     public let coreVersion: String?
@@ -68,6 +69,7 @@ public struct UpdateReleaseInfo: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case releaseId = "release_id"
         case sequence
+        case installedAt = "installed_at"
         case status
         case source
         case coreVersion = "core_version"
@@ -78,6 +80,7 @@ public struct UpdateReleaseInfo: Codable, Equatable {
     public init(
         releaseId: String? = nil,
         sequence: UInt64? = nil,
+        installedAt: Double? = nil,
         status: String? = nil,
         source: String? = nil,
         coreVersion: String? = nil,
@@ -86,6 +89,7 @@ public struct UpdateReleaseInfo: Codable, Equatable {
     ) {
         self.releaseId = releaseId
         self.sequence = sequence
+        self.installedAt = installedAt
         self.status = status
         self.source = source
         self.coreVersion = coreVersion
@@ -97,6 +101,7 @@ public struct UpdateReleaseInfo: Codable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.releaseId = try container.decodeIfPresent(String.self, forKey: .releaseId)
         self.sequence = try container.decodeIfPresent(UInt64.self, forKey: .sequence)
+        self.installedAt = try container.decodeIfPresent(Double.self, forKey: .installedAt)
         self.status = try container.decodeIfPresent(String.self, forKey: .status)
         self.source = try container.decodeIfPresent(String.self, forKey: .source)
         self.coreVersion = try container.decodeIfPresent(String.self, forKey: .coreVersion)
@@ -610,13 +615,15 @@ public enum UpdatePageLogic {
         return try decoder.decode(UpdateCheckResult.self, from: data)
     }
 
-    /// 严格只读阶段：无论如何均不可安装
     public static func canInstall(
         checkResult: UpdateCheckResult?,
         transaction: UpdateTransactionStatus
     ) -> Bool {
-        // 当前阶段未放行真实安装，硬编码返回 false 防止任何非受控写入
-        return false
+        guard let result = checkResult,
+              result.status == .available,
+              result.candidate != nil,
+              result.verification?.publisherVerified == true else { return false }
+        return transaction == .idle || transaction == .committed
     }
 
     public static func recoveryGuide(for transaction: UpdateTransactionInfo) -> String {
@@ -652,8 +659,40 @@ public struct UpdateDownloadReceipt: Decodable, Equatable {
     }
 }
 
+public struct UpdateInstallReceipt: Decodable, Equatable {
+    public let status: String
+    public let releaseId: String
+    public let sequence: UInt64
+    public let installedAt: UInt64?
+    public let transactionId: String?
+    public let restartRequested: Bool?
+    public let restarted: Bool?
+    enum CodingKeys: String, CodingKey {
+        case status, sequence, restarted
+        case releaseId = "release_id"
+        case installedAt = "installed_at"
+        case transactionId = "transaction_id"
+        case restartRequested = "restart_requested"
+    }
+}
+
+public struct UpdateProgressInfo: Decodable, Equatable {
+    public let phase: String
+    public let percent: Int?
+    public let releaseId: String?
+    enum CodingKeys: String, CodingKey {
+        case phase, percent
+        case releaseId = "release_id"
+    }
+    public init(phase: String, percent: Int? = nil, releaseId: String? = nil) {
+        self.phase = phase
+        self.percent = percent
+        self.releaseId = releaseId
+    }
+}
+
 private struct UpdaterCapabilityResponse: Decodable {
-    struct Capabilities: Decodable { let schema: UInt32; let download: Bool }
+    struct Capabilities: Decodable { let schema: UInt32; let download: Bool; let install: Bool? }
     let status: String
     let maintenanceActive: Bool?
     let capabilities: Capabilities?
@@ -663,6 +702,9 @@ private struct UpdaterCapabilityResponse: Decodable {
     }
     var canDownload: Bool {
         capabilities?.schema == 1 && capabilities?.download == true && maintenanceActive == false && ["idle", "committed"].contains(status)
+    }
+    var canInstall: Bool {
+        canDownload && capabilities?.install == true
     }
 }
 
@@ -725,6 +767,19 @@ public final class UpdateClient {
         return (try JSONDecoder().decode(UpdaterCapabilityResponse.self, from: run.output)).canDownload
     }
 
+    public func supportsInstall() throws -> Bool {
+        let run = executor(try updaterPath(), ["status", "--config", configPath], 5)
+        guard run.status == 0 && !run.timedOut else { return false }
+        return (try JSONDecoder().decode(UpdaterCapabilityResponse.self, from: run.output)).canInstall
+    }
+
+    public func fetchProgress() -> UpdateProgressInfo? {
+        guard let executable = try? updaterPath() else { return nil }
+        let run = executor(executable, ["progress", "--config", configPath], 4)
+        guard run.status == 0, !run.timedOut else { return nil }
+        return try? JSONDecoder().decode(UpdateProgressInfo.self, from: run.output)
+    }
+
     public func downloadUpdate(expected: UpdateCheckResult) throws -> UpdateDownloadReceipt {
         guard expected.status == .available, expected.verification?.publisherVerified == true,
               let digest = expected.manifestSha256, digest.count == 64,
@@ -745,6 +800,28 @@ public final class UpdateClient {
             throw UpdateClientError.parseError(L10n.t(.uiUpdate154))
         }
         return receipt
+    }
+
+    public func installUpdate(expected: UpdateCheckResult, receipt: UpdateDownloadReceipt) throws -> UpdateInstallReceipt {
+        guard expected.status == .available, expected.verification?.publisherVerified == true,
+              let candidate = expected.candidate,
+              receipt.status == "downloaded",
+              receipt.releaseId == candidate.releaseId, receipt.sequence == candidate.sequence,
+              try supportsInstall() else {
+            throw UpdateClientError.parseError(L10n.t(.updateSimpleNotSupported))
+        }
+        let run = executor(try updaterPath(), ["install", "--config", configPath, "--candidate", receipt.candidateId], 300)
+        guard run.status == 0, !run.timedOut else {
+            let text = String(data: run.output, encoding: .utf8) ?? ""
+            if text.contains("recovery_required") { throw UpdateClientError.commandFailed(code: run.status, message: L10n.t(.updateSimpleRecoveryNeeded)) }
+            throw UpdateClientError.commandFailed(code: run.status, message: L10n.t(.updateSimpleInstallFailed))
+        }
+        let installed = try JSONDecoder().decode(UpdateInstallReceipt.self, from: run.output)
+        guard installed.status == "committed", installed.releaseId == candidate.releaseId,
+              installed.sequence == candidate.sequence else {
+            throw UpdateClientError.parseError(L10n.t(.updateSimpleInstallFailed))
+        }
+        return installed
     }
 
     /// 查询「整包回滚到上一版本」是否可用。失败一律收敛为固定文案，
@@ -788,86 +865,30 @@ public final class UpdateClient {
 // MARK: - Update Page View Controller
 
 public final class UpdatePageController: NSViewController, ShellPageActionProviding {
+    var confirmUpdate: ((String) -> Bool)?
+    private enum Operation { case idle, checking, downloading, installing }
+
     private let context: StatusPanelController
     private var client: UpdateClient
-
-    // 页面状态（只读）
     private var currentStatusPayload: UpdateStatusPayload?
     private var currentCheckResult: UpdateCheckResult?
     private var downloadSupported = false
-    private var isDownloading = false
+    private var installSupported = false
+    private var operation: Operation = .idle
     private var downloadedReceipt: UpdateDownloadReceipt?
-    private var signingStatus = UpdateSigningStatus(keychainAvailable: true, localCertificateFound: true)
-    private var isChecking = false
-    // 回滚入口状态
-    private var currentRollbackStatus: RollbackStatusInfo?
-    private var isRollingBack = false
+    private var progressTimer: Timer?
+    private var progressPollInFlight = false
 
-    // UI - 当前版本卡片
-    private let currentReleaseLabel = NSTextField(wrappingLabelWithString: L10n.t(.uiUpdate155))
-    private let packageVersionLabel = NSTextField(wrappingLabelWithString: L10n.t(.statusUnknown))
-    private let coreVersionLabel = NSTextField(wrappingLabelWithString: L10n.t(.statusUnknown))
-    private let currentSeqLabel = NSTextField(wrappingLabelWithString: L10n.t(.updateSeqUnknown))
-    private let guardSeqLabel = NSTextField(wrappingLabelWithString: L10n.t(.updateNullValue))
-    private let releaseTrustLabel = NSTextField(wrappingLabelWithString: L10n.t(.statusUnverified))
-    private let architectureLabel = NSTextField(wrappingLabelWithString: L10n.t(.statusUnknown))
-    private let consistencyBadge = NSTextField(wrappingLabelWithString: L10n.t(.uiUpdate156))
-    private let supervisorStatusLabel = NSTextField(wrappingLabelWithString: L10n.t(.statusChecking))
-    private let trustStatusTag = ThemeStatusTag(status: .inactive, customText: L10n.t(.statusUnknown))
-
-    // UI - 候选更新卡片
-    private let candidateStatusLabel = NSTextField(wrappingLabelWithString: L10n.t(.updateCandidateNotCheckedYet))
-    private let candidateStatusTag = ThemeStatusTag(status: .inactive, customText: L10n.t(.statusUnknown))
-    private let candidateVersionLabel = NSTextField(wrappingLabelWithString: "-")
-    private let candidatePublishedLabel = NSTextField(wrappingLabelWithString: "-")
-    private let candidateSizeLabel = NSTextField(wrappingLabelWithString: "-")
-    private let publisherVerificationBadge = NSTextField(wrappingLabelWithString: "-")
-    private let localSigningLabel = NSTextField(wrappingLabelWithString: "-")
-    private let compatibilityLabel = NSTextField(wrappingLabelWithString: "-")
-    private let releaseNotesView = NSTextView()
-    private let candidateEmptyLabel = NSTextField(wrappingLabelWithString: L10n.t(.uiUpdate157))
-    private let candidateDetailsContainer = NSStackView()
-    private let downloadStatusTag = ThemeStatusTag(status: .inactive, customText: L10n.t(.uiUpdate205))
-
-    // UI - 流程流水线与进度
-    private let pipelineStepsLabel = NSTextField(wrappingLabelWithString: L10n.t(.updatePipelineSteps))
-    private let currentStageLabel = NSTextField(wrappingLabelWithString: L10n.t(.uiUpdate159))
-    private let stageStatusTag = ThemeStatusTag(status: .inactive, customText: L10n.t(.statusUnknown))
+    private let currentVersionLabel = NSTextField(wrappingLabelWithString: "—")
+    private let currentUpdatedLabel = NSTextField(wrappingLabelWithString: "")
+    private let candidateVersionLabel = NSTextField(wrappingLabelWithString: "—")
+    private let candidateUpdatedLabel = NSTextField(wrappingLabelWithString: "")
+    private let feedbackLabel = NSTextField(wrappingLabelWithString: "")
+    private let progressStageLabel = NSTextField(wrappingLabelWithString: "")
     private let progressBar = NSProgressIndicator()
-    private let progressDetailLabel = NSTextField(wrappingLabelWithString: "")
-    private let drainWarningLabel = NSTextField(wrappingLabelWithString: "")
-    private let permissionsNoteLabel = NSTextField(wrappingLabelWithString: L10n.t(.updatePermissionsNotice))
-    private var progressCard: NSBox?
-    private var rollbackCardView: NSBox?
-    private var downloadActions: NSStackView?
-
-    // UI - 操作按钮 (只读阶段全部禁用写操作，分行排布)
+    private let progressBox = NSBox()
     private let checkButton = ThemePrimaryButton(title: L10n.t(.uiUpdate160), target: nil, action: nil)
-    private let refreshStatusButton = NSButton(title: L10n.t(.uiUpdate161), target: nil, action: nil)
-    /// 顶部操作行：无 Shell 时右对齐显示；接入 Shell 时两个按钮移到页标题行。
     private var topActionRow: NSStackView?
-    private let downloadButton = ThemePrimaryButton(title: L10n.t(.uiUpdate162), target: nil, action: nil)
-    private let installButton = NSButton(title: L10n.t(.uiUpdate163), target: nil, action: nil)
-    private let deferButton = NSButton(title: L10n.t(.uiUpdate164), target: nil, action: nil)
-    private let writeControlsNote = NSTextField(wrappingLabelWithString: L10n.t(.uiUpdate165))
-    private let actionFeedbackLabel = NSTextField(wrappingLabelWithString: "")
-
-    // UI - 回滚到上一版本（整包换回上一个 .app，无可用备份时禁用并写明原因）
-    private let rollbackSection = NSStackView()
-    private let previousVersionLabel = NSTextField(wrappingLabelWithString: RollbackStrings.querying)
-    private let rollbackEligibilityLabel = NSTextField(wrappingLabelWithString: RollbackStrings.querying)
-    private let rollbackButton = NSButton(title: RollbackStrings.buttonTitle, target: nil, action: nil)
-    private let rollbackStatusTag = ThemeStatusTag(status: .inactive, customText: L10n.t(.updateReasonCannot))
-    private let rollbackReasonSideLabel = NSTextField(wrappingLabelWithString: "")
-
-    // UI - 恢复卡片 (当出现 recovery_required 时高亮)
-    private let recoveryBox = NSBox()
-    private let technicalDetails = NSStackView()
-    private let transactionDetails = NSStackView()
-    private let detailsButton = NSButton(checkboxWithTitle: L10n.t(.uiUpdate167), target: nil, action: nil)
-    private let recoveryDetailsLabel = NSTextField(wrappingLabelWithString: "")
-
-    // UI - 整个内容 Stack
     public let contentStack = NSStackView()
 
     public init(context: StatusPanelController, client: UpdateClient? = nil) {
@@ -880,95 +901,42 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        progressTimer?.invalidate()
+    }
+
     public override func loadView() {
-        self.view = NSView(frame: NSRect(x: 0, y: 0, width: 720, height: 760))
+        self.view = NSView(frame: NSRect(x: 0, y: 0, width: 720, height: 520))
     }
 
     public override func viewDidLoad() {
         super.viewDidLoad()
         setupUI()
         loadInitialStatus()
-        loadRollbackStatus()
     }
 
-    // MARK: - Shared visual helpers (令牌全部来自 Theme.Colors)
-
-    private func styleSecondaryButton(_ button: NSButton) {
-        button.bezelStyle = .rounded
-        button.controlSize = .regular
-        button.font = NSFont.systemFont(ofSize: 13)
-        button.setContentHuggingPriority(.required, for: .horizontal)
+    private func createSectionBox(title: String) -> NSBox {
+        let box = NSBox()
+        box.title = title
+        box.boxType = .primary
+        box.translatesAutoresizingMaskIntoConstraints = false
+        return box
     }
 
-    private func makeFieldLabel(_ text: String) -> NSTextField {
-        let label = NSTextField(labelWithString: text)
-        label.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        label.textColor = Theme.Colors.textPrimary
-        label.setContentHuggingPriority(.required, for: .horizontal)
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
-        label.widthAnchor.constraint(equalToConstant: 180).isActive = true
-        return label
+    private func addRow(_ view: NSView, to stack: NSStackView) {
+        view.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(view)
+        view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
 
-    private func styleValueLabel(_ label: NSTextField) {
-        label.font = NSFont.systemFont(ofSize: 13)
-        label.textColor = Theme.Colors.textPrimary
-        label.lineBreakMode = .byTruncatingTail
-        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    private func makeBody() -> NSStackView {
+        let body = NSStackView()
+        body.orientation = .vertical
+        body.alignment = .leading
+        body.spacing = 8
+        body.translatesAutoresizingMaskIntoConstraints = false
+        return body
     }
-
-    private func styleHintLabel(_ label: NSTextField) {
-        label.font = NSFont.systemFont(ofSize: 12)
-        label.textColor = Theme.Colors.textSecondary
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    }
-
-    private func makeSpacer() -> NSView {
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return spacer
-    }
-
-    private func makeRow(_ views: [NSView], spacing: CGFloat = 12) -> NSStackView {
-        let row = NSStackView(views: views)
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = spacing
-        row.translatesAutoresizingMaskIntoConstraints = false
-        return row
-    }
-
-    private func makeVerticalStack(spacing: CGFloat = 12) -> NSStackView {
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = spacing
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        return stack
-    }
-
-    private func addFullWidthRow(_ row: NSView, to stack: NSStackView) {
-        stack.addArrangedSubview(row)
-        row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-    }
-
-    private func addFieldRow(title: String, value: NSTextField, to stack: NSStackView) {
-        styleValueLabel(value)
-        addFullWidthRow(makeRow([makeFieldLabel(title), value]), to: stack)
-    }
-
-    private func makeDivider() -> NSView {
-        let divider = NSView()
-        divider.wantsLayer = true
-        divider.layer?.backgroundColor = Theme.Colors.cardBorder.cgColor
-        divider.translatesAutoresizingMaskIntoConstraints = false
-        divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
-        return divider
-    }
-
-    // MARK: - Layout
 
     private func setupUI() {
         view.wantsLayer = true
@@ -988,199 +956,69 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
         scroll.documentView = document
         view.addSubview(scroll)
 
-        // 顶部操作行：右对齐（页标题由 Shell 统一渲染）
         checkButton.target = self
-        checkButton.action = #selector(handleCheckUpdate)
-        refreshStatusButton.target = self
-        refreshStatusButton.action = #selector(handleRefreshStatus)
+        checkButton.action = #selector(handlePrimaryAction)
+        checkButton.identifier = NSUserInterfaceItemIdentifier("update.primaryAction")
         checkButton.setContentHuggingPriority(.required, for: .horizontal)
-        styleSecondaryButton(refreshStatusButton)
-        let actionRow = makeRow([makeSpacer(), checkButton])
+        let actionRow = NSStackView()
+        actionRow.orientation = .horizontal
+        actionRow.alignment = .centerY
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        actionRow.addArrangedSubview(spacer)
+        actionRow.addArrangedSubview(checkButton)
         topActionRow = actionRow
-        addFullWidthRow(actionRow, to: contentStack)
+        addRow(actionRow, to: contentStack)
 
-        // 1. 当前版本
-        let currentCard = createSectionBox(title: L10n.t(.uiUpdate168))
-        currentCard.titlePosition = .noTitle
-        let currentBody = makeVerticalStack(spacing: 10)
-        currentReleaseLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
-        currentReleaseLabel.textColor = Theme.Colors.textPrimary
-        currentReleaseLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        addFullWidthRow(makeRow([agentIcon("arrow.down.circle.fill", color: Theme.Colors.brand, size: 38), currentReleaseLabel, trustStatusTag, makeSpacer()]), to: currentBody)
-        let currentRows: [(String, NSTextField)] = [
-            (L10n.t(.uiUpdate173), coreVersionLabel),
-            (L10n.t(.uiUpdate174), currentSeqLabel),
-            (L10n.t(.uiUpdate176), releaseTrustLabel),
-            (L10n.t(.uiUpdate177), architectureLabel),
-            (L10n.t(.uiUpdate178), consistencyBadge),
-            (L10n.t(.uiUpdate179), supervisorStatusLabel)
-        ]
-        addFullWidthRow(makeDivider(), to: currentBody)
+        // 当前版本：只展示版本号和更新时间。
+        let currentBox = createSectionBox(title: L10n.t(.updateSimpleCurrentTitle))
+        let currentBody = makeBody()
+        currentVersionLabel.font = NSFont.systemFont(ofSize: 24, weight: .semibold)
+        currentVersionLabel.textColor = Theme.Colors.textPrimary
+        currentUpdatedLabel.font = NSFont.systemFont(ofSize: 13)
+        currentUpdatedLabel.textColor = Theme.Colors.textSecondary
+        addRow(currentVersionLabel, to: currentBody)
+        addRow(currentUpdatedLabel, to: currentBody)
+        currentBox.setContent(currentBody, inset: ThemePageStyle.cardInset)
+        contentStack.addArrangedSubview(currentBox)
+        currentBox.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
 
-        // 2. 候选版本与发布说明
-        let candidateBody = currentBody
-        candidateStatusLabel.font = ThemePageStyle.sectionFont
-        candidateStatusLabel.textColor = Theme.Colors.textPrimary
-        candidateStatusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        addFullWidthRow(makeRow([candidateStatusLabel, makeSpacer()]), to: candidateBody)
-        candidateEmptyLabel.isHidden = true
-        styleHintLabel(candidateEmptyLabel)
-        addFullWidthRow(candidateEmptyLabel, to: candidateBody)
+        // 可用更新：只展示版本号、发布时间和必要的结果提示。
+        let candidateBox = createSectionBox(title: L10n.t(.updateSimpleAvailableTitle))
+        let candidateBody = makeBody()
+        candidateVersionLabel.font = NSFont.systemFont(ofSize: 20, weight: .semibold)
+        candidateVersionLabel.textColor = Theme.Colors.textPrimary
+        candidateUpdatedLabel.font = NSFont.systemFont(ofSize: 13)
+        candidateUpdatedLabel.textColor = Theme.Colors.textSecondary
+        feedbackLabel.font = NSFont.systemFont(ofSize: 13)
+        feedbackLabel.textColor = Theme.Colors.textSecondary
+        feedbackLabel.stringValue = L10n.t(.updateSimpleNotChecked)
+        addRow(candidateVersionLabel, to: candidateBody)
+        addRow(candidateUpdatedLabel, to: candidateBody)
+        addRow(feedbackLabel, to: candidateBody)
+        candidateBox.setContent(candidateBody, inset: ThemePageStyle.cardInset)
+        contentStack.addArrangedSubview(candidateBox)
+        candidateBox.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
 
-        candidateDetailsContainer.orientation = .vertical
-        candidateDetailsContainer.alignment = .leading
-        candidateDetailsContainer.spacing = 10
-        addFieldRow(title: L10n.t(.updateLabelTargetVersion), value: candidateVersionLabel, to: candidateDetailsContainer)
-        addFieldRow(title: L10n.t(.uiUpdate169), value: candidatePublishedLabel, to: candidateDetailsContainer)
-        addFieldRow(title: L10n.t(.uiUpdate170), value: compatibilityLabel, to: candidateDetailsContainer)
-
-        let notesScroll = NSScrollView()
-        notesScroll.translatesAutoresizingMaskIntoConstraints = false
-        notesScroll.hasVerticalScroller = true
-        notesScroll.drawsBackground = false
-        notesScroll.borderType = .noBorder
-        releaseNotesView.isEditable = false
-        releaseNotesView.font = NSFont.systemFont(ofSize: 13)
-        releaseNotesView.textColor = Theme.Colors.textPrimary
-        releaseNotesView.drawsBackground = false
-        releaseNotesView.string = L10n.t(.updateReleaseNotesEmpty)
-        releaseNotesView.isVerticallyResizable = true
-        releaseNotesView.autoresizingMask = [.width]
-        releaseNotesView.textContainer?.widthTracksTextView = true
-        notesScroll.documentView = releaseNotesView
-        let notesTitle = NSTextField(labelWithString: L10n.t(.updateLabelReleaseNotes))
-        notesTitle.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        notesTitle.textColor = Theme.Colors.textSecondary
-        candidateDetailsContainer.addArrangedSubview(notesTitle)
-        candidateDetailsContainer.addArrangedSubview(notesScroll)
-        notesScroll.heightAnchor.constraint(equalToConstant: 92).isActive = true
-        notesScroll.widthAnchor.constraint(equalTo: candidateDetailsContainer.widthAnchor).isActive = true
-
-        candidateDetailsContainer.isHidden = true
-        candidateBody.addArrangedSubview(candidateDetailsContainer)
-        candidateDetailsContainer.widthAnchor.constraint(equalTo: candidateBody.widthAnchor).isActive = true
-
-        styleSecondaryButton(installButton)
-        styleSecondaryButton(deferButton)
-        for button in [installButton, deferButton] {
-            button.action = #selector(handleDisabledWriteAction)
-            button.isEnabled = false
-            button.toolTip = L10n.t(.uiUpdate171)
-        }
-        downloadButton.target = self
-        downloadButton.action = #selector(handleDownloadUpdate)
-        downloadStatusTag.setContentHuggingPriority(.required, for: .horizontal)
-        let actions = makeRow([downloadButton, makeSpacer()])
-        downloadActions = actions
-        actions.isHidden = true
-        addFullWidthRow(actions, to: candidateBody)
-        installButton.isHidden = true
-        deferButton.isHidden = true
-        downloadStatusTag.isHidden = true
-
-        styleHintLabel(actionFeedbackLabel)
-        addFullWidthRow(actionFeedbackLabel, to: candidateBody)
-
-        detailsButton.contentTintColor = Theme.Colors.textSecondary
-        detailsButton.attributedTitle = NSAttributedString(string: detailsButton.title,
-            attributes: [.foregroundColor: Theme.Colors.textSecondary, .font: NSFont.systemFont(ofSize: 13)])
-        detailsButton.target = self
-        detailsButton.action = #selector(toggleTechnicalDetails)
-        addFullWidthRow(makeRow([detailsButton, makeSpacer()]), to: candidateBody)
-
-        technicalDetails.orientation = .vertical
-        technicalDetails.alignment = .leading
-        technicalDetails.spacing = 12
-        addFullWidthRow(makeRow([refreshStatusButton, downloadStatusTag, installButton, deferButton, makeSpacer()]), to: technicalDetails)
-        for (title, value) in currentRows {
-            addFieldRow(title: title, value: value, to: technicalDetails)
-        }
-        addFieldRow(title: L10n.t(.updatePackageVersion), value: packageVersionLabel, to: technicalDetails)
-        addFieldRow(title: L10n.t(.uiUpdate175), value: guardSeqLabel, to: technicalDetails)
-        addFieldRow(title: L10n.t(.uiUpdate180), value: candidateSizeLabel, to: technicalDetails)
-        addFieldRow(title: L10n.t(.uiUpdate181), value: publisherVerificationBadge, to: technicalDetails)
-        addFieldRow(title: L10n.t(.uiUpdate182), value: localSigningLabel, to: technicalDetails)
-        styleHintLabel(pipelineStepsLabel)
-        addFullWidthRow(pipelineStepsLabel, to: technicalDetails)
-        styleHintLabel(permissionsNoteLabel)
-        addFullWidthRow(permissionsNoteLabel, to: technicalDetails)
-        styleHintLabel(writeControlsNote)
-        addFullWidthRow(writeControlsNote, to: technicalDetails)
-        technicalDetails.isHidden = true
-        candidateBody.addArrangedSubview(technicalDetails)
-        technicalDetails.widthAnchor.constraint(equalTo: candidateBody.widthAnchor).isActive = true
-
-        currentCard.setContent(currentBody, inset: ThemePageStyle.cardInset)
-        contentStack.addArrangedSubview(currentCard)
-
-        // 3. 更新阶段与进度（空闲时整卡隐藏）
-        let progressBox = createSectionBox(title: L10n.t(.updateSectionProgress))
-        progressCard = progressBox
-        let progressBody = makeVerticalStack(spacing: 12)
-        currentStageLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        currentStageLabel.textColor = Theme.Colors.textSecondary
-        currentStageLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        addFullWidthRow(makeRow([stageStatusTag, currentStageLabel, makeSpacer()]), to: progressBody)
-
+        // 更新进度：仅真实更新期间展示。
+        progressBox.title = L10n.t(.updateSimpleProgressTitle)
+        progressBox.boxType = .primary
+        progressBox.translatesAutoresizingMaskIntoConstraints = false
+        let progressBody = makeBody()
+        progressStageLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        progressStageLabel.textColor = Theme.Colors.textPrimary
         progressBar.minValue = 0
         progressBar.maxValue = 100
-        progressBar.widthAnchor.constraint(equalToConstant: 280).isActive = true
-        transactionDetails.orientation = .vertical
-        transactionDetails.alignment = .leading
-        transactionDetails.spacing = 8
-        transactionDetails.addArrangedSubview(progressBar)
-        styleHintLabel(progressDetailLabel)
-        transactionDetails.addArrangedSubview(progressDetailLabel)
-        drainWarningLabel.font = NSFont.systemFont(ofSize: 12)
-        drainWarningLabel.textColor = Theme.Colors.statusWarningText
-        transactionDetails.addArrangedSubview(drainWarningLabel)
-        transactionDetails.isHidden = true
-        progressBody.addArrangedSubview(transactionDetails)
-        transactionDetails.widthAnchor.constraint(equalTo: progressBody.widthAnchor).isActive = true
-
-        recoveryBox.title = L10n.t(.uiUpdate172)
-        recoveryBox.boxType = .primary
-        recoveryDetailsLabel.font = NSFont.systemFont(ofSize: 12)
-        recoveryDetailsLabel.textColor = Theme.Colors.statusErrorText
-        recoveryBox.setContent(recoveryDetailsLabel, inset: 12)
-        recoveryBox.fillColor = Theme.Colors.statusErrorBg
-        recoveryBox.borderColor = Theme.Colors.statusErrorDot.withAlphaComponent(0.4)
-        recoveryBox.borderWidth = 1
-        recoveryBox.cornerRadius = 8
-        recoveryBox.isHidden = true
-        progressBody.addArrangedSubview(recoveryBox)
-        recoveryBox.widthAnchor.constraint(equalTo: progressBody.widthAnchor).isActive = true
-
+        progressBar.isIndeterminate = false
+        progressBar.controlSize = .small
+        progressBar.translatesAutoresizingMaskIntoConstraints = false
+        addRow(progressStageLabel, to: progressBody)
+        addRow(progressBar, to: progressBody)
+        progressBar.heightAnchor.constraint(equalToConstant: 8).isActive = true
         progressBox.setContent(progressBody, inset: ThemePageStyle.cardInset)
         progressBox.isHidden = true
         contentStack.addArrangedSubview(progressBox)
-
-        // 4. 回滚到上一版本：只展示上一版本与不可用原因（不展示安装时间）
-        let rollbackCard = createSectionBox(title: RollbackStrings.sectionTitle)
-        rollbackSection.orientation = .vertical
-        rollbackSection.alignment = .leading
-        rollbackSection.spacing = 12
-        let rollbackNoticeLabel = NSTextField(wrappingLabelWithString: RollbackStrings.notice)
-        styleHintLabel(rollbackNoticeLabel)
-        rollbackSection.addArrangedSubview(rollbackNoticeLabel)
-        rollbackNoticeLabel.widthAnchor.constraint(equalTo: rollbackSection.widthAnchor).isActive = true
-        addFieldRow(title: RollbackStrings.labelVersion, value: previousVersionLabel, to: rollbackSection)
-        addFieldRow(title: RollbackStrings.labelEligibility, value: rollbackEligibilityLabel, to: rollbackSection)
-        rollbackButton.target = self
-        rollbackButton.action = #selector(handleRollback)
-        rollbackButton.isEnabled = false
-        rollbackButton.toolTip = RollbackStrings.buttonTooltip
-        styleSecondaryButton(rollbackButton)
-        styleHintLabel(rollbackReasonSideLabel)
-        rollbackReasonSideLabel.textColor = Theme.Colors.statusWarningText
-        rollbackReasonSideLabel.lineBreakMode = .byTruncatingTail
-        rollbackReasonSideLabel.maximumNumberOfLines = 1
-        rollbackStatusTag.setContentHuggingPriority(.required, for: .horizontal)
-        addFullWidthRow(makeRow([rollbackStatusTag, rollbackButton, rollbackReasonSideLabel, makeSpacer()]), to: rollbackSection)
-        rollbackCard.setContent(rollbackSection, inset: ThemePageStyle.cardInset)
-        rollbackCardView = rollbackCard
-        rollbackCard.isHidden = true
-        contentStack.addArrangedSubview(rollbackCard)
+        progressBox.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
 
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -1193,605 +1031,338 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
             contentStack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 24),
             contentStack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -24),
             contentStack.topAnchor.constraint(equalTo: document.topAnchor, constant: 18),
-            contentStack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -24),
-            currentCard.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-            progressBox.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-            rollbackCard.widthAnchor.constraint(equalTo: contentStack.widthAnchor)
+            contentStack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -24)
         ])
+        refreshActionButton()
     }
 
-    @objc private func toggleTechnicalDetails() {
-        technicalDetails.isHidden = detailsButton.state != .on
-        rollbackCardView?.isHidden = technicalDetails.isHidden
-    }
-
-    private func createSectionBox(title: String) -> NSBox {
-        let box = NSBox()
-        box.title = title
-        box.boxType = .primary
-        box.translatesAutoresizingMaskIntoConstraints = false
-        return box
-    }
-
-    // MARK: - Status Loading & Presentation
-
-    private var runningAppTitle: String {
+    private func runningAppTitle() -> String {
         guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
               !version.isEmpty else { return "Wbot" }
         return "Wbot " + version
     }
 
+    private func formatDate(_ timestamp: Double) -> String {
+        guard timestamp > 0 else { return L10n.t(.updateSimpleUnknown) }
+        let formatter = DateFormatter()
+        formatter.locale = Locale.current
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter.string(from: Date(timeIntervalSince1970: timestamp))
+    }
+
+    private func formatPublished(_ raw: String?) -> String {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return L10n.t(.updateSimpleUnknown)
+        }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var date = iso.date(from: raw)
+        if date == nil {
+            iso.formatOptions = [.withInternetDateTime]
+            date = iso.date(from: raw)
+        }
+        if let date = date {
+            return formatDate(date.timeIntervalSince1970)
+        }
+        return raw
+    }
+
     public func loadInitialStatus() {
-        do {
-            let payload = try client.fetchStatus()
-            applyStatusPayload(payload)
-        } catch {
-            currentReleaseLabel.stringValue = runningAppTitle
-            actionFeedbackLabel.stringValue = L10n.t(.updateReadRetry)
-            actionFeedbackLabel.textColor = Theme.Colors.textSecondary
+        let client = self.client
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let payload = try? client.fetchStatus()
+            DispatchQueue.main.async {
+                guard let self = self, let payload = payload else { return }
+                self.applyStatusPayload(payload)
+            }
         }
     }
 
     public func applyStatusPayload(_ payload: UpdateStatusPayload) {
         self.currentStatusPayload = payload
-        if actionFeedbackLabel.stringValue == L10n.t(.updateReadRetry) {
-            actionFeedbackLabel.stringValue = ""
-        }
-
-        // 当前版本信息：严格展示实际读模型，不臆造，不用 core_version 或 guard 高水位填补 installed 字段
-        // The running app version is independent of the signed release record.
-        currentReleaseLabel.stringValue = payload.currentRelease.isTrustedInstalledRelease
-            ? "Wbot " + payload.currentRelease.userFacingReleaseDescription : runningAppTitle
-        if payload.currentRelease.releaseId == nil || payload.currentRelease.releaseId?.isEmpty == true {
-            currentReleaseLabel.textColor = Theme.Colors.statusWarningText
+        let release = payload.currentRelease
+        if release.isTrustedInstalledRelease, let rid = release.releaseId, !rid.isEmpty {
+            currentVersionLabel.stringValue = "Wbot " + rid
         } else {
-            currentReleaseLabel.textColor = Theme.Colors.textPrimary
+            currentVersionLabel.stringValue = runningAppTitle()
         }
+        let timeText = release.installedAt.map { formatDate($0) } ?? L10n.t(.updateSimpleUnknown)
+        currentUpdatedLabel.stringValue = L10n.t(.updateSimpleUpdatedFmt, timeText)
 
-        packageVersionLabel.stringValue = payload.currentRelease.userFacingReleaseDescription
-        coreVersionLabel.stringValue = payload.currentRelease.userFacingCoreVersionDescription
-        currentSeqLabel.stringValue = payload.currentRelease.userFacingSequenceDescription
-        guardSeqLabel.stringValue = payload.guardInfo.userFacingGuardDescription
-
-        releaseTrustLabel.stringValue = payload.currentRelease.userFacingTrustDescription
-        if payload.currentRelease.isTrustedInstalledRelease {
-            releaseTrustLabel.textColor = Theme.Colors.statusNormalText
-            trustStatusTag.status = .normal
-            trustStatusTag.customText = L10n.t(.statusOK)
-        } else {
-            releaseTrustLabel.textColor = Theme.Colors.textSecondary
-            trustStatusTag.status = .warning
-            trustStatusTag.customText = L10n.t(.statusUnverified)
+        if payload.transaction.status == .recoveryRequired {
+            currentCheckResult = nil
+            feedbackLabel.stringValue = L10n.t(.updateSimpleRecoveryNeeded)
+            feedbackLabel.textColor = Theme.Colors.statusErrorText
+            progressBox.isHidden = true
+            refreshActionButton()
         }
-
-        architectureLabel.stringValue = payload.currentRelease.architecture.isEmpty ? L10n.t(.statusUnknown) : payload.currentRelease.architecture
-
-        if let c = payload.currentRelease.componentsConsistent {
-            if c {
-                consistencyBadge.stringValue = L10n.t(.updateConsistencyConsistent)
-                consistencyBadge.textColor = Theme.Colors.statusNormalText
-            } else {
-                consistencyBadge.stringValue = L10n.t(.uiUpdate183)
-                consistencyBadge.textColor = Theme.Colors.statusErrorText
-            }
-        } else {
-            consistencyBadge.stringValue = L10n.t(.uiUpdate156)
-            consistencyBadge.textColor = Theme.Colors.textSecondary
-        }
-
-        if payload.guardInfo.maintenanceActive {
-            supervisorStatusLabel.stringValue = L10n.t(.updateSupervisorSuppressed)
-            supervisorStatusLabel.textColor = Theme.Colors.statusWarningText
-        } else {
-            // 真实求实：不处于维护抑制态不等于运行正常
-            supervisorStatusLabel.stringValue = L10n.t(.updateSupervisorUnsuppressed)
-            supervisorStatusLabel.textColor = Theme.Colors.textSecondary
-        }
-
-        // 事务与阶段
-        updateTransactionUI(payload.transaction)
-        refreshDownloadState()
     }
 
     public func applyCheckResult(_ result: UpdateCheckResult) {
-        if (result.status == .available || result.status == .alreadyInstalled),
-           result.verification?.publisherVerified != true {
-            applyCheckResult(UpdateCheckResult(status: .unverifiedTrustRoot,
-                reason: L10n.t(.uiUpdate184), candidate: result.candidate,
-                verification: result.verification))
-            return
-        }
-        self.currentCheckResult = result
-        if actionFeedbackLabel.stringValue == L10n.t(.updateReadRetry) {
-            actionFeedbackLabel.stringValue = ""
-        }
-
-        let showsCandidateDetails = result.candidate != nil && result.status != .alreadyInstalled
-        candidateDetailsContainer.isHidden = !showsCandidateDetails
-        candidateEmptyLabel.isHidden = result.status != .unconfigured
-        let friendlyReason = friendlyCheckReason(result.reason)
-        if case .unconfigured = result.status {
-            candidateEmptyLabel.stringValue = friendlyReason
-        }
-
+        currentCheckResult = nil
+        let trusted = result.verification?.publisherVerified == true
+        var version = "—"
+        var updated = L10n.t(.updateSimpleUnknown)
+        var feedback = ""
+        var isError = false
         switch result.status {
+        case .available where trusted:
+            guard let candidate = result.candidate else {
+                feedback = L10n.t(.updateSimpleCheckFailed)
+                isError = true
+                break
+            }
+            currentCheckResult = result
+            version = candidate.releaseId
+            updated = formatPublished(candidate.publishedAt)
+        case .alreadyInstalled where trusted:
+            currentCheckResult = result
+            if let candidate = result.candidate {
+                version = candidate.releaseId
+                updated = formatPublished(candidate.publishedAt)
+            }
+            feedback = L10n.t(.updateSimpleUpToDate)
         case .unconfigured:
-            candidateStatusLabel.stringValue = L10n.t(.updateCandidateSourceUnconfigured)
-            candidateStatusLabel.textColor = Theme.Colors.statusWarningText
-            candidateStatusTag.status = .inactive
-            candidateStatusTag.customText = L10n.t(.statusUnknown)
-            candidateVersionLabel.stringValue = L10n.t(.updateCandidateNoVersion)
-            candidatePublishedLabel.stringValue = "-"
-            candidateSizeLabel.stringValue = "-"
-            publisherVerificationBadge.stringValue = L10n.t(.updatePublisherNoRootKey)
-            publisherVerificationBadge.textColor = Theme.Colors.textSecondary
-            localSigningLabel.stringValue = L10n.t(.updateSigningForbiddenNoSource)
-            compatibilityLabel.stringValue = friendlyReason
-            releaseNotesView.string = L10n.t(.updateReleaseNotesUnconfigured)
-
-        case .unverifiedTrustRoot:
-            candidateStatusLabel.stringValue = L10n.t(.updateCandidateFoundUnverified)
-            candidateStatusLabel.textColor = Theme.Colors.statusWarningText
-            candidateStatusTag.status = .warning
-            candidateStatusTag.customText = L10n.t(.statusUnverified)
-            if let cand = result.candidate {
-                candidateVersionLabel.stringValue = "\(cand.releaseId) (seq: \(cand.sequence))"
-                candidatePublishedLabel.stringValue = cand.publishedAt ?? L10n.t(.statusUnknown)
-                if let sz = cand.sizeBytes {
-                    candidateSizeLabel.stringValue = UpdatePageLogic.formatBytes(sz)
-                } else {
-                    candidateSizeLabel.stringValue = L10n.t(.statusUnknown)
-                }
-                compatibilityLabel.stringValue = cand.compatible ? L10n.t(.updateCompatArchVerified) : L10n.t(.updateCompatIncompatible)
-                releaseNotesView.string = cand.releaseNotes ?? L10n.t(.updateNoDetailedNotes)
-            }
-            publisherVerificationBadge.stringValue = L10n.t(.updatePublisherUnverifiedNoKey)
-            publisherVerificationBadge.textColor = Theme.Colors.statusErrorText
-            localSigningLabel.stringValue = L10n.t(.updateSigningNeedVerify)
-
-        case .alreadyInstalled:
-            candidateStatusLabel.stringValue = L10n.t(.uiUpdate185)
-            candidateStatusLabel.textColor = Theme.Colors.statusNormalText
-            candidateStatusTag.status = .normal
-            candidateStatusTag.customText = L10n.t(.statusOK)
-            if let cand = result.candidate {
-                candidateVersionLabel.stringValue = "\(cand.releaseId) (seq: \(cand.sequence))"
-            }
-            candidatePublishedLabel.stringValue = "-"
-            candidateSizeLabel.stringValue = "-"
-            publisherVerificationBadge.stringValue = L10n.t(.uiUpdate186)
-            publisherVerificationBadge.textColor = Theme.Colors.statusNormalText
-            localSigningLabel.stringValue = L10n.t(.uiUpdate187)
-            compatibilityLabel.stringValue = L10n.t(.uiUpdate188)
-            releaseNotesView.string = L10n.t(.updateNoCandidateNotes)
-
+            feedback = L10n.t(.updateSimpleSourceMissing)
         case .incompatible:
-            candidateStatusLabel.stringValue = result.reason == "stable_only" ? L10n.t(.updateNoStableRelease) : L10n.t(.uiUpdate189)
-            candidateStatusLabel.textColor = result.reason == "stable_only" ? Theme.Colors.textPrimary : Theme.Colors.statusErrorText
-            candidateStatusTag.status = .error
-            candidateStatusTag.customText = L10n.t(.tagError)
-            candidateVersionLabel.stringValue = "-"
-            candidatePublishedLabel.stringValue = "-"
-            candidateSizeLabel.stringValue = "-"
-            publisherVerificationBadge.stringValue = L10n.t(.uiUpdate190)
-            publisherVerificationBadge.textColor = Theme.Colors.statusErrorText
-            localSigningLabel.stringValue = L10n.t(.updateSigningForbidden)
-            compatibilityLabel.stringValue = result.reason ?? L10n.t(.updateCompatRequirementsNotMet)
-            releaseNotesView.string = L10n.t(.updateCannotInstallOnHost)
-
-        case .available:
-            candidateStatusLabel.stringValue = L10n.t(.uiUpdate191)
-            candidateStatusLabel.textColor = Theme.Colors.statusNormalText
-            candidateStatusTag.status = .normal
-            candidateStatusTag.customText = L10n.t(.statusOK)
-            if let cand = result.candidate {
-                candidateVersionLabel.stringValue = "\(cand.releaseId) (seq: \(cand.sequence))"
-                candidatePublishedLabel.stringValue = cand.publishedAt ?? "-"
-                if let sz = cand.sizeBytes {
-                    candidateSizeLabel.stringValue = UpdatePageLogic.formatBytes(sz)
-                }
-                compatibilityLabel.stringValue = cand.compatible ? L10n.t(.uiUpdate192) : L10n.t(.updateCompatSystemIncompatible)
-                releaseNotesView.string = cand.releaseNotes ?? L10n.t(.updateNotesNone)
-            }
-            publisherVerificationBadge.stringValue = L10n.t(.updatePublisherSignatureVerified)
-            publisherVerificationBadge.textColor = Theme.Colors.statusNormalText
-            localSigningLabel.stringValue = L10n.t(.uiUpdate193)
+            feedback = result.reason == "stable_only" ? L10n.t(.updateNoStableRelease) : L10n.t(.updateSimpleIncompatible)
+            isError = true
+        default:
+            feedback = L10n.t(.updateSimpleUnverified)
+            isError = true
         }
-
-        refreshDownloadState()
-        installButton.isEnabled = false
-        deferButton.isEnabled = false
+        candidateVersionLabel.stringValue = version
+        candidateUpdatedLabel.stringValue = L10n.t(.updateSimpleUpdatedFmt, updated)
+        feedbackLabel.stringValue = feedback
+        feedbackLabel.textColor = isError ? Theme.Colors.statusErrorText : Theme.Colors.textSecondary
+        progressBox.isHidden = true
+        refreshActionButton()
     }
 
-    private func refreshDownloadState() {
-        let safeStatus = currentStatusPayload.map { !$0.guardInfo.maintenanceActive && !$0.transaction.recoveryRequired && [.idle, .committed].contains($0.transaction.status) } ?? false
-        let verified = currentCheckResult?.status == .available && currentCheckResult?.verification?.publisherVerified == true
-        let digest = currentCheckResult?.manifestSha256
-        let validDigest = digest?.count == 64 && digest?.allSatisfy({ $0.isHexDigit }) == true
-        let downloaded = downloadedReceipt != nil && downloadedReceipt?.manifestSha256 == digest
-        let cached = currentStatusPayload?.downloadCache?.status == "cached_not_revalidated" && currentStatusPayload?.downloadCache?.candidates.contains(where: { $0.manifestSha256 == digest }) == true
-        downloadActions?.isHidden = !verified && !isDownloading
-        downloadButton.isEnabled = downloadSupported && safeStatus && verified && validDigest && !isChecking && !isDownloading && !downloaded
-        downloadButton.title = isDownloading ? L10n.t(.uiUpdate194) : downloaded ? L10n.t(.uiUpdate195) : (cached && verified) ? L10n.t(.uiUpdate196) : L10n.t(.uiUpdate162)
-        if downloaded && currentCheckResult?.status == .available {
-            compatibilityLabel.stringValue = L10n.t(.uiUpdate197)
-            localSigningLabel.stringValue = L10n.t(.uiUpdate198)
-        } else if cached && verified {
-            compatibilityLabel.stringValue = L10n.t(.uiUpdate199)
-            localSigningLabel.stringValue = L10n.t(.uiUpdate200)
-        }
-        downloadButton.toolTip = downloadSupported ? L10n.t(.uiUpdate201) : L10n.t(.uiUpdate202)
-        checkButton.isEnabled = !isChecking && !isDownloading
-        refreshStatusButton.isEnabled = !isDownloading
-        if downloadSupported {
-            downloadStatusTag.status = .normal
-            downloadStatusTag.customText = L10n.t(.uiUpdate203)
-            writeControlsNote.stringValue = L10n.t(.uiUpdate204)
-        } else {
-            downloadStatusTag.status = .inactive
-            downloadStatusTag.customText = L10n.t(.uiUpdate205)
-            writeControlsNote.stringValue = L10n.t(.uiUpdate206)
-        }
+    private var canApplyUpdate: Bool {
+        currentCheckResult?.status == .available
+            && currentCheckResult?.verification?.publisherVerified == true
+            && downloadSupported && installSupported
     }
 
-    private func friendlyCheckReason(_ reason: String?) -> String {
-        guard let reason, !reason.isEmpty else {
-            return L10n.t(.uiUpdate207)
-        }
-        if reason == "distribution_source_not_configured" {
-            return L10n.t(.uiUpdate208)
-        }
-        return reason
-    }
-
-    private func updateTransactionUI(_ transaction: UpdateTransactionInfo) {
-        transactionDetails.isHidden = transaction.status == .idle && !transaction.recoveryRequired
-        progressCard?.isHidden = transaction.status == .idle && !transaction.recoveryRequired
-        progressBar.isIndeterminate = transaction.status == .inProgress
-        if progressBar.isIndeterminate { progressBar.startAnimation(nil) } else { progressBar.stopAnimation(nil) }
-        if transaction.recoveryRequired {
-            currentStageLabel.stringValue = L10n.t(.updateRecoveryNeededFmt, String(describing: transaction.stage ?? "Unknown"))
-            currentStageLabel.textColor = Theme.Colors.statusErrorText
-            stageStatusTag.status = .error
-            stageStatusTag.customText = L10n.t(.tagError)
-            recoveryBox.isHidden = false
-            recoveryDetailsLabel.stringValue = UpdatePageLogic.recoveryGuide(for: transaction)
-            downloadButton.isEnabled = false
-            installButton.isEnabled = false
-            deferButton.isEnabled = false
-            return
-        }
-
-        recoveryBox.isHidden = true
-        switch transaction.status {
+    private func refreshActionButton() {
+        switch operation {
+        case .checking:
+            checkButton.title = L10n.t(.updateSimpleChecking)
+            checkButton.isEnabled = false
+        case .downloading, .installing:
+            let version = currentCheckResult?.candidate?.releaseId ?? ""
+            checkButton.title = L10n.t(.updateSimpleUpdatingFmt, version)
+            checkButton.isEnabled = false
         case .idle:
-            currentStageLabel.stringValue = L10n.t(.uiUpdate209)
-            currentStageLabel.textColor = Theme.Colors.textSecondary
-            stageStatusTag.status = .inactive
-            stageStatusTag.customText = L10n.t(.statusUnknown)
-            progressBar.doubleValue = 0.0
-            progressDetailLabel.stringValue = ""
-            drainWarningLabel.stringValue = ""
-
-        case .inProgress:
-            let stageName = transaction.stage ?? L10n.t(.updateStageExecuting)
-            currentStageLabel.stringValue = L10n.t(.uiUpdate210, String(describing: stageName))
-            currentStageLabel.textColor = Theme.Colors.brand
-            stageStatusTag.status = .warning
-            stageStatusTag.customText = L10n.t(.updateStageExecuting)
-            if stageName == "Draining" {
-                drainWarningLabel.stringValue = L10n.t(.uiUpdate211)
+            if canApplyUpdate, let candidate = currentCheckResult?.candidate {
+                checkButton.title = L10n.t(.updateSimpleUpdateToFmt, candidate.releaseId)
             } else {
-                drainWarningLabel.stringValue = ""
+                checkButton.title = L10n.t(.uiUpdate160)
             }
-
-        case .committed:
-            currentStageLabel.stringValue = L10n.t(.updateRecentCommitted)
-            currentStageLabel.textColor = Theme.Colors.statusNormalText
-            stageStatusTag.status = .normal
-            stageStatusTag.customText = L10n.t(.statusOK)
-            progressBar.doubleValue = 100.0
-            progressDetailLabel.stringValue = L10n.t(.updateRecordApplied)
-            drainWarningLabel.stringValue = ""
-
-        case .rolledBack:
-            currentStageLabel.stringValue = L10n.t(.updateRollbackRecordedSafe)
-            currentStageLabel.textColor = Theme.Colors.statusWarningText
-            stageStatusTag.status = .warning
-            stageStatusTag.customText = L10n.t(.tagAttention)
-            progressBar.doubleValue = 0.0
-            progressDetailLabel.stringValue = L10n.t(.updateKeepOldRecord)
-            drainWarningLabel.stringValue = ""
-
-        case .recoveryRequired:
-            break
+            checkButton.isEnabled = true
         }
-
-        downloadButton.isEnabled = false
-        installButton.isEnabled = false
-        deferButton.isEnabled = false
     }
 
-    /// 供测试夹具显式注入合成状态，用于离屏截图与 UI 验证，与生产 handler 严格隔离
-    public func applySyntheticState(
-        stage: String,
-        progress: Double,
-        progressDetail: String,
-        drainWarning: String? = nil,
-        recoveryInfo: UpdateTransactionInfo? = nil
-    ) {
-        progressCard?.isHidden = false
-        currentStageLabel.stringValue = stage
-        progressBar.doubleValue = progress
-        progressDetailLabel.stringValue = progressDetail
-        if let dw = drainWarning {
-            drainWarningLabel.stringValue = dw
+    @objc private func handlePrimaryAction() {
+        guard operation == .idle else { return }
+        if canApplyUpdate, let result = currentCheckResult {
+            confirmAndStartUpdate(result)
         } else {
-            drainWarningLabel.stringValue = ""
-        }
-        if let rec = recoveryInfo, rec.recoveryRequired {
-            recoveryBox.isHidden = false
-            recoveryDetailsLabel.stringValue = UpdatePageLogic.recoveryGuide(for: rec)
-        } else {
-            recoveryBox.isHidden = true
+            startCheck()
         }
     }
 
-    // MARK: - Rollback (整包回滚到上一版本)
-
-    /// 异步查询回滚可用性；结果只写入回滚卡片，异常不外抛。
-    private func loadRollbackStatus() {
+    private func startCheck() {
+        guard operation == .idle else { return }
+        operation = .checking
+        feedbackLabel.stringValue = L10n.t(.updateCheckingStatus)
+        feedbackLabel.textColor = Theme.Colors.textSecondary
+        progressBox.isHidden = true
+        refreshActionButton()
+        let client = self.client
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self = self else { return }
-            let result = self.client.fetchRollbackStatus()
-            DispatchQueue.main.async {
-                self.applyRollbackStatusResult(result)
-            }
-        }
-    }
-
-    /// 把回滚查询结果映射到卡片：可用时启用按钮，不可用/失败时禁用并写明原因。
-    private func applyRollbackStatusResult(_ result: Result<RollbackStatusInfo, UpdateError>) {
-        switch result {
-        case .success(let info):
-            currentRollbackStatus = info
-            if let version = info.version?.trimmingCharacters(in: .whitespacesAndNewlines), !version.isEmpty {
-                previousVersionLabel.stringValue = version
-                previousVersionLabel.textColor = Theme.Colors.textPrimary
-                // 安装时间不可信（整包备份没有可靠的安装回执），界面上不展示，也不放进 tooltip。
-                previousVersionLabel.toolTip = nil
-            } else {
-                previousVersionLabel.stringValue = RollbackStrings.noPreviousVersion
-                previousVersionLabel.textColor = Theme.Colors.textSecondary
-                previousVersionLabel.toolTip = nil
-            }
-            let reasonText = info.localizedReason
-            rollbackEligibilityLabel.stringValue = reasonText
-            if info.canRollback && !isRollingBack {
-                rollbackEligibilityLabel.textColor = Theme.Colors.statusNormalText
-                rollbackStatusTag.status = .normal
-                rollbackStatusTag.customText = L10n.t(.updateReasonSafe)
-                rollbackReasonSideLabel.stringValue = ""
-                rollbackReasonSideLabel.toolTip = nil
-                rollbackButton.isEnabled = true
-            } else {
-                rollbackEligibilityLabel.textColor = Theme.Colors.statusWarningText
-                rollbackStatusTag.status = .warning
-                rollbackStatusTag.customText = L10n.t(.updateReasonCannot)
-                rollbackReasonSideLabel.stringValue = reasonText
-                rollbackReasonSideLabel.textColor = Theme.Colors.statusWarningText
-                rollbackReasonSideLabel.toolTip = reasonText
-                rollbackButton.isEnabled = false
-            }
-        case .failure(let error):
-            currentRollbackStatus = nil
-            previousVersionLabel.stringValue = RollbackStrings.unknown
-            previousVersionLabel.textColor = Theme.Colors.textSecondary
-            previousVersionLabel.toolTip = nil
-            rollbackEligibilityLabel.stringValue = error.message
-            rollbackEligibilityLabel.textColor = Theme.Colors.textSecondary
-            rollbackStatusTag.status = .inactive
-            rollbackStatusTag.customText = L10n.t(.updatePageRollbackUnavailable)
-            rollbackReasonSideLabel.stringValue = error.message
-            rollbackReasonSideLabel.textColor = Theme.Colors.textSecondary
-            rollbackReasonSideLabel.toolTip = error.message
-            rollbackButton.isEnabled = false
-        }
-    }
-
-    @objc private func handleRollback() {
-        guard !isRollingBack else { return }
-        guard let info = currentRollbackStatus, info.canRollback,
-              let version = info.version?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !version.isEmpty else {
-            let reasonText = currentRollbackStatus?.localizedReason ?? RollbackStrings.noDetectedVersion
-            rollbackReasonSideLabel.stringValue = reasonText
-            rollbackReasonSideLabel.textColor = Theme.Colors.statusWarningText
-            rollbackButton.isEnabled = false
-            actionFeedbackLabel.stringValue = RollbackStrings.cannotRollback(reasonText)
-            actionFeedbackLabel.textColor = Theme.Colors.statusErrorText
-            return
-        }
-
-        // 二次确认：破坏性整包替换，必须显式勾选后才执行
-        let alert = NSAlert()
-        alert.messageText = RollbackStrings.confirmTitle(version)
-        alert.informativeText = RollbackStrings.confirmBody
-        alert.alertStyle = .critical
-        let checkbox = NSButton(checkboxWithTitle: RollbackStrings.confirmCheckbox, target: nil, action: nil)
-        checkbox.font = NSFont.systemFont(ofSize: 12)
-        alert.accessoryView = checkbox
-        alert.addButton(withTitle: RollbackStrings.confirmButton)
-        alert.addButton(withTitle: RollbackStrings.cancel)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        guard checkbox.state == .on else {
-            actionFeedbackLabel.stringValue = RollbackStrings.cancelled
-            actionFeedbackLabel.textColor = Theme.Colors.statusErrorText
-            return
-        }
-
-        isRollingBack = true
-        rollbackButton.isEnabled = false
-        actionFeedbackLabel.stringValue = RollbackStrings.inProgress(version)
-        actionFeedbackLabel.textColor = Theme.Colors.brand
-
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self = self else { return }
-            let result = self.client.executeRollback(expectedVersion: version)
-            DispatchQueue.main.async {
-                self.isRollingBack = false
-                switch result {
-                case .success(let message):
-                    self.actionFeedbackLabel.stringValue = message
-                    self.actionFeedbackLabel.textColor = Theme.Colors.statusNormalText
-                    self.rollbackReasonSideLabel.stringValue = ""
-                    self.rollbackReasonSideLabel.toolTip = nil
-                    // 回滚后重新查询：替换完成后备份状态会随之变化
-                    self.loadRollbackStatus()
-                case .failure(let error):
-                    self.actionFeedbackLabel.stringValue = RollbackStrings.failed(error.message)
-                    self.actionFeedbackLabel.textColor = Theme.Colors.statusErrorText
-                    self.rollbackReasonSideLabel.stringValue = error.message
-                    self.rollbackReasonSideLabel.textColor = Theme.Colors.statusErrorText
-                    self.rollbackReasonSideLabel.toolTip = error.message
-                    self.rollbackButton.isEnabled = self.currentRollbackStatus?.canRollback == true
-                }
-            }
-        }
-    }
-
-    // MARK: - Testing Hooks (回滚卡片离屏夹具)
-
-    public func applyRollbackStatusResultForTesting(_ result: Result<RollbackStatusInfo, UpdateError>) {
-        applyRollbackStatusResult(result)
-    }
-
-    public var isRollbackButtonEnabledForTesting: Bool {
-        return rollbackButton.isEnabled
-    }
-
-    public var rollbackReasonTextForTesting: String {
-        return rollbackReasonSideLabel.stringValue
-    }
-
-    public var rollbackSuccessMessageForTesting: String {
-        return RollbackStrings.success
-    }
-
-    // MARK: - Actions
-
-    @objc private func handleCheckUpdate() {
-        guard !isChecking && !isDownloading else { return }
-        isChecking = true
-        downloadSupported = false
-        refreshDownloadState()
-        actionFeedbackLabel.stringValue = L10n.t(.uiUpdate212)
-        actionFeedbackLabel.textColor = Theme.Colors.brand
-
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self = self else { return }
             do {
-                let res = try self.client.checkUpdate()
-                let supportsDownload = res.status == .available && res.verification?.publisherVerified == true ? ((try? self.client.supportsDownload()) ?? false) : false
-                DispatchQueue.main.async {
-                    self.downloadSupported = supportsDownload
-                    self.isChecking = false
-                    self.checkButton.isEnabled = true
-                    self.applyCheckResult(res)
-                    self.actionFeedbackLabel.stringValue = res.status == .incompatible && res.reason != "stable_only" ? L10n.t(.uiUpdate213) : ""
-                    self.actionFeedbackLabel.textColor = res.status == .incompatible ? Theme.Colors.statusErrorText : Theme.Colors.textSecondary
+                let result = try client.checkUpdate()
+                var downloadOK = false
+                var installOK = false
+                if result.status == .available, result.verification?.publisherVerified == true {
+                    downloadOK = (try? client.supportsDownload()) ?? false
+                    installOK = (try? client.supportsInstall()) ?? false
                 }
-            } catch {
                 DispatchQueue.main.async {
-                    self.isChecking = false
-                    self.downloadSupported = false
-                    self.refreshDownloadState()
-                    self.actionFeedbackLabel.stringValue = L10n.t(.updateReadRetry)
-                    self.actionFeedbackLabel.textColor = Theme.Colors.statusErrorText
-                }
-            }
-        }
-    }
-
-    @objc private func handleDownloadUpdate() {
-        guard downloadButton.isEnabled, !isDownloading, let expected = currentCheckResult else { return }
-        isDownloading = true
-        refreshDownloadState()
-        actionFeedbackLabel.stringValue = L10n.t(.uiUpdate215)
-        actionFeedbackLabel.textColor = Theme.Colors.brand
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self = self else { return }
-            do {
-                let receipt = try self.client.downloadUpdate(expected: expected)
-                DispatchQueue.main.async {
-                    self.isDownloading = false
-                    if self.currentCheckResult?.manifestSha256 == receipt.manifestSha256 {
-                        self.downloadedReceipt = receipt
-                        self.actionFeedbackLabel.stringValue = L10n.t(.uiUpdate216)
-                        self.actionFeedbackLabel.textColor = Theme.Colors.statusNormalText
-                    } else {
-                        self.actionFeedbackLabel.stringValue = L10n.t(.uiUpdate217)
-                        self.actionFeedbackLabel.textColor = Theme.Colors.statusWarningText
+                    guard let self = self else { return }
+                    self.operation = .idle
+                    self.downloadSupported = downloadOK
+                    self.installSupported = installOK
+                    self.applyCheckResult(result)
+                    if self.currentCheckResult?.status == .available, !self.canApplyUpdate {
+                        self.feedbackLabel.stringValue = L10n.t(.updateSimpleNotSupported)
+                        self.feedbackLabel.textColor = Theme.Colors.statusErrorText
                     }
-                    self.refreshDownloadState()
+                    self.refreshActionButton()
                 }
             } catch {
                 DispatchQueue.main.async {
-                    self.isDownloading = false
-                    self.actionFeedbackLabel.stringValue = L10n.t(.uiUpdate153)
-                    self.actionFeedbackLabel.textColor = Theme.Colors.statusErrorText
-                    self.refreshDownloadState()
+                    guard let self = self else { return }
+                    self.operation = .idle
+                    self.currentCheckResult = nil
+                    self.downloadSupported = false
+                    self.installSupported = false
+                    self.candidateVersionLabel.stringValue = "—"
+                    self.candidateUpdatedLabel.stringValue = L10n.t(.updateSimpleUpdatedFmt, L10n.t(.updateSimpleUnknown))
+                    self.feedbackLabel.stringValue = L10n.t(.updateSimpleCheckFailed)
+                    self.feedbackLabel.textColor = Theme.Colors.statusErrorText
+                    self.progressBox.isHidden = true
+                    self.refreshActionButton()
                 }
             }
         }
     }
 
-    /// 关键安全防线：尚未接入生产事务的安装/延期操作保持禁用，不模拟安装成功
-    @objc public func handleDisabledWriteAction() {
-        actionFeedbackLabel.stringValue = L10n.t(.uiUpdate219)
-        actionFeedbackLabel.textColor = Theme.Colors.statusWarningText
+    private func confirmAndStartUpdate(_ expected: UpdateCheckResult) {
+        guard let candidate = expected.candidate else { return }
+        if let confirmUpdate = confirmUpdate {
+            guard confirmUpdate(candidate.releaseId) else { return }
+            startUpdateFlow(expected)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = L10n.t(.updateSimpleConfirmTitleFmt, candidate.releaseId)
+        alert.informativeText = L10n.t(.updateSimpleConfirmBody)
+        alert.addButton(withTitle: L10n.t(.updateSimpleInstallButton))
+        alert.addButton(withTitle: L10n.t(.cancel))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        startUpdateFlow(expected)
+    }
+
+    private func startUpdateFlow(_ expected: UpdateCheckResult) {
+        guard operation == .idle, canApplyUpdate else { return }
+        operation = .downloading
+        downloadedReceipt = nil
+        progressBox.isHidden = false
+        progressBar.isIndeterminate = false
+        progressBar.doubleValue = 0
+        progressStageLabel.stringValue = L10n.t(.updateSimplePhaseDownloading)
+        feedbackLabel.stringValue = ""
+        refreshActionButton()
+        startProgressTimer()
+        let client = self.client
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let receipt = try client.downloadUpdate(expected: expected)
+                DispatchQueue.main.async {
+                    guard let self = self, self.operation == .downloading else { return }
+                    self.downloadedReceipt = receipt
+                    self.operation = .installing
+                    self.applyProgress(UpdateProgressInfo(phase: "preparing", percent: 60, releaseId: expected.candidate?.releaseId))
+                    self.refreshActionButton()
+                }
+                let installReceipt = try client.installUpdate(expected: expected, receipt: receipt)
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    self.stopProgressTimer()
+                    self.operation = .idle
+                    self.progressBar.isIndeterminate = false
+                    self.progressBar.doubleValue = 100
+                    self.progressStageLabel.stringValue = L10n.t(.updateSimplePhaseCompleted)
+                    self.feedbackLabel.stringValue = installReceipt.restarted == true
+                        ? L10n.t(.updateSimplePhaseCompleted)
+                        : L10n.t(.updateSimpleRestartManually)
+                    self.feedbackLabel.textColor = Theme.Colors.statusNormalText
+                    self.currentCheckResult = nil
+                    self.downloadSupported = false
+                    self.installSupported = false
+                    self.refreshActionButton()
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    self.stopProgressTimer()
+                    self.operation = .idle
+                    self.progressBox.isHidden = true
+                    let message = error.localizedDescription
+                    self.feedbackLabel.stringValue = message == L10n.t(.updateSimpleRecoveryNeeded)
+                        ? message : L10n.t(.updateSimpleInstallFailed)
+                    self.feedbackLabel.textColor = Theme.Colors.statusErrorText
+                    self.refreshActionButton()
+                }
+            }
+        }
+    }
+
+    private func startProgressTimer() {
+        progressTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.pollProgress() }
+        progressTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func stopProgressTimer() {
+        progressTimer?.invalidate()
+        progressTimer = nil
+        progressPollInFlight = false
+    }
+
+    private func pollProgress() {
+        guard !progressPollInFlight, operation == .downloading || operation == .installing else { return }
+        progressPollInFlight = true
+        let client = self.client
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let progress = client.fetchProgress()
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.progressPollInFlight = false
+                guard self.operation == .downloading || self.operation == .installing, let progress = progress else { return }
+                self.applyProgress(progress)
+            }
+        }
+    }
+
+    private func applyProgress(_ progress: UpdateProgressInfo) {
+        if let percent = progress.percent {
+            progressBar.stopAnimation(nil)
+            progressBar.isIndeterminate = false
+            progressBar.doubleValue = Double(max(0, min(100, percent)))
+        } else if !progressBar.isIndeterminate {
+            progressBar.isIndeterminate = true
+            progressBar.startAnimation(nil)
+        }
+        var stage = phaseText(progress.phase)
+        if let percent = progress.percent {
+            stage += " \(percent)%"
+        }
+        progressStageLabel.stringValue = stage
+    }
+
+    private func phaseText(_ phase: String) -> String {
+        switch phase {
+        case "downloading": return L10n.t(.updateSimplePhaseDownloading)
+        case "downloaded": return L10n.t(.updateSimplePhaseDownloaded)
+        case "preparing", "verifying": return L10n.t(.updateSimplePhasePreparing)
+        case "installing": return L10n.t(.updateSimplePhaseInstalling)
+        case "committing": return L10n.t(.updateSimplePhaseCommitting)
+        case "restarting": return L10n.t(.updateSimplePhaseRestarting)
+        case "completed": return L10n.t(.updateSimplePhaseCompleted)
+        case "rolling_back": return L10n.t(.updateSimplePhaseRollingBack)
+        case "recovery_required": return L10n.t(.updateSimpleRecoveryNeeded)
+        default: return L10n.t(.updateSimplePhaseDownloading)
+        }
     }
 
     // MARK: - ShellPageActionProviding
 
-    /// 标题栏只保留检查更新，刷新状态放在技术详情。
     public func shellPageActionViews() -> [NSView] {
         guard let topActionRow else { return [] }
         let actionViews: [NSView] = [checkButton]
-        for actionView in actionViews {
-            if topActionRow.arrangedSubviews.contains(actionView) {
-                topActionRow.removeArrangedSubview(actionView)
-            }
+        for actionView in actionViews where topActionRow.arrangedSubviews.contains(actionView) {
+            topActionRow.removeArrangedSubview(actionView)
             actionView.removeFromSuperview()
         }
-        contentStack.setCustomSpacing(0, after: topActionRow)
-        return actionViews
-    }
-
-    @objc private func handleRefreshStatus() {
-        actionFeedbackLabel.stringValue = L10n.t(.updateRefreshingStatus)
-        actionFeedbackLabel.textColor = Theme.Colors.brand
-        refreshStatusButton.isEnabled = false
-
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self = self else { return }
-            do {
-                let payload = try self.client.fetchStatus()
-                DispatchQueue.main.async {
-                    self.applyStatusPayload(payload)
-                    self.refreshStatusButton.isEnabled = true
-                    self.actionFeedbackLabel.stringValue = L10n.t(.uiUpdate220)
-                    self.actionFeedbackLabel.textColor = Theme.Colors.textSecondary
-                    self.loadRollbackStatus()
-                }
-            } catch {
-                DispatchQueue.main.async {
-                    self.refreshStatusButton.isEnabled = true
-                    self.actionFeedbackLabel.stringValue = L10n.t(.updateReadRetry)
-                    self.actionFeedbackLabel.textColor = Theme.Colors.statusErrorText
-                    self.loadRollbackStatus()
-                }
-            }
+        if let mainStack = topActionRow.superview as? NSStackView {
+            mainStack.setCustomSpacing(0, after: topActionRow)
         }
+        return actionViews
     }
 }
