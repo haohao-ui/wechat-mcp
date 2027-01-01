@@ -12,6 +12,7 @@ public struct LearningSetup: Codable, Equatable {
     public var operatorConfirmed: Bool
     public var enabled: Bool
     public var paused: Bool
+    public var autoHabits: Bool? = nil
     public var styleEnabled: Bool
     public var scope: [String]
     public var activeVersion: Int
@@ -24,6 +25,7 @@ public struct LearningSetup: Codable, Equatable {
         case operatorId = "operator_id"
         case operatorConfirmed = "operator_confirmed"
         case enabled, paused
+        case autoHabits = "auto_habits"
         case styleEnabled = "style_enabled"
         case scope
         case activeVersion = "active_version"
@@ -56,6 +58,7 @@ public struct LearningSetup: Codable, Equatable {
         operatorConfirmed = (try? c.decode(Bool.self, forKey: .operatorConfirmed)) ?? false
         enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? false
         paused = (try? c.decode(Bool.self, forKey: .paused)) ?? false
+        autoHabits = try? c.decode(Bool.self, forKey: .autoHabits)
         styleEnabled = (try? c.decode(Bool.self, forKey: .styleEnabled)) ?? false
         scope = (try? c.decode([String].self, forKey: .scope)) ?? []
         activeVersion = (try? c.decode(Int.self, forKey: .activeVersion)) ?? 0
@@ -637,7 +640,7 @@ extension BrainClient {
         throw learningError(envelope?.error)
     }
 
-    private func learningDecode<T: Decodable>(_ type: T.Type, _ action: String, _ request: [String: Any]) throws -> T {
+    fileprivate func learningDecode<T: Decodable>(_ type: T.Type, _ action: String, _ request: [String: Any]) throws -> T {
         let data = try learningCall(action, request)
         let response = try JSONDecoder().decode(LearningDataResponse<T>.self, from: data)
         guard response.ok, let value = response.data else {
@@ -911,8 +914,8 @@ final class LearningColumnsView: NSView {
     private func recompute() {
         let w = bounds.width
         guard w > 1 else { return }
-        let wide = w >= Self.wideBreakpoint
-        let gap = Self.columnGap
+        let wide = !sideColumn.arrangedSubviews.isEmpty && w >= Self.wideBreakpoint
+        let gap = sideColumn.arrangedSubviews.isEmpty ? 0 : Self.columnGap
         let mainW = wide ? (w - gap) / 1.5 : w
         let sideW = wide ? (w - gap) / 3.0 : w
         let mainH = measure(mainColumn, width: mainW)
@@ -938,6 +941,12 @@ final class LearningColumnsView: NSView {
 }
 
 // MARK: - Panel
+
+private struct TeachingDraft: Decodable {
+    let instruction: String
+    let personal: Bool
+    let reply: String
+}
 
 public final class SalesLearningPanel: NSObject {
     public let view = NSStackView()
@@ -1029,6 +1038,152 @@ public final class SalesLearningPanel: NSObject {
 
     // MARK: View setup
 
+    private let teaching = NSTextField()
+    private let organize = BrainSecondaryButton(title: "整理一下", target:nil,action:nil)
+    private let autoMode = NSButton(checkboxWithTitle:"自动回复",target:nil,action:nil)
+    private let salesMode = NSButton(checkboxWithTitle:"销售助手",target:nil,action:nil)
+    private let more = NSButton(title:"学习设置与历史",target:nil,action:nil)
+    private var advanced: [NSView] = []
+    private var expanded = false
+    private func buildTeaching() {
+        let body = NSStackView()
+        body.orientation = .vertical
+        body.spacing = 10
+        body.alignment = .leading
+        teaching.placeholderString = "例如，以后约时间，先问对方哪天方便"
+        teaching.identifier = NSUserInterfaceItemIdentifier("learning.teach")
+        organize.target = self
+        organize.action = #selector(prepareTeaching)
+        autoMode.target = self
+        autoMode.action = #selector(toggleAutoHabits)
+        salesMode.target = self
+        salesMode.action = #selector(toggleStyleTapped)
+        more.target = self
+        more.action = #selector(toggleAdvanced)
+        appendFullWidth(agentInput(teaching),to:body)
+        appendFullWidth(horizontalStack([salesMode,autoMode,spacerView(),organize]),to:body)
+        appendFullWidth(sectionBox(title:"我来教它",desc:"说说你希望助手怎么回复。确认后，下次回复就能用。",body:body),to:mainColumn)
+    }
+    @objc private func toggleAdvanced() {
+        expanded.toggle()
+        advanced.forEach { $0.isHidden = !expanded }
+        renderCandidates()
+        renderLearned()
+        more.title = expanded ? "收起设置" : "学习设置与历史"
+        columnsView?.refreshLayout()
+    }
+    @objc private func toggleAutoHabits() {
+        guard let setup = status?.setup else { return }
+        let enabled = autoMode.state == .on
+        runMutation("已更新自动回复设置") { client,role in
+            try client.learningDecode(LearningStatus.self,"brain-learning-auto",["role_id":role,"enabled":enabled,"account_id":setup.accountId])
+        }
+    }
+    @objc private func clearDraftPreview(_ sender:NSPopUpButton) {
+        (sender.superview?.viewWithTag(9021) as? NSTextField)?.stringValue = ""
+    }
+    @objc private func prepareTeaching() {
+        let text = teaching.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !text.isEmpty, !busy, !fixtureMode, let setup = status?.setup else { return }
+        guard setup.operatorConfirmed && setup.enabled else {
+            if !expanded { toggleAdvanced() }
+            bannerMessage = "请先在学习设置中确认使用人并开启学习。无需选择聊天样本。"
+            renderMessage()
+            return
+        }
+        compose(text, setup:setup, example:"", selected:nil)
+    }
+    private func compose(_ text:String,setup:LearningSetup,example:String,selected:String?) {
+        let role = roleId, api = client, token = UUID()
+        mutationToken = token
+        busy = true
+        bannerMessage = example.isEmpty ? "正在整理…" : "正在试写…"
+        bannerIsError = false
+        renderAll()
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+            let result = Result { () throws -> (TeachingDraft,[FriendMemoryFriend]) in
+                let draft = try api.learningDecode(TeachingDraft.self,"brain-learning-compose",["role_id":role,"account_id":setup.accountId,"instruction":text,"example":example])
+                let list = try api.fetchFriendMemoryList(roleId:role)
+                guard list.accountId == setup.accountId else { throw NSError(domain:"Wbot",code:1) }
+                return (draft,list.friends.sorted { ($0.recent ?? 0) > ($1.recent ?? 0) })
+            }
+            DispatchQueue.main.async {
+                guard let self = self, self.mutationToken == token, self.roleId == role else { return }
+                self.busy = false
+                self.bannerMessage = nil
+                self.renderAll()
+                switch result {
+                case .failure:
+                    self.bannerMessage = "整理失败，请检查模型和登录账号。输入已保留。"
+                    self.bannerIsError = true
+                    self.renderMessage()
+                case .success(let (draft,friends)):
+                    self.confirmTeaching(example.isEmpty ? draft.instruction : text,setup:setup,friends:friends,selected:selected ?? (draft.personal ? "?" : ""),example:example,reply:draft.reply)
+                }
+            }
+        }
+    }
+    private func confirmTeaching(_ text:String,setup:LearningSetup,friends:[FriendMemoryFriend],selected:String,example:String,reply:String) {
+        let alert = NSAlert()
+        alert.messageText = "确认回复习惯"
+        alert.informativeText = "修改内容或范围后可以重新试写。试写不会发送到微信。"
+        let box = NSView(frame:NSRect(x:0,y:0,width:360,height:212))
+        let rule = NSTextField(wrappingLabelWithString:text)
+        rule.isEditable = true
+        rule.isSelectable = true
+        rule.isBordered = true
+        rule.drawsBackground = true
+        rule.backgroundColor = .textBackgroundColor
+        rule.frame = NSRect(x:0,y:152,width:360,height:60)
+        let scope = NSPopUpButton(frame:NSRect(x:0,y:118,width:360,height:28))
+        scope.addItems(withTitles:["当前助手 · " + roleName,"请选择一位好友"] + friends.map { $0.displayName + " · " + $0.contactId })
+        scope.selectItem(at:selected.isEmpty ? 0 : (friends.firstIndex(where:{$0.contactId == selected}).map{$0+2} ?? 1))
+        let input = NSTextField(frame:NSRect(x:0,y:85,width:360,height:26))
+        input.placeholderString = "试写时填入对方的消息（可选）"
+        input.stringValue = example
+        let preview = NSTextField(wrappingLabelWithString:reply.isEmpty ? "" : "试写示例 · " + reply)
+        preview.frame = NSRect(x:0,y:0,width:360,height:80)
+        preview.isSelectable = true
+        [rule,scope,input,preview].forEach { box.addSubview($0) }
+        alert.accessoryView = box
+        let tokens = [rule,input].map { field in
+            NotificationCenter.default.addObserver(forName:NSText.didChangeNotification,object:nil,queue:.main) { _ in
+                if field.currentEditor() != nil { preview.stringValue = "" }
+            }
+        }
+        defer { tokens.forEach { NotificationCenter.default.removeObserver($0) } }
+        scope.target = self
+        scope.action = #selector(clearDraftPreview(_:))
+        preview.tag = 9021
+        alert.addButton(withTitle:"确认使用")
+        alert.addButton(withTitle:"试试看")
+        alert.addButton(withTitle:"取消")
+        while true {
+            let response = alert.runModal()
+            guard response == .alertFirstButtonReturn || response == .alertSecondButtonReturn,
+                status?.setup.accountId == setup.accountId, status?.setup.operatorId == setup.operatorId, roleId == setup.roleId else { return }
+            let content = rule.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
+            let index = scope.indexOfSelectedItem
+            guard !content.isEmpty, index != 1, index >= 0 else { alert.informativeText = "请填写习惯并选择适用对象。"; continue }
+            let id = index == 0 ? "" : friends[index-2].contactId
+            let message = input.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
+            if response == .alertSecondButtonReturn {
+                guard !message.isEmpty else { alert.informativeText = "请先填写一条用于试写的消息。"; continue }
+                compose(content,setup:setup,example:message,selected:id)
+                return
+            }
+            teaching.stringValue = content
+            runMutation(id.isEmpty ? "已学会，可在下方管理" : "已保存到这位好友的记忆",also:{ [weak self] in self?.teaching.stringValue = "" }) { client,role in
+                if !id.isEmpty {
+                    try client.addFriendMemory(roleId:role,contactId:id,category:"communication",content:content,account:setup.accountId)
+                    return try client.fetchLearningStatus(roleId:role)
+                }
+                return try client.learningDecode(LearningStatus.self,"brain-learning-teach",["role_id":role,"account_id":setup.accountId,"operator_id":setup.operatorId,"confirmed":true,"instruction":content])
+            }
+            return
+        }
+    }
+
     private func setupView() {
         view.orientation = .vertical
         view.alignment = .leading
@@ -1052,13 +1207,18 @@ public final class SalesLearningPanel: NSObject {
             column.translatesAutoresizingMaskIntoConstraints = false
             column.identifier = NSUserInterfaceItemIdentifier(identifier)
         }
-        buildOverviewBox()
+        buildTeaching()
         buildCandidatesBox()
         buildLearnedBox()
+        appendFullWidth(more, to:mainColumn)
+        let count = mainColumn.arrangedSubviews.count
+        buildOverviewBox()
         buildSetupBox()
         buildImportDemoBox()
         buildVersionsBox()
         buildRecordsBox()
+        advanced = Array(mainColumn.arrangedSubviews.dropFirst(count))
+        advanced.forEach { $0.isHidden = true }
         columnsView = LearningColumnsView(mainColumn: mainColumn, sideColumn: sideColumn)
         appendFullWidth(columnsView, to: view)
     }
@@ -1170,12 +1330,12 @@ public final class SalesLearningPanel: NSObject {
         appendFullWidth(horizontalStack([scopeSelectedLabel, spacerView(), scopeSaveButton]), to: stack)
         let box = card(stack)
         box.identifier = NSUserInterfaceItemIdentifier("learning.setup")
-        appendFullWidth(box, to: sideColumn)
+        appendFullWidth(box, to: mainColumn)
     }
 
     private func buildCandidatesBox() {
-        let box = sectionBox(title: L10n.t(.learningCandidatesTitle),
-                             desc: L10n.t(.learningCandidatesDesc), body: candidatesBody,
+        let box = sectionBox(title: "等我确认",
+                             desc: "从授权的聊天中整理，确认后才会使用。", body: candidatesBody,
                              identifier: "learning.candidates")
         appendFullWidth(box, to: mainColumn)
     }
@@ -1191,8 +1351,8 @@ public final class SalesLearningPanel: NSObject {
         stylePreviewBody.alignment = .leading
         stylePreviewBody.spacing = 6
         stylePreviewBody.translatesAutoresizingMaskIntoConstraints = false
-        let box = sectionBox(title: L10n.t(.learningLearnedTitle),
-                             desc: L10n.t(.learningLearnedDesc), body: learnedBody,
+        let box = sectionBox(title: "已经学会",
+                             desc: "这里管理通用习惯。个人偏好请到好友记忆中查看。", body: learnedBody,
                              identifier: "learning.learned")
         appendFullWidth(box, to: mainColumn)
     }
@@ -1201,14 +1361,14 @@ public final class SalesLearningPanel: NSObject {
         let box = sectionBox(title: L10n.t(.learningVersionsTitle),
                              desc: L10n.t(.learningVersionsDesc), body: versionsBody,
                              identifier: "learning.versions")
-        appendFullWidth(box, to: sideColumn)
+        appendFullWidth(box, to: mainColumn)
     }
 
     private func buildRecordsBox() {
         let box = sectionBox(title: L10n.t(.learningRecordsTitle),
                              desc: L10n.t(.learningRecordsDesc), body: recordsBody,
                              identifier: "learning.records")
-        appendFullWidth(box, to: sideColumn)
+        appendFullWidth(box, to: mainColumn)
     }
 
     /// 导入与手工示范合并为侧栏的一张「导入与示范」卡，两个小节仍各自保留完整的控件与文案。
@@ -1273,7 +1433,7 @@ public final class SalesLearningPanel: NSObject {
         appendFullWidth(demoStack, to: stack)
         let box = card(stack)
         box.identifier = NSUserInterfaceItemIdentifier("learning.importDemo")
-        appendFullWidth(box, to: sideColumn)
+        appendFullWidth(box, to: mainColumn)
     }
 
     private func sectionBox(title: String, desc: String, body: NSStackView, identifier: String? = nil) -> NSBox {
@@ -1299,12 +1459,14 @@ public final class SalesLearningPanel: NSObject {
     // MARK: Binding & lifecycle
 
     public func bind(roleId: String, roleName: String, accountId: String?) {
-        let changed = self.roleId != roleId
+        let changed = self.roleId != roleId || self.accountId != (accountId ?? "")
         self.roleId = roleId
         self.roleName = roleName
         self.accountId = accountId ?? ""
         fixtureMode = false
         if changed {
+            mutationToken = UUID()
+            teaching.stringValue = ""
             status = nil
             pendingImport = nil
             selectedScope = []
@@ -1455,6 +1617,12 @@ public final class SalesLearningPanel: NSObject {
     // MARK: Rendering
 
     private func renderAll() {
+        organize.isEnabled = !busy && !loading && !fixtureMode
+        teaching.isEnabled = !busy
+        autoMode.state = status?.setup.autoHabits == true ? .on : .off
+        salesMode.state = status?.setup.styleEnabled == true ? .on : .off
+        autoMode.isEnabled = organize.isEnabled
+        salesMode.isEnabled = organize.isEnabled
         renderMessage()
         renderEmptyState()
         guard status != nil else { return }
@@ -1602,19 +1770,10 @@ public final class SalesLearningPanel: NSObject {
         guard let status = status else { return }
         let candidates = status.candidates
         guard !candidates.isEmpty else {
-            appendFullWidth(label(L10n.t(.learningCandidatesEmptyTitle),
+            appendFullWidth(label("暂时没有需要确认的建议。你可以直接教我一句。",
                                   font: .systemFont(ofSize: 13, weight: .medium),
                                   color: Theme.Colors.textPrimary), to: candidatesBody)
-            let th = status.thresholds
-            appendFullWidth(label(L10n.t(.learningThresholdsFmt, th.minTurns, th.minFriends, th.minDays, th.minRatio * 100.0),
-                                  font: .systemFont(ofSize: 12), color: Theme.Colors.textSecondary), to: candidatesBody)
-            let samples = status.samples
-            appendFullWidth(label(L10n.t(.learningSamplesStatsFmt, samples.total, samples.approved,
-                                                    samples.needsReview, samples.distinctFriends, samples.activeDays),
-                                  font: .systemFont(ofSize: 11), color: Theme.Colors.textSecondary), to: candidatesBody)
-            appendFullWidth(label(L10n.t(.learningAnalyzeHint), font: .systemFont(ofSize: 11),
-                                  color: Theme.Colors.textSecondary), to: candidatesBody)
-            let analyze = BrainSecondaryButton(title: L10n.t(.learningAnalyze), target: self, action: #selector(analyzeTapped))
+            let analyze = BrainSecondaryButton(title: "从聊天中整理", target: self, action: #selector(analyzeTapped))
             analyze.isEnabled = !busy
             analyze.identifier = NSUserInterfaceItemIdentifier("learning.candidates.analyze")
             appendFullWidth(horizontalStack([spacerView(), analyze]), to: candidatesBody)
@@ -1635,7 +1794,7 @@ public final class SalesLearningPanel: NSObject {
         let needsReview = item.status == "needs_review"
         var headViews: [NSView] = [tagView(LearningLogic.kindTitle(item.kind),
                                            color: Theme.Colors.brand, background: Theme.Colors.brandLight)]
-        if !item.scene.isEmpty {
+        if !item.scene.isEmpty && item.scene != "general" && expanded {
             headViews.append(sceneTag(L10n.t(.learningCandidateSceneFmt, item.scene)))
         }
         headViews.append(tagView(L10n.t(.learningSampleStatusNeedsReview),
@@ -1657,13 +1816,13 @@ public final class SalesLearningPanel: NSObject {
         appendFullWidth(label(item.title.isEmpty ? L10n.t(.learningUntitled) : item.title,
                               font: .systemFont(ofSize: 13, weight: .semibold),
                               color: Theme.Colors.textPrimary), to: stack)
-        if !item.description.isEmpty {
+        if !item.description.isEmpty && item.title != item.description {
             let description = label(item.description, font: .systemFont(ofSize: 12),
                                     color: Theme.Colors.textPrimary, maxLines: 2)
             description.toolTip = item.description
             appendFullWidth(description, to: stack)
         }
-        appendFullWidth(statsChipsRow(for: item), to: stack)
+        if expanded { appendFullWidth(statsChipsRow(for: item), to: stack) }
         let risk = item.risk.trimmingCharacters(in: .whitespacesAndNewlines)
         if needsReview || !risk.isEmpty {
             var parts: [String] = []
@@ -1707,26 +1866,9 @@ public final class SalesLearningPanel: NSObject {
     private func renderLearned() {
         clear(learnedBody)
         guard let status = status else { return }
-        let profileStack = NSStackView()
-        profileStack.orientation = .vertical
-        profileStack.alignment = .leading
-        profileStack.spacing = 4
-        appendFullWidth(label(L10n.t(.learningProfileTitle), font: .systemFont(ofSize: 12, weight: .medium),
-                              color: Theme.Colors.textPrimary), to: profileStack)
-        if let profile = status.profile {
-            appendFullWidth(label(L10n.t(.learningProfileFmt, profile.version, profile.items.count,
-                                              LearningLogic.formattedTime(profile.publishedAt)),
-                                  font: .systemFont(ofSize: 11), color: Theme.Colors.textSecondary), to: profileStack)
-            appendFullWidth(label(profile.summary.isEmpty ? L10n.t(.learningProfileSummaryEmpty) : profile.summary,
-                                  font: .systemFont(ofSize: 12), color: Theme.Colors.textPrimary), to: profileStack)
-        } else {
-            appendFullWidth(label(L10n.t(.learningProfileEmpty), font: .systemFont(ofSize: 12),
-                                  color: Theme.Colors.textSecondary), to: profileStack)
-        }
-        appendFullWidth(profileStack, to: learnedBody)
         let learned = status.learned
         if learned.isEmpty {
-            appendFullWidth(label(L10n.t(.learningLearnedEmpty), font: .systemFont(ofSize: 12),
+            appendFullWidth(label("确认使用后，习惯会显示在这里。", font: .systemFont(ofSize: 12),
                                   color: Theme.Colors.textSecondary), to: learnedBody)
         } else {
             appendFullWidth(separator(), to: learnedBody)
@@ -1735,16 +1877,6 @@ public final class SalesLearningPanel: NSObject {
                 if index < learned.count - 1 { appendFullWidth(separator(), to: learnedBody) }
             }
         }
-        appendFullWidth(separator(), to: learnedBody)
-        appendFullWidth(label(L10n.t(.learningPreviewTryTitle), font: .systemFont(ofSize: 12, weight: .medium),
-                              color: Theme.Colors.textPrimary), to: learnedBody)
-        appendFullWidth(label(L10n.t(.learningPreviewTryDesc), font: .systemFont(ofSize: 11),
-                              color: Theme.Colors.textSecondary), to: learnedBody)
-        appendFullWidth(agentInput(stylePreviewField), to: learnedBody)
-        stylePreviewButton.isEnabled = !busy && !loading
-        appendFullWidth(horizontalStack([spacerView(), stylePreviewButton]), to: learnedBody)
-        appendFullWidth(stylePreviewBody, to: learnedBody)
-        renderStylePreviewResult()
     }
 
     private func renderStylePreviewResult() {
@@ -1780,7 +1912,7 @@ public final class SalesLearningPanel: NSObject {
             row.translatesAutoresizingMaskIntoConstraints = false
             var headViews: [NSView] = [tagView(LearningLogic.kindTitle(item.kind),
                                                color: Theme.Colors.brand, background: Theme.Colors.brandLight)]
-            if !item.scene.isEmpty {
+            if !item.scene.isEmpty && item.scene != "general" && expanded {
                 headViews.append(tagView(L10n.t(.learningCandidateSceneFmt, item.scene),
                                          color: Theme.Colors.textSecondary, background: Theme.Colors.statusInactiveBg))
             }
@@ -1789,7 +1921,7 @@ public final class SalesLearningPanel: NSObject {
             appendFullWidth(label(item.title.isEmpty ? L10n.t(.learningUntitled) : item.title,
                                   font: .systemFont(ofSize: 12, weight: .semibold),
                                   color: Theme.Colors.textPrimary), to: row)
-            if !item.description.isEmpty {
+            if !item.description.isEmpty && item.title != item.description {
                 appendFullWidth(label(item.description, font: .systemFont(ofSize: 12),
                                       color: Theme.Colors.textPrimary), to: row)
             }
@@ -1810,7 +1942,7 @@ public final class SalesLearningPanel: NSObject {
         let approved = item.status == "approved"
         var headViews: [NSView] = [tagView(LearningLogic.kindTitle(item.kind),
                                            color: Theme.Colors.brand, background: Theme.Colors.brandLight)]
-        if !item.scene.isEmpty {
+        if !item.scene.isEmpty && item.scene != "general" && expanded {
             headViews.append(sceneTag(L10n.t(.learningCandidateSceneFmt, item.scene)))
         }
         headViews.append(spacerView())
@@ -1823,7 +1955,7 @@ public final class SalesLearningPanel: NSObject {
         appendFullWidth(label(item.title.isEmpty ? L10n.t(.learningUntitled) : item.title,
                               font: .systemFont(ofSize: 13, weight: .semibold),
                               color: Theme.Colors.textPrimary), to: stack)
-        if !item.description.isEmpty {
+        if !item.description.isEmpty && item.title != item.description {
             let description = label(item.description, font: .systemFont(ofSize: 12),
                                     color: Theme.Colors.textPrimary, maxLines: 2)
             description.toolTip = item.description
@@ -1841,7 +1973,13 @@ public final class SalesLearningPanel: NSObject {
             disable.tag = index
             disable.isEnabled = !busy
             disable.identifier = NSUserInterfaceItemIdentifier("learning.learned.disable.\(item.candidateId)")
-            appendFullWidth(horizontalStack([spacerView(), disable]), to: stack)
+            let edit = BrainSecondaryButton(title:"修改",target:self,action:#selector(editLearned(_:)))
+            edit.tag = index
+            appendFullWidth(horizontalStack([spacerView(),edit, disable]), to: stack)
+        } else {
+            let restore = BrainSecondaryButton(title:"恢复",target:self,action:#selector(restoreLearned(_:)))
+            restore.tag = index
+            appendFullWidth(horizontalStack([spacerView(),restore]),to:stack)
         }
         return stack
     }
@@ -2160,6 +2298,17 @@ public final class SalesLearningPanel: NSObject {
         }
     }
 
+    @objc private func restoreLearned(_ button:NSButton) {
+        guard let items = status?.learned, items.indices.contains(button.tag) else { return }
+        let item = items[button.tag]
+        runMutation("已恢复") { try $0.approveLearningCandidate(roleId:$1,candidateId:item.candidateId) }
+    }
+    @objc private func editLearned(_ button:NSButton) {
+        guard let items = status?.learned, items.indices.contains(button.tag) else { return }
+        let item = items[button.tag]
+        guard let edit = promptCandidateEdit(item:item) else { return }
+        runMutation("已更新") { try $0.updateLearningCandidate(roleId:$1,candidateId:item.candidateId,title:edit.title,description:edit.description) }
+    }
     @objc private func disableLearned(_ sender: NSButton) {
         guard !busy, let status = status, sender.tag >= 0, sender.tag < status.learned.count else { return }
         let item = status.learned[sender.tag]

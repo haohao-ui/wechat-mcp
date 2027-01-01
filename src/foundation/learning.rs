@@ -113,6 +113,37 @@ impl LearningState {
     }
 }
 
+pub(crate) fn auto_habits(root: &std::path::Path, account: &str, role: &str) -> Option<String> {
+    let ws = crate::core::brain_profiles::sha256(
+        &crate::core::brain_profiles::canonical(&(account, role)).ok()?,
+    );
+    if root.join(format!("disable-auto-habits-{ws}")).exists() {
+        return None;
+    }
+    let path = super::bridge::resolve_gateway_db();
+    read_auto_habits(&path, &ws, account)
+}
+
+fn read_auto_habits(path: &std::path::Path, ws: &str, account: &str) -> Option<String> {
+    if !path.is_file() {
+        return None;
+    }
+    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let state = load_state_conn(&db, &ws).ok()??;
+    if state.account_id != account || !state.enabled || !state.operator_confirmed {
+        return None;
+    }
+    let profile = active_profile_conn(&db, &state).ok()??;
+    let items = profile["items"].as_array()?;
+    if items.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "通用表达习惯，仅参考语气和顺序。好友专属要求优先，不能改变事实、价格、授权或安全规则。{}",
+        serde_json::to_string(items).ok()?
+    ))
+}
+
 fn load_state_conn(conn: &Connection, workspace_id: &str) -> Result<Option<LearningState>> {
     Ok(conn
         .query_row(
@@ -213,35 +244,8 @@ pub fn history_contact_is_group(
     ) else {
         return false;
     };
-    let kind: Option<String> = conn
-        .query_row(
-            "SELECT c.kind FROM contacts c
-             WHERE c.merged_into IS NULL
-               AND (c.display_name=?2 OR c.contact_id=?2)
-               AND (c.account_id=?1 OR ?1='')
-             LIMIT 1",
-            params![account_id, recipient],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten();
-    if let Some(kind) = kind {
-        return kind == "group";
-    }
-    let kind: Option<String> = conn
-        .query_row(
-            "SELECT c.kind FROM contact_names n JOIN contacts c ON c.contact_id=n.contact_id
-             WHERE c.merged_into IS NULL AND n.raw_name=?2
-               AND (n.account_id=?1 OR ?1='')
-             LIMIT 1",
-            params![account_id, recipient],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten();
-    kind.as_deref() == Some("group")
+    // Exclude ambiguous names from personal learning just like group chats.
+    crate::core::friend_memory::private_match(&conn, account_id, recipient).is_none()
 }
 
 /// 判断某联系人（显示名 + 稳定 ID 集合）是否在授权的学习观察范围内。
@@ -1354,7 +1358,7 @@ fn apply_analysis_conn(conn: &mut Connection, state: &LearningState) -> Result<(
     Ok(())
 }
 
-fn publish_profile_conn(conn: &mut Connection, state: &LearningState) -> Result<i64> {
+fn publish_profile_conn(conn: &Connection, state: &LearningState) -> Result<i64> {
     let ts = now();
     let mut items: Vec<Value> = Vec::new();
     let mut expression_count = 0usize;
@@ -1766,6 +1770,28 @@ pub async fn handle_action(
     let acct = account_id.to_string();
     let role = role_id.map(str::to_string);
     match action {
+        "brain-learning-teach" => {
+            let text=req["instruction"].as_str().unwrap_or("").trim().to_owned();
+            if text.is_empty() || text.chars().count()>500 || is_risky_sales_text(&text) || req["confirmed"]!=true {
+                bail!("invalid_arguments: 请确认一条安全的表达习惯");
+            }
+            let operator=req["operator_id"].as_str().unwrap_or("").to_owned();
+            store.run(move |conn| {
+                let tx=conn.transaction()?;
+                let state=ensure_state_conn(&tx,&ws,&acct)?;
+                if !state.operator_confirmed || state.operator_id!=operator || !state.enabled {bail!("invalid_arguments: 请先确认使用人并开启学习");}
+                let key=format!("teach:{}",crate::core::brain_profiles::sha256(text.as_bytes()));
+                let existing:Option<String>=tx.query_row("SELECT candidate_id FROM learning_candidates WHERE workspace_id=?1 AND account_id=?2 AND operator_id=?3 AND kind='expression' AND description=?4 AND status='approved'",params![ws,acct,operator,text],|r|r.get(0)).optional()?;
+                if existing.is_some(){return build_status_conn(&tx,&ws,&acct,role.as_deref());}
+                let changed=tx.execute("INSERT INTO learning_candidates(candidate_id,workspace_id,account_id,operator_id,candidate_key,kind,title,description,rule_json,status,locked,created_at,updated_at)
+                 VALUES(?1,?2,?3,?4,?5,'expression',?6,?7,?8,'approved',1,?9,?9)
+                 ON CONFLICT(workspace_id,account_id,operator_id,candidate_key) DO UPDATE SET status='approved',updated_at=excluded.updated_at WHERE status='disabled' AND description=excluded.description",
+                 params![new_id(),ws,acct,operator,key,text.chars().take(28).collect::<String>(),text,json!({"instruction":text}).to_string(),now()])?;
+                if changed>0 {publish_profile_conn(&tx,&state)?;}
+                tx.commit()?;
+                build_status_conn(conn,&ws,&acct,role.as_deref())
+            }).await
+        }
         "brain-learning-status" => {
             store
                 .run(move |conn| build_status_conn(conn, &ws, &acct, role.as_deref()))
@@ -1879,7 +1905,7 @@ pub async fn handle_action(
                     let changed = conn.execute(
                         "UPDATE learning_candidates SET status='approved', locked=1, updated_at=?1
                          WHERE candidate_id=?2 AND workspace_id=?3 AND account_id=?4 AND operator_id=?5
-                           AND status IN ('candidate','needs_review','approved')",
+                           AND status IN ('candidate','needs_review','approved','disabled')",
                         params![now(), candidate_id, state.workspace_id, state.account_id, state.operator_id],
                     )?;
                     if changed == 0 {
@@ -1948,6 +1974,7 @@ pub async fn handle_action(
                     let Some(old_status) = old_status else {
                         bail!("not_found: 已学会项不存在");
                     };
+                    if old_status == "disabled" { return build_status_conn(conn,&ws,&acct,role.as_deref()); }
                     if old_status != "approved" && old_status != "needs_review" {
                         bail!("not_found: 当前状态不可停用");
                     }
@@ -1974,7 +2001,7 @@ pub async fn handle_action(
                 }
             }
             if let Some(d) = &description {
-                if d.is_empty() || d.chars().count() > 500 {
+                if d.is_empty() || d.chars().count() > 500 || is_risky_sales_text(d) {
                     bail!("invalid_arguments: 说明长度需为 1-500 字");
                 }
             }
@@ -1999,7 +2026,7 @@ pub async fn handle_action(
                     }
                     if let Some(description) = description {
                         conn.execute(
-                            "UPDATE learning_candidates SET description=?1, updated_at=?2 WHERE candidate_id=?3",
+                            "UPDATE learning_candidates SET description=?1, candidate_key=CASE WHEN candidate_key LIKE 'teach:%' THEN 'manual:' || candidate_id ELSE candidate_key END, rule_json=CASE WHEN kind='expression' THEN json_set(rule_json,'$.instruction',?1) ELSE rule_json END, updated_at=?2 WHERE candidate_id=?3",
                             params![description, now(), candidate_id],
                         )?;
                     }
@@ -2028,14 +2055,26 @@ pub async fn handle_action(
                     if exists.is_none() {
                         bail!("not_found: 版本不存在");
                     }
-                    conn.execute(
+                    let tx=conn.transaction()?;
+                    let mut snapshot=state.clone();
+                    snapshot.active_profile_version=version;
+                    let doc=active_profile_conn(&tx,&snapshot)?.context("missing profile")?;
+                    let items=doc["items"].as_array().context("invalid profile")?;
+                    tx.execute("UPDATE learning_candidates SET status='disabled' WHERE workspace_id=?1 AND account_id=?2 AND operator_id=?3 AND status='approved'",params![ws,acct,state.operator_id])?;
+                    for item in items {
+                        let rule=if item["kind"]=="expression" {json!({"instruction":item["instruction"]})} else {item["rule"].clone()};
+                        let n=tx.execute("UPDATE learning_candidates SET status='approved',locked=1,title=?1,description=?2,rule_json=?3 WHERE candidate_id=?4 AND workspace_id=?5 AND account_id=?6 AND operator_id=?7", params![item["title"].as_str(),item["description"].as_str(),rule.to_string(),item["candidate_id"].as_str(),ws,acct,state.operator_id])?;
+                        if n!=1 {bail!("stale_candidate: 原习惯已删除");}
+                    }
+                    tx.execute(
                         "UPDATE learning_state SET active_profile_version=?1, updated_at=?2 WHERE workspace_id=?3 AND account_id=?4",
                         params![version, now(), state.workspace_id, state.account_id],
                     )?;
-                    conn.execute(
+                    tx.execute(
                         "UPDATE learning_operators SET active_version=?1, updated_at=?2 WHERE workspace_id=?3 AND account_id=?4 AND operator_id=?5",
                         params![version, now(), state.workspace_id, state.account_id, state.operator_id],
                     )?;
+                    tx.commit()?;
                     build_status_conn(conn, &ws, &acct, role.as_deref())
                 })
                 .await
@@ -2578,6 +2617,51 @@ mod tests {
         .unwrap();
         assert_eq!(status["setup"]["operator_confirmed"], true);
         (store, "ws1".to_string())
+    }
+
+    #[tokio::test]
+    async fn modes_share_only_confirmed_scoped_habits() {
+        let root = std::env::temp_dir().join(new_id());
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("test.sqlite3");
+        let store = Store::open(&path).unwrap();
+        let req = json!({"operator_id":"本人","operator_confirmed":true,"style_enabled":false});
+        handle_action(&store, "s", "a", Some("r"), "brain-learning-set", &req)
+            .await
+            .unwrap();
+        let teach = json!({"confirmed":true,"operator_id":"本人","instruction":"先说结论"});
+        handle_action(&store, "s", "a", Some("r"), "brain-learning-teach", &teach)
+            .await
+            .unwrap();
+        assert!(learning_note(&store, "s").await.unwrap().is_none());
+        assert!(
+            read_auto_habits(&path, "s", "a")
+                .unwrap()
+                .contains("先说结论")
+        );
+        assert!(read_auto_habits(&path, "s", "b").is_none());
+        assert!(read_auto_habits(&path, "other", "a").is_none());
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn teach_once_and_rollback_does_not_resurrect() {
+        let (store, ws) = confirmed_store().await;
+        let call = |action, req| handle_action(&store, &ws, "acct", Some("role-1"), action, req);
+        let teach = |text: &str| json!({"confirmed":true,"operator_id":"本人","instruction":text});
+        let first = teach("语气自然");
+        call("brain-learning-teach", &first).await.unwrap();
+        call("brain-learning-teach", &first).await.unwrap();
+        let second = teach("先问时间");
+        call("brain-learning-teach", &second).await.unwrap();
+        let back = json!({"version":1});
+        call("brain-learning-rollback", &back).await.unwrap();
+        let third = teach("用短句");
+        call("brain-learning-teach", &third).await.unwrap();
+        let note = learning_note(&store, &ws).await.unwrap().unwrap();
+        assert_eq!(note["items"].as_array().unwrap().len(), 2);
+        assert!(!note.to_string().contains("先问时间"));
     }
 
     fn candidate_id(status: &Value, key: &str) -> String {

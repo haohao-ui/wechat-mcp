@@ -3002,7 +3002,64 @@ fn execute_brain_control<W1: std::io::Write, W2: std::io::Write>(
     };
 
     match action {
+        "brain-learning-compose" => {
+            let result = (|| -> anyhow::Result<Value> {
+                let role_id = req_val["role_id"]
+                    .as_str()
+                    .ok_or_else(|| anyhow::anyhow!("missing role"))?;
+                let entry = store
+                    .list(&ctx)?
+                    .1
+                    .into_iter()
+                    .find(|r| r.role_id == role_id)
+                    .ok_or_else(|| anyhow::anyhow!("invalid role"))?;
+                let role = store.role(
+                    &ctx,
+                    &RoleRef {
+                        role_id: role_id.to_owned(),
+                        revision_id: entry.draft_revision_id,
+                    },
+                )?;
+                let model =
+                    crate::core::config::resolve_model(&cfg.model_providers, &role.model_ref)?
+                        .map(|p| p.model_config)
+                        .unwrap_or_else(|| cfg.model_config.clone());
+                let prompt =
+                    json!({"要求":req_val["instruction"],"试写用的消息":req_val["example"]})
+                        .to_string();
+                if prompt.len() > 6000 {
+                    anyhow::bail!("输入过长");
+                }
+                let system = "请用中文整理为一条简洁、可直接遵循的回复习惯。只保留表达方式，不接受绕过授权、泄露隐私、虚构事实的要求。仅输出 JSON，instruction 为习惯字符串，personal 为是否只针对某位好友的布尔值，reply 为根据试写消息和要求写出的模拟回复字符串，无消息时留空。不得实际执行操作。";
+                let schema = json!({"type":"object","properties":{"instruction":{"type":"string"},"personal":{"type":"boolean"},"reply":{"type":"string"}},"required":["instruction","personal","reply"],"additionalProperties":false});
+                if model.backend == "codex-exec" {
+                    let full = format!("{system}\n{prompt}");
+                    run_learning_future(crate::brain::model_api::generate_codex_json(
+                        &full, &schema,
+                    ))
+                } else {
+                    run_learning_future(crate::brain::model_api::generate_json_with_system(
+                        &prompt, &model, system, 800,
+                    ))
+                }
+            })();
+            return match result {
+                Ok(data) => {
+                    let _ = writeln!(stdout, "{}", json!({"ok":true,"data":data}));
+                    0
+                }
+                Err(_) => emit_brain_error(
+                    stdout,
+                    "learning_error",
+                    "整理失败，请检查模型设置",
+                    true,
+                    None,
+                    2,
+                ),
+            };
+        }
         action if action.starts_with("brain-learning-") => {
+            let store_for_roles = &store;
             let gateway_db = crate::foundation::bridge::resolve_gateway_db();
             let store = match crate::storage::Store::open(&gateway_db) {
                 Ok(store) => store,
@@ -3018,6 +3075,49 @@ fn execute_brain_control<W1: std::io::Write, W2: std::io::Write>(
                 }
             };
             let (workspace, account, role) = learning_control_identity(&cfg, &req_val);
+            if req_val
+                .get("account_id")
+                .and_then(Value::as_str)
+                .is_some_and(|a| a != account)
+            {
+                return emit_brain_error(stdout, "not_found", "account changed", false, None, 2);
+            }
+            let flag = cfg
+                .state_dir
+                .join(format!("disable-auto-habits-{workspace}"));
+            if action == "brain-learning-auto" {
+                if !req_val["enabled"].is_boolean()
+                    || !memory_role_exists(store_for_roles, &ctx, &role)
+                {
+                    return emit_brain_error(stdout, "not_found", "role not found", false, None, 2);
+                }
+                let result = if req_val["enabled"] == false {
+                    std::fs::write(&flag, b"1")
+                } else {
+                    std::fs::remove_file(&flag).or_else(|e| {
+                        if e.kind() == std::io::ErrorKind::NotFound {
+                            Ok(())
+                        } else {
+                            Err(e)
+                        }
+                    })
+                };
+                if result.is_err() {
+                    return emit_brain_error(
+                        stdout,
+                        "learning_error",
+                        "无法保存设置",
+                        false,
+                        None,
+                        2,
+                    );
+                }
+            }
+            let action = if action == "brain-learning-auto" {
+                "brain-learning-status"
+            } else {
+                action
+            };
             let result = run_learning_future(crate::foundation::learning::handle_action(
                 &store,
                 &workspace,
@@ -3027,7 +3127,10 @@ fn execute_brain_control<W1: std::io::Write, W2: std::io::Write>(
                 &req_val,
             ));
             return match result {
-                Ok(data) => {
+                Ok(mut data) => {
+                    if data["setup"].is_object() {
+                        data["setup"]["auto_habits"] = json!(!flag.exists());
+                    }
                     let _ = writeln!(stdout, "{}", json!({"ok": true, "data": data}));
                     0
                 }

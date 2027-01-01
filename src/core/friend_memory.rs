@@ -379,6 +379,41 @@ fn preview_entries(entries: &[FriendMemoryEntry]) -> (Vec<FriendMemoryItem>, usi
 
 /// Select the entries injected into a private-chat snapshot. Any scope or
 /// storage failure returns empty rather than disrupting message delivery.
+pub(crate) fn private_match(conn: &Connection, account: &str, name: &str) -> Option<String> {
+    if name.trim().is_empty() || account.is_empty() {
+        return None;
+    }
+    let mut q=conn.prepare("SELECT c.contact_id,c.kind FROM contacts c WHERE c.account_id=?1 AND c.merged_into IS NULL AND (c.contact_id=?2 OR c.display_name=?2 OR EXISTS(SELECT 1 FROM contact_names n WHERE n.contact_id=c.contact_id AND n.account_id=?1 AND n.raw_name=?2)) LIMIT 2").ok()?;
+    let mut rows = q.query(params![account, name]).ok()?;
+    let r = rows.next().ok()??;
+    if r.get::<_, String>(1).ok()? != "private" {
+        return None;
+    }
+    let id = r.get::<_, String>(0).ok()?;
+    if rows.next().ok()?.is_some() {
+        return None;
+    }
+    Some(id)
+}
+
+pub(crate) fn copilot_entries(
+    root: &std::path::Path,
+    workspace: &str,
+    name: &str,
+) -> Option<Vec<FriendMemoryItem>> {
+    let (account, role, scope) = crate::foundation::bridge::active_agent_identity(root)?;
+    if scope != workspace {
+        return None;
+    }
+    let db = Connection::open_with_flags(
+        root.join("history/history.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .ok()?;
+    let id = private_match(&db, &account, name)?;
+    Some(preview_entries(&select_entries(&db, &account, &role, &id).ok()?).0)
+}
+
 pub fn context_entries(
     history: &HistoryStore,
     account_id: &str,
@@ -408,8 +443,12 @@ pub fn list_friends(history: &HistoryStore, account_id: &str, role_id: &str) -> 
                   WHERE e.account_id=?1 AND e.role_id=?2 AND e.contact_id=c.contact_id),
                 COALESCE(s.paused,0),
                 COALESCE(s.summarized_through_seq,0),
-                s.last_summary_at, s.last_error
+                s.last_summary_at, s.last_error,
+                COALESCE(m.latest,0), m.recent,
+                (SELECT group_concat(n.raw_name,' ') FROM contact_names n WHERE n.account_id=?1 AND n.contact_id=c.contact_id)
          FROM contacts c
+         LEFT JOIN (SELECT contact_id, MAX(seq) AS latest, MAX(observed_at) AS recent FROM messages
+                    WHERE account_id=?1 GROUP BY contact_id) m ON m.contact_id=c.contact_id
          LEFT JOIN friend_memory_state s
            ON s.account_id=?1 AND s.role_id=?2 AND s.contact_id=c.contact_id
          WHERE c.account_id=?1 AND c.kind='private' AND c.merged_into IS NULL
@@ -424,6 +463,9 @@ pub fn list_friends(history: &HistoryStore, account_id: &str, role_id: &str) -> 
         i64,
         Option<i64>,
         Option<String>,
+        i64,
+        Option<i64>,
+        Option<String>,
     )> = stmt
         .query_map(params![account_id, role_id], |row| {
             Ok((
@@ -435,6 +477,9 @@ pub fn list_friends(history: &HistoryStore, account_id: &str, role_id: &str) -> 
                 row.get(5)?,
                 row.get(6)?,
                 row.get(7)?,
+                row.get(8)?,
+                row.get(9)?,
+                row.get(10)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -448,10 +493,14 @@ pub fn list_friends(history: &HistoryStore, account_id: &str, role_id: &str) -> 
         through,
         last_summary_at,
         last_error,
+        latest,
+        recent,
+        names,
     ) in rows
     {
-        let latest = max_seq(&conn, &contact_id)?;
         friends.push(json!({
+            "recent": recent,
+            "search_names": names,
             "contact_id": contact_id,
             "display_name": display_name,
             "memory_count": memory_count,
@@ -1687,6 +1736,32 @@ mod tests {
     }
 
     #[test]
+    fn recent_times_are_chat_events_not_memory_edits() {
+        let fx = Fx::new();
+        add_manual(
+            &fx.history,
+            "acct",
+            "role_a",
+            "c1",
+            "communication",
+            "对外称呼：林老师",
+            999,
+        )
+        .unwrap();
+        let list = list_friends(&fx.history, "acct", "role_a").unwrap();
+        let rows = list["friends"].as_array().unwrap();
+        assert_eq!(
+            rows.iter().find(|v| v["contact_id"] == "c1").unwrap()["recent"],
+            2
+        );
+        assert_eq!(
+            rows.iter().find(|v| v["contact_id"] == "c2").unwrap()["recent"],
+            3
+        );
+        assert!(context_entries(&fx.history, "acct", "role_b", "c1").is_empty());
+    }
+
+    #[test]
     fn manual_crud_is_strictly_scoped_and_validated() {
         let fx = Fx::new();
         let added = add_manual(
@@ -1961,4 +2036,14 @@ mod tests {
         );
     }
     include!("memory_privacy_tests.rs");
+}
+
+#[test]
+fn duplicate_names_are_not_identity() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE contacts(contact_id,account_id,kind,display_name,merged_into); CREATE TABLE contact_names(contact_id,account_id,raw_name);
+    INSERT INTO contacts VALUES ('id1','a','private','张总',NULL),('id2','a','private','张总',NULL),('id3','b','private','张总',NULL);").unwrap();
+    assert_eq!(private_match(&db, "a", "张总"), None);
+    assert_eq!(private_match(&db, "a", "id2").as_deref(), Some("id2"));
+    assert_eq!(private_match(&db, "b", "张总").as_deref(), Some("id3"));
 }

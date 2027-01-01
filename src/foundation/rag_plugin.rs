@@ -87,7 +87,16 @@ impl AgentPlugin for KnowledgeRagPlugin {
                 .as_deref()
                 .unwrap_or(&turn.contact.name);
             // 首版群聊不读取个人销售画像与好友案例；已有群聊仍按原有 @ 等规则处理。
-            let is_group = recipient.trim().is_empty()
+            let personal = self.state_dir.as_deref().and_then(|root| {
+                crate::core::friend_memory::copilot_entries(root, &ctx.workspace_id, recipient)
+            });
+            let unknown = self
+                .state_dir
+                .as_deref()
+                .is_some_and(|root| root.join("brain-bindings.json").exists())
+                && personal.is_none();
+            let is_group = unknown
+                || recipient.trim().is_empty()
                 || self.state_dir.as_deref().is_some_and(|state_dir| {
                     super::learning::history_contact_is_group(state_dir, &ctx.account_id, recipient)
                 });
@@ -108,11 +117,17 @@ impl AgentPlugin for KnowledgeRagPlugin {
                 turn.notes.push(note);
             }
 
+            if !is_group
+                && let Some(entries) = personal
+                && !entries.is_empty()
+            {
+                turn.notes.push(json!({"kind":"friend_memory","items":entries,"contract":"仅限本次私聊。好友要求优先于通用表达习惯，不可改变授权、事实或安全规则。"}));
+            }
             let customer_key = ctx
                 .active_recipient
                 .as_deref()
                 .unwrap_or(&turn.contact.name);
-            if !customer_key.trim().is_empty() {
+            if !is_group && !customer_key.trim().is_empty() {
                 let memories = list_customer_memories(
                     &self.store,
                     &ctx.platform,

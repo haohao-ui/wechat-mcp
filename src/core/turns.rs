@@ -1106,7 +1106,25 @@ impl BotService {
         (max_recent + self.config.cooldown_seconds as f64 - now).max(0.)
     }
 
+    fn ambiguous_private_target(&self) -> bool {
+        if self.group {
+            return false;
+        }
+        let (Some(h), Some(id)) = (&self.history, &self.contact_id) else {
+            return false;
+        };
+        let db = h.connection();
+        let Ok(conn) = db.lock() else {
+            return true;
+        };
+        crate::core::friend_memory::private_match(&conn, &self.account, &self.recipient).as_ref()
+            != Some(id)
+    }
+
     pub fn target_allowed(&mut self) -> bool {
+        if self.ambiguous_private_target() {
+            return false;
+        }
         if let Some(check) = &self.routing_check {
             let verdict = check();
             if verdict != "allowed" {
@@ -2892,6 +2910,12 @@ impl BotService {
         record: &mut Value,
         generated: Option<Result<Generated>>,
     ) -> Result<Option<Frame>> {
+        if self.ambiguous_private_target() {
+            self.resolve_pending_bubbles(&pending.bubbles, "handoff", Some("无法确认好友身份"))?;
+            self.turn = None;
+            let _ = fs::remove_file(&self.turn_path);
+            return Ok(None);
+        }
         let (brain_reply, failed) = if let Some(result) = generated {
             self.turn = None;
             let _ = fs::remove_file(&self.turn_path);
@@ -3066,12 +3090,29 @@ impl BotService {
                                     friend_memory: if self.group {
                                         Vec::new()
                                     } else if let Some(history) = &self.history {
-                                        crate::core::friend_memory::context_entries(
-                                            history,
-                                            &self.account,
-                                            &role.role_id,
-                                            cid,
-                                        )
+                                        let mut entries =
+                                            crate::core::friend_memory::context_entries(
+                                                history,
+                                                &self.account,
+                                                &role.role_id,
+                                                cid,
+                                            );
+                                        if let Some(content) =
+                                            crate::foundation::learning::auto_habits(
+                                                profile_root,
+                                                &self.account,
+                                                &role.role_id,
+                                            )
+                                        {
+                                            entries.push(
+                                                crate::core::friend_memory::FriendMemoryItem {
+                                                    category: "communication".into(),
+                                                    content,
+                                                    updated_at: None,
+                                                },
+                                            );
+                                        }
+                                        entries
                                     } else {
                                         Vec::new()
                                     },
@@ -3240,6 +3281,11 @@ impl BotService {
             .and_then(|v| v.as_str().map(|s| s.to_string()))
             .unwrap_or_else(|| "send".to_string());
 
+        let action = if self.ambiguous_private_target() {
+            "handoff".to_owned()
+        } else {
+            action
+        };
         if action == "skip" {
             if let (Some(history), Some(_snap)) = (&self.history, &fixed_snapshot) {
                 let dec = json!({"action": "skip"});
@@ -11352,7 +11398,13 @@ mod tests {
         .unwrap();
         let lib=agent::control(&store,&ctx,&json!({"op":"connect","generation":0,"account_id":"fixture","merchant":"east","endpoint":url})).unwrap();
         let mut role = bp::legacy_seed(&ctx, true, 1).unwrap();
-        agent::prepare(&store,&ctx,&mut role,Some(&json!({"skills":[shipment],"connection":lib["catalog"]["connection"]["id"]}))).unwrap();
+        agent::prepare(
+            &store,
+            &ctx,
+            &mut role,
+            Some(&json!({"skills":[shipment],"connection":lib["catalog"]["connection"]["id"]})),
+        )
+        .unwrap();
         let reference = role.reference();
         let access = crate::core::control::ControlContactAccess {
             account_id: "fixture".into(),

@@ -88,6 +88,8 @@ public struct FriendMemoryEntry: Codable, Equatable, Identifiable {
 public struct FriendMemoryFriend: Codable, Equatable {
     public var contactId: String
     public var displayName: String
+    public var recent: Int64?
+    public var searchNames: String?
     public var memoryCount: Int
     public var updatedAt: Int64?
     public var paused: Bool
@@ -98,6 +100,8 @@ public struct FriendMemoryFriend: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case contactId = "contact_id"
         case displayName = "display_name"
+        case recent
+        case searchNames = "search_names"
         case memoryCount = "memory_count"
         case updatedAt = "updated_at"
         case paused
@@ -110,6 +114,8 @@ public struct FriendMemoryFriend: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         contactId = try c.decode(String.self, forKey: .contactId)
         displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? contactId
+        recent = try c.decodeIfPresent(Int64.self, forKey: .recent)
+        searchNames = try c.decodeIfPresent(String.self, forKey: .searchNames)
         memoryCount = try c.decodeIfPresent(Int.self, forKey: .memoryCount) ?? 0
         updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt)
         paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
@@ -338,10 +344,12 @@ extension BrainClient {
         _ = try memoryCall(action, request)
     }
 
-    public func addFriendMemory(roleId: String, contactId: String, category: String, content: String) throws {
-        try memoryMutation("brain-memory-add", [
+    public func addFriendMemory(roleId: String, contactId: String, category: String, content: String, account: String? = nil) throws {
+        var request: [String: Any] = [
             "role_id": roleId, "contact_id": contactId, "category": category, "content": content,
-        ])
+        ]
+        if let account { request["account_id"] = account }
+        try memoryMutation("brain-memory-add",request)
     }
 
     public func updateFriendMemory(roleId: String, contactId: String, entryId: String, expectedVersion: Int64,
@@ -458,6 +466,62 @@ public final class FriendMemoryPanel: NSObject, NSSearchFieldDelegate {
     private var displayedEntries: [FriendMemoryEntry] = []
     private var busySummarize = false
 
+    private let segment = NSSegmentedControl(labels: ["最近联系", "有记忆", "全部好友"], trackingMode: .selectOne, target: nil, action: nil)
+    private func aliasKey(_ id: String) -> String {
+        let key = [list?.accountId ?? accountId, id].map { Data($0.utf8).base64EncodedString() }.joined(separator: ":")
+        return "wbot.localAlias." + key
+    }
+    private func localAlias(_ id: String) -> String? {
+        UserDefaults.standard.string(forKey: aliasKey(id))
+    }
+    @objc private func editAlias() {
+        guard let friend = detail, !fixtureMode else { return }
+        let key = aliasKey(friend.contactId)
+        let alert = NSAlert()
+        alert.messageText = "本地备注 · " + friend.displayName
+        alert.informativeText = "仅用于查找，不会发给 AI。留空恢复微信名称。"
+        let field = NSTextField(frame: NSRect(x: 0,y: 0,width: 300,height: 24))
+        field.stringValue = localAlias(friend.contactId) ?? ""
+        alert.accessoryView = field
+        alert.addButton(withTitle: "保存")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        UserDefaults.standard.set(text.isEmpty ? nil : text, forKey: key)
+        renderAll()
+    }
+    @objc private func editAddress() {
+        guard !fixtureMode, let friend = detail, let account = list?.accountId else { return }
+        let previous = friend.entries.first { $0.category == "communication" && $0.content.hasPrefix("对外称呼：") }
+        let alert = NSAlert()
+        alert.messageText = "对外称呼 · " + friend.displayName
+        alert.informativeText = "助手可以在私聊中使用这个称呼。删除称呼请移除对应记忆。"
+        let field = NSTextField(frame:NSRect(x:0,y:0,width:280,height:24))
+        field.placeholderString = "例如，张总"
+        field.stringValue = previous.map { String($0.content.dropFirst("对外称呼：".count)) } ?? ""
+        alert.accessoryView = field
+        alert.addButton(withTitle:"保存")
+        alert.addButton(withTitle:"取消")
+        let role = roleId, api = client
+        guard alert.runModal() == .alertFirstButtonReturn, role == roleId, account == list?.accountId else { return }
+        let address = field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !address.isEmpty, address.count <= 40 else { showMessage("请填写 1 到 40 个字的称呼",error:true); return }
+        let content = "对外称呼：" + address
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+            let result = Result {
+                if let entry = previous {
+                    try api.updateFriendMemory(roleId:role,contactId:friend.contactId,entryId:entry.entryId,expectedVersion:entry.version,category:"communication",content:content)
+                } else {
+                    try api.addFriendMemory(roleId:role,contactId:friend.contactId,category:"communication",content:content,account:account)
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self = self, self.roleId == role, self.list?.accountId == account else { return }
+                if case .failure(let error) = result { self.showMessage(error.localizedDescription,error:true) }
+                else { self.refresh() }
+            }
+        }
+    }
     private let searchField = NSSearchField()
     private let autoCheck = NSButton(checkboxWithTitle: L10n.t(.memoryAutoToggle), target: nil, action: nil)
     private let friendsScroll = NSScrollView()
@@ -541,7 +605,11 @@ public final class FriendMemoryPanel: NSObject, NSSearchFieldDelegate {
         friendsScroll.documentView = document
         friendsStack.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(friendsStack)
-        let leftColumn = NSStackView(views: [searchBox, friendsScroll])
+        segment.controlSize = .small
+        segment.target = self
+        segment.action = #selector(filterChanged)
+        segment.selectedSegment = 0
+        let leftColumn = NSStackView(views: [searchBox, segment, friendsScroll])
         NSLayoutConstraint.activate([
             friendsScroll.widthAnchor.constraint(equalTo: leftColumn.widthAnchor),
             friendsScroll.heightAnchor.constraint(equalToConstant: 228),
@@ -586,11 +654,15 @@ public final class FriendMemoryPanel: NSObject, NSSearchFieldDelegate {
     }
 
     public func bind(roleId: String, roleName: String, accountId: String?) {
-        let changed = self.roleId != roleId
+        let changed = self.roleId != roleId || self.accountId != (accountId ?? "")
         self.roleId = roleId
         self.roleName = roleName
         self.accountId = accountId ?? ""
         if changed {
+            searchField.stringValue = ""
+            segment.selectedSegment = 0
+            listToken = UUID()
+            detailToken = UUID()
             selectedContactId = nil
             detail = nil
             list = nil
@@ -644,7 +716,7 @@ public final class FriendMemoryPanel: NSObject, NSSearchFieldDelegate {
                        payload.friends.contains(where: { $0.contactId == current }) {
                         // keep selection
                     } else {
-                        self.selectedContactId = payload.friends.first(where: { $0.memoryCount > 0 })?.contactId
+                        self.selectedContactId = payload.friends.max(by: { ($0.recent ?? 0) < ($1.recent ?? 0) })?.contactId
                             ?? payload.friends.first?.contactId
                     }
                     self.renderAll()
@@ -702,10 +774,22 @@ public final class FriendMemoryPanel: NSObject, NSSearchFieldDelegate {
         let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let source = list?.friends ?? []
         filteredFriends = source.filter { friend in
-            query.isEmpty || friend.displayName.lowercased().contains(query) || friend.contactId.lowercased().contains(query)
+            if !query.isEmpty {
+                return [friend.displayName, friend.contactId, friend.searchNames ?? "", localAlias(friend.contactId) ?? ""].contains { $0.lowercased().contains(query) }
+            }
+            switch segment.selectedSegment {
+            case 0: return friend.recent != nil || fixtureMode
+            case 1: return friend.memoryCount > 0
+            default: return true
+            }
+        }.sorted { ($0.recent ?? 0) > ($1.recent ?? 0) }
+        if !fixtureMode && !filteredFriends.contains(where: { $0.contactId == selectedContactId }) {
+            selectedContactId = filteredFriends.first?.contactId
+            detail = nil
+            if let id = selectedContactId { loadDetail(contactId: id) }
         }
         if filteredFriends.isEmpty {
-            let label = NSTextField(labelWithString: L10n.t(.memoryEmptyFriends))
+            let label = NSTextField(labelWithString: !query.isEmpty ? "没有匹配的好友" : segment.selectedSegment == 0 ? "暂无最近聊天，可查看全部好友" : segment.selectedSegment == 1 ? "暂无好友记忆" : L10n.t(.memoryEmptyFriends))
             label.font = NSFont.systemFont(ofSize: 12)
             label.textColor = Theme.Colors.textSecondary
             label.translatesAutoresizingMaskIntoConstraints = false
@@ -724,10 +808,15 @@ public final class FriendMemoryPanel: NSObject, NSSearchFieldDelegate {
             button.tag = index
             button.identifier = NSUserInterfaceItemIdentifier("memory.friend.\(friend.contactId)")
             button.alignment = .left
-            var subtitle = L10n.t(.memoryCountFmt, friend.memoryCount)
+            var subtitle = friend.memoryCount > 0 ? L10n.t(.memoryCountFmt, friend.memoryCount) : ""
+            if let stamp = friend.recent {
+                let date = Date(timeIntervalSince1970: Double(stamp) / (stamp > 100000000000 ? 1000 : 1))
+                let time = DateFormatter.localizedString(from: date, dateStyle: Calendar.current.isDateInToday(date) ? .none : .short, timeStyle: Calendar.current.isDateInToday(date) ? .short : .none)
+                subtitle = subtitle.isEmpty ? time : time + " · " + subtitle
+            } else if subtitle.isEmpty { subtitle = friend.contactId }
             if friend.paused { subtitle += " · " + L10n.t(.memoryPausedTag) }
             else if friend.pendingCount > 0 { subtitle += " · " + L10n.t(.memoryPendingTag) }
-            let title = NSMutableAttributedString(string: friend.displayName + "\n", attributes: [
+            let title = NSMutableAttributedString(string: (localAlias(friend.contactId) ?? friend.displayName) + "\n", attributes: [
                 .font: NSFont.systemFont(ofSize: 13, weight: selected ? .semibold : .regular),
                 .foregroundColor: selected ? Theme.Colors.brand : Theme.Colors.textPrimary,
             ])
@@ -741,7 +830,7 @@ public final class FriendMemoryPanel: NSObject, NSSearchFieldDelegate {
             style.tailIndent = -10
             style.lineBreakMode = .byTruncatingTail
             title.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: title.length))
-            button.toolTip = friend.displayName
+            button.toolTip = friend.displayName + " · " + friend.contactId
             button.attributedTitle = title
             button.translatesAutoresizingMaskIntoConstraints = false
             button.heightAnchor.constraint(equalToConstant: 44).isActive = true
@@ -754,13 +843,13 @@ public final class FriendMemoryPanel: NSObject, NSSearchFieldDelegate {
         detailStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         displayedEntries = []
         guard let detail, detail.contactId == selectedContactId else {
-            let empty = roleId.isEmpty || list?.friends.isEmpty == true
+            let empty = roleId.isEmpty || filteredFriends.isEmpty
             let label = ThemePageStyle.caption(L10n.t(empty ? .memoryEmptyFriends : .loading))
             detailStack.addArrangedSubview(label)
             return
         }
         displayedEntries = detail.entries
-        let name = ThemePageStyle.sectionTitle(detail.displayName)
+        let name = ThemePageStyle.sectionTitle(localAlias(detail.contactId) ?? detail.displayName)
         name.lineBreakMode = .byTruncatingTail
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         name.toolTip = detail.displayName
@@ -790,6 +879,13 @@ public final class FriendMemoryPanel: NSObject, NSSearchFieldDelegate {
         header.translatesAutoresizingMaskIntoConstraints = false
         detailStack.addArrangedSubview(header)
         header.widthAnchor.constraint(equalTo: detailStack.widthAnchor).isActive = true
+        let identity = ThemePageStyle.caption("微信：" + detail.displayName + " · " + detail.contactId)
+        identity.lineBreakMode = .byTruncatingMiddle
+        identity.maximumNumberOfLines = 1
+        identity.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let row = NSStackView(views: [identity, NSView(), NSButton(title:"本地备注",target:self,action:#selector(editAlias)), NSButton(title:"对外称呼",target:self,action:#selector(editAddress))])
+        detailStack.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: detailStack.widthAnchor).isActive = true
         detailStack.addArrangedSubview(scope)
         scope.widthAnchor.constraint(equalTo: detailStack.widthAnchor).isActive = true
 
@@ -915,8 +1011,12 @@ public final class FriendMemoryPanel: NSObject, NSSearchFieldDelegate {
         onEditSharedDocument?()
     }
 
+    @objc private func filterChanged() {
+        searchField.stringValue = ""
+        searchChanged(searchField)
+    }
     @objc private func searchChanged(_ sender: NSSearchField) {
-        renderFriendList()
+        renderAll()
         friendsScroll.documentView?.scroll(.zero)
     }
 

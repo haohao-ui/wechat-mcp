@@ -1344,7 +1344,7 @@ public final class BrainClient {
             args.append("--request-json")
             args.append(jsonStr)
         }
-        return executor(controlBinaryPath(), args, 15.0)
+        return executor(controlBinaryPath(), args, action == "brain-learning-compose" ? 90.0 : 15.0)
     }
 
     public func fetchList() throws -> BrainListPayload {
