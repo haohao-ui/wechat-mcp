@@ -331,11 +331,34 @@ public func sessionStateHumanReadable(
     if state == "needs_recalibration" {
         return L10n.t(.stateNeedsRecalibration)
     }
-    if state == "watching" || state == "listening" {
+    if state == "watching" || state == "listening" || state == "waiting_for_turn"
+        || state == "waiting_for_stable_frame" || state == "gap_retry_wait" {
         return L10n.t(.stateListening)
     }
-    if state == "replied" || state == "replying" {
+    if state == "replied" || state == "replying" || state == "generating"
+        || state == "preparing_media" || state == "sending" || state == "verifying_send" {
         return L10n.t(.stateReplying)
+    }
+    if state == "stopped" || state == "ignored" {
+        return L10n.t(.stateStopped)
+    }
+    if state == "connecting" {
+        return L10n.t(.stateConnecting)
+    }
+    if state == "paused" {
+        return L10n.t(.modePaused)
+    }
+    if state == "waiting_for_upload" {
+        return L10n.t(.stateWaitingForUpload)
+    }
+    if state == "model_retry_wait" || state == "rate_limited" {
+        return L10n.t(.stateRetryWait)
+    }
+    if state == "send_unresolved" {
+        return L10n.t(.stateSendUnresolved)
+    }
+    if state == "history_write_failed" {
+        return L10n.t(.stateHistoryFailed)
     }
     if state == "waiting_for_wechat_window" {
         let combined = "\(reason ?? "") \(code ?? "")"

@@ -148,6 +148,7 @@ public enum L10nKey: String, CaseIterable {
     // 会话状态
     case stateHandoff, stateNeedsRecalibration, stateListening, stateReplying
     case stateWaitRowMissing, stateWaitBlocked, stateWaitWindow, stateWindowNotReady
+    case stateStopped, stateConnecting, stateWaitingForUpload, stateRetryWait, stateSendUnresolved, stateHistoryFailed
     // 设置
     case settingsPermBox, statusOK, statusMissing, statusBlocked, folderNoProblem
     case settingsLanguageBox, languageLabel, languageNote
@@ -2883,6 +2884,18 @@ public enum L10n {
             return e("等待微信窗口中（%@）", "Waiting for the WeChat window (%@)", "En attente de la fenêtre WeChat (%@)", "In attesa della finestra di WeChat (%@)", "Oczekiwanie na okno WeChat (%@)")
         case .stateWindowNotReady:
             return e("窗口未就绪", "window not ready", "fenêtre non prête", "finestra non pronta", "okno nie jest gotowe")
+        case .stateStopped:
+            return e("未监听", "Not watching", "Non surveillée", "Non monitorata", "Nie obserwowana")
+        case .stateConnecting:
+            return e("连接中", "Connecting", "Connexion en cours", "Connessione in corso", "Łączenie")
+        case .stateWaitingForUpload:
+            return e("等待附件处理", "Waiting for attachments", "En attente des pièces jointes", "In attesa degli allegati", "Oczekiwanie na załączniki")
+        case .stateRetryWait:
+            return e("等待重试", "Waiting to retry", "En attente de nouvelle tentative", "In attesa di riprovare", "Oczekiwanie na ponowną próbę")
+        case .stateSendUnresolved:
+            return e("发送待确认", "Delivery unconfirmed", "Envoi à confirmer", "Invio da confermare", "Wysyłka do potwierdzenia")
+        case .stateHistoryFailed:
+            return e("记录失败", "History error", "Erreur d'historique", "Errore della cronologia", "Błąd historii")
 
         // MARK: 设置
         case .settingsPermBox:

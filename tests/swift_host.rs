@@ -2263,6 +2263,23 @@ fn test_session_state_copy_for_missing_row() {
         "人话状态文案必须包含「会话不在列表可见范围」，实际为: {}",
         text
     );
+    for (state, expected) in [
+        ("waiting_for_turn", "监听中"),
+        ("stopped", "未监听"),
+        ("paused", "已暂停"),
+        ("generating", "正在回复"),
+        ("connecting", "连接中"),
+        ("model_retry_wait", "等待重试"),
+    ] {
+        let payload = serde_json::json!({"state": state});
+        let res = run_task5_cmd("session_copy", &payload).expect("session_copy failed");
+        assert_eq!(res["ok"], true);
+        let text = res["text"].as_str().unwrap();
+        assert!(
+            text.contains(expected) && !text.contains("状态未知"),
+            "{state} 状态文案应为「{expected}」而不是状态未知，实际为: {text}"
+        );
+    }
 }
 
 #[test]

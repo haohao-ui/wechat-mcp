@@ -311,7 +311,7 @@ public final class SessionsPageController: NSViewController, ShellPageActionProv
         row.heightAnchor.constraint(equalToConstant: 48).isActive = true
 
         let isHandoff = session.handoff == true || session.state == "handoff"
-        let isListening = !isHandoff && (session.state == "watching" || session.state == "listening")
+        let isListening = !isHandoff && ["watching", "listening", "waiting_for_turn", "waiting_for_stable_frame", "gap_retry_wait"].contains(session.state)
 
         let nameLabel = NSTextField(labelWithString: name)
         nameLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)

@@ -585,12 +585,10 @@ pub(super) async fn text_window(recipient: &str) -> Result<WechatWindow> {
     if normalize_chat_name(recipient).is_empty() {
         bail!("接收人规范化后不能为空");
     }
-    let (window, screens) = tokio::try_join!(
-        query_wechat_window(),
-        super::run_window_tool(&["--screens"])
-    )?;
-    let screens: Vec<WindowRect> = serde_json::from_str(&screens)?;
-    if window.on_screen && super::adjusted_window_rect(window.rect, &screens)?.is_none() {
+    let window = query_wechat_window().await?;
+    // A window dragged a few pixels off-screen is still fully usable and OCR-verifiable.
+    // Only require a usable size; guarded sends must never move the user's window anyway.
+    if window.on_screen && window.rect.width >= 800.0 && window.rect.height >= 600.0 {
         let (field, title) =
             tokio::join!(read(&window, Region::Search), verify_chat_title(recipient));
         let field = field?;
