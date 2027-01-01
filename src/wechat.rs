@@ -1692,7 +1692,7 @@ fn parse_profile_nickname(items: &[OcrItem]) -> Result<String> {
         .iter()
         .filter(|item| {
             item.y < id_line.y - 0.001
-                && id_line.y - item.y <= 0.07
+                && id_line.y - item.y <= 0.12
                 && (item.x - id_line.x).abs() <= 0.15
                 && !item.text.contains("微信号")
                 && !item.text.contains("地区")
@@ -1706,6 +1706,7 @@ fn parse_profile_nickname(items: &[OcrItem]) -> Result<String> {
     let nickname = raw
         .trim_matches(|c: char| {
             c.is_whitespace()
+                || c.is_ascii_punctuation()
                 || matches!(
                     c,
                     '『' | '』'
@@ -1717,8 +1718,14 @@ fn parse_profile_nickname(items: &[OcrItem]) -> Result<String> {
                         | '”'
                         | '‘'
                         | '’'
-                        | '"'
-                        | '|'
+                        | '，'
+                        | '。'
+                        | '、'
+                        | '；'
+                        | '：'
+                        | '！'
+                        | '？'
+                        | '·'
                 )
         })
         .trim();
@@ -2710,12 +2717,18 @@ mod profile_nickname_tests {
     #[test]
     fn reads_nickname_line_above_wechat_id() {
         let items = vec![
+            item("爱咖啡_", 0.368, 0.129),
+            item("微信号：get8068", 0.36, 0.213),
+            item("地区：爱尔兰 科克", 0.37, 0.263),
+        ];
+        assert_eq!(parse_profile_nickname(&items).unwrap(), "爱咖啡");
+        let full_screen = vec![
             item("午夜咖啡", 0.34, 0.15),
             item("爱咖啡』", 0.118, 0.193),
             item("微信号：get8068", 0.118, 0.22),
             item("地区：爱尔兰科克", 0.118, 0.237),
         ];
-        assert_eq!(parse_profile_nickname(&items).unwrap(), "爱咖啡");
+        assert_eq!(parse_profile_nickname(&full_screen).unwrap(), "爱咖啡");
     }
 
     #[test]
