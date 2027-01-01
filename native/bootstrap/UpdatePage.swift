@@ -1080,6 +1080,13 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
         if let date = date {
             return formatDate(date.timeIntervalSince1970)
         }
+        let utc = DateFormatter()
+        utc.locale = Locale(identifier: "en_US_POSIX")
+        utc.timeZone = TimeZone(secondsFromGMT: 0)
+        utc.dateFormat = "yyyy-MM-dd HH:mm 'UTC'"
+        if let date = utc.date(from: raw) {
+            return formatDate(date.timeIntervalSince1970)
+        }
         return raw
     }
 

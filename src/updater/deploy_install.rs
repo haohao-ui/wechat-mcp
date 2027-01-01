@@ -370,6 +370,29 @@ fn stop_core_for_install(state: &Path, paths: &DeployPaths) -> Result<File> {
         fs::remove_file(&paths.core_enabled)?;
         sync_dir(paths.core_enabled.parent().unwrap())?;
     }
+    // The host supervisor polls core.enabled asynchronously. Ask the running
+    // core to stop gracefully now so an install cannot time out waiting for a
+    // UI status timer. SIGTERM follows serve-core's normal shutdown path.
+    if let Ok(output) = Command::new("/bin/ps")
+        .args(["-axo", "pid=,uid=,command="])
+        .output()
+    {
+        let uid = unsafe { libc::geteuid() };
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            let mut fields = line.split_whitespace();
+            let (Some(pid), Some(owner)) = (fields.next(), fields.next()) else {
+                continue;
+            };
+            let command = fields.collect::<Vec<_>>().join(" ");
+            if owner.parse::<u32>().ok() == Some(uid)
+                && command.contains("wechat-mcp")
+                && command.contains("serve-core")
+                && let Ok(pid) = pid.parse::<i32>()
+            {
+                let _ = unsafe { libc::kill(pid, libc::SIGTERM) };
+            }
+        }
+    }
     let deadline = Instant::now() + Duration::from_secs(60);
     while crate::core::serve::core_is_running(state) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
