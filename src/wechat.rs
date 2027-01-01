@@ -1745,10 +1745,18 @@ pub async fn detect_logged_in_nickname() -> Result<String> {
     let tmp_file =
         std::env::temp_dir().join(format!("wechat_profile_{}.png", uuid::Uuid::new_v4()));
     let read = async {
+        // 资料卡是独立浮层窗口，截微信主窗口拍不到它；只截主窗口左上角资料卡所在区域。
+        let region = format!(
+            "{},{},{},{}",
+            (window.rect.x + 40.0).round() as i64,
+            (window.rect.y + 35.0).round() as i64,
+            310,
+            350
+        );
         let status = crate::desktop::overlay::capture(
             Command::new("screencapture")
                 .kill_on_drop(true)
-                .args(["-l", &window.window_id.to_string(), "-x", "-o", "-t", "png"])
+                .args(["-R", &region, "-x"])
                 .arg(&tmp_file)
                 .status(),
         )
