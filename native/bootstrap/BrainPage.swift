@@ -2778,7 +2778,7 @@ public final class BrainPageController: NSViewController, ShellPageActionProvidi
     private func updateBindingsUI() {
         guard let payload = listPayload else { return }
         defaultRolePopup.removeAllItems()
-        
+
         let placeholderTitle = L10n.t(.brainSelectDefaultRolePlaceholder)
         defaultRolePopup.addItem(withTitle: placeholderTitle)
         defaultRolePopup.item(at: 0)?.representedObject = nil

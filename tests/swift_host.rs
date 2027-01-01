@@ -3963,16 +3963,16 @@ import AppKit
 
 func testSegmented() -> Int32 {
     let control = NSSegmentedControl(labels: ["Tab A", "Tab B"], trackingMode: .selectOne, target: nil, action: nil)
-    
+
     // 设置带图标的分段
     let dummyImage = NSImage(size: NSSize(width: 16, height: 16))
     dummyImage.isTemplate = true
     control.setImage(dummyImage, forSegment: 0)
-    
+
     // 连续调用两次 styleSegmented
     ThemePageStyle.styleSegmented(control)
     ThemePageStyle.styleSegmented(control)
-    
+
     let heightConstraints = control.constraints.filter { $0.firstAttribute == .height }
     if heightConstraints.count != 1 {
         fputs("Expected exactly 1 height constraint, got \(heightConstraints.count)\n", stderr)
@@ -3982,7 +3982,7 @@ func testSegmented() -> Int32 {
         fputs("Expected height constraint constant 28.0, got \(heightConstraints[0].constant)\n", stderr)
         return 2
     }
-    
+
     // 验证带图标的分段在 cell 转换与多次调用后 image(forSegment:) 仍然存在
     guard let retrievedImg = control.image(forSegment: 0) else {
         fputs("Expected image for segment 0 to be preserved\n", stderr)
@@ -4021,13 +4021,13 @@ func testSegmented() -> Int32 {
         }
         NSGraphicsContext.restoreGraphicsState()
     }
-    
+
     // 额外验证：如果外部控件已有自定义 height 约束（如 36），调用后 constant 会被收敛为 28 且不产生重复
     let externalControl = NSSegmentedControl(labels: ["Left", "Right"], trackingMode: .selectOne, target: nil, action: nil)
     let preExisting = externalControl.heightAnchor.constraint(equalToConstant: 36)
     preExisting.isActive = true
     ThemePageStyle.styleSegmented(externalControl)
-    
+
     let extHeights = externalControl.constraints.filter { $0.firstAttribute == .height }
     if extHeights.count != 1 {
         fputs("Expected external control to maintain 1 height constraint, got \(extHeights.count)\n", stderr)
