@@ -869,6 +869,7 @@ func withDesktop<T>(wait: Bool = true, _ operation: () throws -> T) throws -> T 
 @main
 struct BotWorkerMain {
     static func main() {
+        var boundSocketPath: String? = nil
         do {
             try checkPrivate(base,type:.typeDirectory,mode:0o700)
             try checkPrivate(base.appendingPathComponent("bot-worker.enabled"),type:.typeRegular,mode:0o600)
@@ -896,6 +897,7 @@ struct BotWorkerMain {
             defer { close(fd); try? FileManager.default.removeItem(atPath:path) }
             let bound=withUnsafePointer(to:&addr) { $0.withMemoryRebound(to:sockaddr.self,capacity:1) { bind(fd,$0,socklen_t(MemoryLayout<sockaddr_un>.size)) } }
             guard bound==0 else { throw Failure.invalid("socket_bind_failed") }
+            boundSocketPath = path
             try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:path)
             guard listen(fd,1)==0 else { throw Failure.invalid("socket_listen_failed") }
             let worker=try CaptureWorker()
@@ -933,10 +935,20 @@ struct BotWorkerMain {
                         }
                         response=["id":id,"protocol_version":1,"ok":true,"result":result,"ocr":ocrReport]
                     } catch { response=["id":id,"protocol_version":1,"ok":false,"error":String(describing:error),"ocr":ocrReport] }
-                    var data=try JSONSerialization.data(withJSONObject:response,options:.sortedKeys);data.append(10)
-                    handle.write(data)
+                    let data: Data
+                    do {
+                        data = try JSONSerialization.data(withJSONObject:response,options:.sortedKeys)
+                    } catch {
+                        let fallback: [String: Any] = ["id": id, "protocol_version": 1, "ok": false, "error": "response_encode_failed: \(error)", "ocr": ocrReport]
+                        data = try JSONSerialization.data(withJSONObject:fallback,options:.sortedKeys)
+                    }
+                    var lineData = data; lineData.append(10)
+                    handle.write(lineData)
                 }
             }
-        } catch { fputs("wechat_bot_worker: \(error)\n",stderr); exit(1) }
+        } catch {
+            if let bound = boundSocketPath { try? FileManager.default.removeItem(atPath: bound) }
+            fputs("wechat_bot_worker: \(error)\n",stderr); exit(1)
+        }
     }
 }

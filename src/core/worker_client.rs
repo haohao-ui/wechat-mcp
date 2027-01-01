@@ -1,6 +1,6 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -298,6 +298,20 @@ fn drop_text_inside_media(frame: &mut Frame) {
     });
 }
 
+fn worker_lock_held(path: &Path) -> bool {
+    use fs2::FileExt;
+    let Ok(file) = OpenOptions::new().read(true).write(true).open(path) else {
+        return false;
+    };
+    match file.try_lock_exclusive() {
+        Ok(()) => {
+            let _ = fs2::FileExt::unlock(&file);
+            false
+        }
+        Err(_) => true,
+    }
+}
+
 impl WorkerClient {
     pub fn new(
         base_dir: PathBuf,
@@ -387,20 +401,44 @@ impl WorkerClient {
         // The worker exits on EOF. Relaunch the installed helper directly
         // instead of blocking the shared navigator on an unrelated read.
         #[cfg(target_os = "macos")]
-        if !self.socket_path.exists()
-            && self.base_dir
-                == PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".wechat-rpa")
+        if self.base_dir
+            == PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".wechat-rpa")
             && !self.stop_requested()
             && !fs::symlink_metadata(&worker_bin)?.file_type().is_symlink()
         {
-            if let Ok(mut process) = tokio::process::Command::new(&worker_bin)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .spawn()
-            {
-                tokio::spawn(async move {
-                    let _ = process.wait().await;
-                });
+            // A helper that died without cleanup leaves bot-worker.sock behind.
+            // The lock tells us whether a live helper still owns the socket; only
+            // remove an orphaned socket and relaunch when the lock is free.
+            let lock_path = self.base_dir.join("bot-worker.lock");
+            if !worker_lock_held(&lock_path) {
+                if let Ok(meta) = fs::symlink_metadata(&self.socket_path)
+                    && meta.file_type().is_socket()
+                    && unsafe { meta.uid() == getuid() }
+                    && meta.permissions().mode() & 0o077 == 0
+                {
+                    let _ = fs::remove_file(&self.socket_path);
+                }
+                if !self.socket_path.exists() {
+                    let log_dir = self.base_dir.join("logs");
+                    let _ = fs::create_dir_all(&log_dir);
+                    let stderr = OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .mode(0o600)
+                        .open(log_dir.join("bot-worker.stderr.log"))
+                        .map(std::process::Stdio::from)
+                        .unwrap_or_else(|_| std::process::Stdio::null());
+                    if let Ok(mut process) = tokio::process::Command::new(&worker_bin)
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(stderr)
+                        .spawn()
+                    {
+                        tokio::spawn(async move {
+                            let _ = process.wait().await;
+                        });
+                    }
+                }
             }
         }
         match self.connect(5).await {
@@ -3987,5 +4025,25 @@ mod tests {
         assert_eq!(images[1].source, "preview");
 
         assert!(failed.is_empty());
+    }
+
+    #[test]
+    fn worker_lock_detects_live_and_stale_helpers() {
+        use fs2::FileExt;
+        let dir = std::env::temp_dir().join(format!("worker-lock-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bot-worker.lock");
+        assert!(!worker_lock_held(&path));
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        file.try_lock_exclusive().unwrap();
+        assert!(worker_lock_held(&path));
+        drop(file);
+        assert!(!worker_lock_held(&path));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
