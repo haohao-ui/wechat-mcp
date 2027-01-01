@@ -34,6 +34,7 @@ const BINS: &[&str] = &[
     "wechat_runtime",
     "wechat_overlay",
     "wechat_bot_worker",
+    "wechat_copilot",
 ];
 
 #[derive(Debug, Serialize)]

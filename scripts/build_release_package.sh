@@ -55,6 +55,7 @@ swiftc -O -target "${ARCH}-apple-macos12" native/wechat_window.swift -o "$BUILD_
 swiftc -O -target "${ARCH}-apple-macos12" -parse-as-library native/wechat_bubbles.swift native/common/*.swift native/eyes/*.swift -o "$BUILD_DIR/wechat_bubbles"
 swiftc -O -target "${ARCH}-apple-macos12" -parse-as-library native/macos/*.swift -o "$BUILD_DIR/wechat_runtime"
 swiftc -O -target "${ARCH}-apple-macos12" native/overlay/main.swift -o "$BUILD_DIR/wechat_overlay"
+swiftc -O -target "${ARCH}-apple-macos12" native/copilot/main.swift -o "$BUILD_DIR/wechat_copilot"
 swiftc -O -target "${ARCH}-apple-macos12" -parse-as-library -D BOT_WORKER native/wechat_bubbles.swift native/common/*.swift native/eyes/*.swift native/action/*.swift native/bot/*.swift -o "$BUILD_DIR/wechat_bot_worker"
 swiftc -O -target "${ARCH}-apple-macos12" native/bootstrap/*.swift native/eyes/Screens.swift -o "$BUILD_DIR/wechat-cs-host"
 
@@ -74,6 +75,7 @@ BINARIES=(
   wechat_runtime
   wechat_overlay
   wechat_bot_worker
+  wechat_copilot
 )
 
 for b in "${BINARIES[@]}"; do
