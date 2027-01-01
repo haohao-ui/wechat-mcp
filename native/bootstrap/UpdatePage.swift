@@ -1036,10 +1036,25 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
         refreshActionButton()
     }
 
+    private func versionRecordURL() -> URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".wechat-rpa/VERSION")
+    }
+
     private func runningAppTitle() -> String {
+        if let text = try? String(contentsOf: versionRecordURL(), encoding: .utf8) {
+            let recorded = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !recorded.isEmpty && recorded.count <= 128 { return "Wbot " + recorded }
+        }
         guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
               !version.isEmpty else { return "Wbot" }
         return "Wbot " + version
+    }
+
+    private func deployedAtTimestamp() -> Double? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: versionRecordURL().path),
+              let date = attributes[.modificationDate] as? Date else { return nil }
+        return date.timeIntervalSince1970
     }
 
     private func formatDate(_ timestamp: Double) -> String {
@@ -1087,7 +1102,8 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
         } else {
             currentVersionLabel.stringValue = runningAppTitle()
         }
-        let timeText = release.installedAt.map { formatDate($0) } ?? L10n.t(.updateSimpleUnknown)
+        let timeTimestamp = release.installedAt ?? deployedAtTimestamp()
+        let timeText = timeTimestamp.map { formatDate($0) } ?? L10n.t(.updateSimpleUnknown)
         currentUpdatedLabel.stringValue = L10n.t(.updateSimpleUpdatedFmt, timeText)
 
         if payload.transaction.status == .recoveryRequired {
