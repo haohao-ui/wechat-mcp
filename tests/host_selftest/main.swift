@@ -290,7 +290,7 @@ func run() -> Int32 {
 
             // 1. codex-exec 隐藏三个字段
             let codexDraft = ModelPageDraft(backend: "codex-exec")
-            let codexVC = ModelPageController(initialDraft: codexDraft)
+            let codexVC = ModelEditorController(initialDraft: codexDraft)
             codexVC.loadViewIfNeeded()
             guard codexVC.isConnectionCardHidden else {
                 fputs("FAIL: connection card must be hidden for codex-exec\n", stderr)
@@ -313,7 +313,7 @@ func run() -> Int32 {
                 fputs("FAIL: unset openai-compatible must be unconfigured\n", stderr)
                 return 4
             }
-            let unsetVC = ModelPageController(initialDraft: unsetDraft)
+            let unsetVC = ModelEditorController(initialDraft: unsetDraft)
             unsetVC.loadViewIfNeeded()
             guard !unsetVC.isConnectionCardHidden else {
                 fputs("FAIL: connection card must be visible for openai-compatible\n", stderr)
@@ -340,7 +340,7 @@ func run() -> Int32 {
                 fputs("FAIL: configuredDraft must be configured\n", stderr)
                 return 8
             }
-            let configuredVC = ModelPageController(initialDraft: configuredDraft)
+            let configuredVC = ModelEditorController(initialDraft: configuredDraft)
             configuredVC.loadViewIfNeeded()
             guard configuredVC.isTopStatusConfigured else {
                 fputs("FAIL: configuredVC top status must be configured\n", stderr)

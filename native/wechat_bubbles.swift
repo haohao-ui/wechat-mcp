@@ -271,8 +271,6 @@ struct ThemeProfile {
     let isForeground: (Int,Int,Int) -> Bool
 }
 
-func isOwnGreen(_ r: Int, _ g: Int, _ b: Int) -> Bool { g > 110 && g > r+45 && g > b+30 }
-
 func themeProfiles(_ layout: WechatLayout) -> [ThemeProfile] {
     var profiles: [ThemeProfile] = []
     if let dark = layout.themes["wechat-4-dark"],
@@ -310,7 +308,7 @@ func themeProfiles(_ layout: WechatLayout) -> [ThemeProfile] {
 
 /// Picks the theme whose background fills most of the chat area; refuses light/unknown frames
 /// rather than interpreting arbitrary rectangles as messages.
-func detectTheme(_ pixels: [UInt8], count: Int, profiles: [ThemeProfile]) throws -> ThemeProfile {
+func detectTheme(_ pixels: [UInt8], count: Int, profiles: [ThemeProfile], verifiedTheme: String? = nil) throws -> ThemeProfile {
     // Explicitly typed sampling loop: the one-line stride+map form below makes some
     // swiftc versions give up with "unable to type-check this expression in reasonable
     // time" on the CI runner, even though the expression is otherwise correct.
@@ -321,8 +319,12 @@ func detectTheme(_ pixels: [UInt8], count: Int, profiles: [ThemeProfile]) throws
         samples.append((Int(pixels[i*4]), Int(pixels[i*4+1]), Int(pixels[i*4+2])))
         i += 101
     }
-    for profile in profiles where samples.filter({ profile.isBackground($0.r,$0.g,$0.b) }).count > samples.count/2 {
-        return profile
+    let green = samples.filter { isOwnGreen($0.r, $0.g, $0.b) }.count
+    for profile in profiles where verifiedTheme == nil || verifiedTheme == profile.name {
+        let matches = samples.filter { profile.isBackground($0.r,$0.g,$0.b) }.count
+        if matches * 2 > samples.count { return profile }
+        if verifiedTheme == profile.name, green * 5 >= samples.count,
+           matches * 5 >= samples.count, matches * 2 > samples.count - green { return profile }
     }
     throw Failure.invalid("uncalibrated_theme")
 }
@@ -461,7 +463,7 @@ func analyzeFrame(_ captured: CGImage, window: [String:Any], mediaRoot: URL? = n
         context.draw(chat,in:CGRect(x:0,y:0,width:width,height:height)); return true
     }
     guard rendered else { throw Failure.invalid("bitmap_failed") }
-    let theme = try detectTheme(pixels, count:width*height, profiles:themeProfiles(layout))
+    let theme = try detectTheme(pixels, count:width*height, profiles:themeProfiles(layout), verifiedTheme:anchorReport.theme)
     func color(_ index: Int) -> Int {
         theme.kind(Int(pixels[index*4]),Int(pixels[index*4+1]),Int(pixels[index*4+2]))
     }
@@ -496,7 +498,24 @@ func analyzeFrame(_ captured: CGImage, window: [String:Any], mediaRoot: URL? = n
     var bubbles: [[String:Any]] = []
     for (box,kind) in regions.sorted(by:{ $0.0.y < $1.0.y }) {
         let body=texts.filter { $0.x >= Double(box.x) && $0.x < Double(box.x+box.width) &&
-                              $0.y >= Double(box.y) && $0.y < Double(box.y+box.height) }.map(\.body).joined(separator:"\n")
+                              $0.y >= Double(box.y) && $0.y < Double(box.y+box.height) }.map { line -> String in
+            #if BOT_WORKER
+            if group && kind == 1 && (line.body.contains("@") || line.body.contains("＠")) {
+                let mid = Int(line.y.rounded())
+                let rows = max(box.y+2, mid-8)..<min(box.y+box.height-2, mid+9)
+                let dark = theme.name == "wechat-4-dark"
+                let ink = (box.x+6..<box.x+box.width-5).map { x in
+                    rows.contains { y in
+                        let offset = (y*width+x)*4
+                        let green = pixels[offset+1]
+                        return dark ? green > 90 : green < 180
+                    }
+                }
+                return restoreMentionSpace(line.body, ink: ink)
+            }
+            #endif
+            return line.body
+        }.joined(separator:"\n")
         if body.isEmpty { continue }
         var bytes = Data()
         for y in box.y..<(box.y+box.height) {
@@ -601,6 +620,24 @@ func analyzeFrame(_ captured: CGImage, window: [String:Any], mediaRoot: URL? = n
             if let label=label { bubbles[index]["sender"]=label.body }
         }
     }
+    #if BOT_WORKER
+    if !group { repairSequenceOCR(&bubbles) }
+    // A native reference lives below its parent balloon. Keep this separate
+    // from the new body (especially for group mentions and command routing).
+    for i in bubbles.indices where bubbles[i]["direction"] as? String == "inbound_visual" {
+        guard let y=bubbles[i]["y"] as? Int, let h=bubbles[i]["height"] as? Int,
+              let x=bubbles[i]["x"] as? Int else { continue }
+        let bottom=Double(y+h)
+        let next=i+1 < bubbles.count ? (bubbles[i+1]["y"] as? Int ?? height) : height
+        let refs=texts.filter { t in
+            t.y>bottom+3 && t.y<bottom+30 && t.y<Double(next)-(group ? 24 : 1)
+              && t.x>Double(x) && t.x<Double(width-10)
+              && t.body.range(of:#"^[^:：\n]{1,48}[:：]\s*\S"#,options:.regularExpression) != nil
+              && t.body.range(of:#"\d{1,2}:\d{2}"#,options:.regularExpression) == nil
+        }
+        if refs.count == 1 { bubbles[i]["quoted_text"]=refs[0].body }
+    }
+    #endif
     var result: [String:Any] = ["profile":theme.name,"scale":scale,"title_lines":titleNames,
         "bubbles":bubbles,"platform_message_verified":false,"sender_verified":false,
         "width":full.width,"height":full.height,"captured_width":captured.width,"clipped_bubble":clippedBubble]

@@ -7,6 +7,8 @@
 - `Supervisor.swift`：纯逻辑退避状态机（`RestartPolicy`：退避序列 5s、15s、60s、60s，滚动 1 小时 5 次上限后停止重试）。
 - `Probe.swift`：只读取显示器、微信窗口元数据和当前进程权限，不保存聊天内容。
 - `main.swift`：AppKit 环境检查、用户主动请求权限、启动桌面服务。
+- `MenuBarController.swift`：菜单栏图标（左键显示/隐藏主窗口）与右键菜单（显示主窗口、暂停/恢复自动回复、重新检查、重启桌面服务、吸附开关、退出）。
+- `WindowDocking.swift`：更紧凑的默认内容尺寸（960×680）与窗口吸附；宿主窗口贴在微信主窗口右侧、顶边对齐，跟随微信窗口移动，空间不足时贴到屏幕右边缘。右键菜单可关闭吸附；开关保存在 `UserDefaults` 的 `host_dock_to_wechat_right`。
 - `SocketWorker.swift`：当前用户专用的本机连接、MCP 子进程退避托管、退出日志记录与清理。
 - `gateway.test.json`：单个 `test-desktop` 桌面账号路由；不是微信账号身份验证结果。
 - `local.wechat-mcp.host.plist`：LaunchAgent 模板，用于登录自启及异常崩溃保活（`KeepAlive={SuccessfulExit=false}`，`ThrottleInterval=30`）。

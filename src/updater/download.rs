@@ -258,6 +258,10 @@ pub async fn download_candidate(
         highest,
     )?;
     let manifest = verified.manifest();
+    anyhow::ensure!(
+        super::check::production_version(&manifest.channel, &manifest.release_id),
+        "stable_only"
+    );
     let state = PrivateDirectory::open(&config.state_dir)?;
     let _download_lock = state.exclusive_lock("update-download.lock")?;
     let downloads = state.child("update-downloads", false)?;
@@ -377,7 +381,7 @@ pub(crate) mod tests {
                 .unwrap()
                 .as_secs();
             let manifest: ReleaseManifest = serde_json::from_value(serde_json::json!({
-                "manifest_schema":1,"release_id":"1.0.0-downloadtest","sequence":1,"channel":"stable",
+                "manifest_schema":1,"release_id":"1.0.0","sequence":1,"channel":"stable",
                 "published_at":now - 60,"expires_at":now + 3600,
                 "target":{"os":"macos","arch":std::env::consts::ARCH,"min_os_version":"12.0","max_os_version":null},
                 "artifact":{"filename":"payload.tar.gz","sha256":hex_digest(Sha256::digest(payload).as_slice()),"size_bytes":payload.len(),"max_unpacked_bytes":1024,"max_file_count":10},

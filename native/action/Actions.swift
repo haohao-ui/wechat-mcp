@@ -58,11 +58,14 @@ final class Actions {
 
     /// Returns where it pressed (a context menu opens there, not at the control's centre).
     @discardableResult
-    func click(_ rect: CGRect, button: CGMouseButton = .left, within container: CGRect? = nil) throws -> CGPoint {
+    func click(_ rect: CGRect, button: CGMouseButton = .left, within container: CGRect? = nil,
+               beforePress: (CGPoint) throws -> Void = { _ in }) throws -> CGPoint {
         let plan = try plan(rect, within:container)
         guard let point = plan.press else { throw ActionError.targetNotReached }
         try executor.run(plan.moves)
-        try executor.press(at:point, button:button, dwell:plan.dwell, hold:plan.hold)
+        executor.sink.sleep(plan.dwell)
+        try beforePress(point)
+        try executor.press(at:point, button:button, dwell:0, hold:plan.hold)
         return point
     }
 

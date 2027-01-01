@@ -538,6 +538,144 @@ pub async fn generate_codex_exec(
     validate_reply(reply_str)
 }
 
+/// Generic JSON generation for background features such as memory summaries.
+/// Uses the configured OpenAI-compatible backend without tools; retries only
+/// malformed JSON, never side-effecting operations.
+pub async fn generate_json_with_system(
+    prompt: &str,
+    config: &ModelConfig,
+    system: &str,
+    max_tokens: u32,
+) -> Result<Value> {
+    let config_val = serde_json::to_value(config)?;
+    validate_config(&config_val)?;
+    let mut payload = json!({
+        "model": config.model.as_deref().unwrap_or(""),
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": prompt}
+        ],
+        "stream": false,
+        "max_tokens": max_tokens
+    });
+    if config.json_output.unwrap_or(true) {
+        payload["response_format"] = json!({"type": "json_object"});
+    }
+    let mut last_content = String::new();
+    for _attempt in 0..2 {
+        let result = request_completion(config, &payload).await?;
+        let choices = result.get("choices").and_then(|c| c.as_array());
+        let Some(arr) = choices else {
+            bail!("model response missing or incomplete");
+        };
+        if arr.len() != 1 {
+            bail!("model response missing or incomplete");
+        }
+        let choice = &arr[0];
+        if choice.get("finish_reason").and_then(Value::as_str) != Some("stop") {
+            bail!("model response missing or incomplete");
+        }
+        let message = choice.get("message");
+        let has_tool_calls = message
+            .and_then(|m| m.get("tool_calls"))
+            .is_some_and(|tc| !tc.is_null());
+        if has_tool_calls {
+            bail!("expected model text without tool calls");
+        }
+        let Some(content) = message.and_then(|m| m.get("content")).and_then(Value::as_str) else {
+            bail!("expected model text without tool calls");
+        };
+        last_content = content.to_string();
+        if let Some(parsed) = parse_json_object(content) {
+            return Ok(parsed);
+        }
+    }
+    bail!(
+        "model returned malformed JSON (length={})",
+        last_content.chars().count()
+    )
+}
+
+/// Run the local Codex CLI for a generic JSON schema and return the parsed object.
+pub async fn generate_codex_json(prompt: &str, schema: &Value) -> Result<Value> {
+    struct TempDirGuard(PathBuf);
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let root = std::env::temp_dir().join(format!("wechat-bot-memory-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root)?;
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
+    let _guard = TempDirGuard(root.clone());
+    let schema_path = root.join("schema.json");
+    crate::core::state::write_private(&schema_path, schema)?;
+    let output = root.join("result.json");
+    let arguments: Vec<String> = vec![
+        "exec".into(),
+        "--ignore-user-config".into(),
+        "--ephemeral".into(),
+        "--skip-git-repo-check".into(),
+        "--sandbox".into(),
+        "read-only".into(),
+        "--disable".into(),
+        "shell_tool".into(),
+        "--disable".into(),
+        "apps".into(),
+        "--disable".into(),
+        "unified_exec".into(),
+        "-c".into(),
+        "web_search=\"disabled\"".into(),
+        "-c".into(),
+        "model_reasoning_effort=\"low\"".into(),
+        "-c".into(),
+        "project_doc_max_bytes=0".into(),
+        "--cd".into(),
+        root.to_string_lossy().to_string(),
+        "--output-schema".into(),
+        schema_path.to_string_lossy().to_string(),
+        "--output-last-message".into(),
+        output.to_string_lossy().to_string(),
+        "-".into(),
+    ];
+    let codex_bin = std::env::var("WECHAT_CODEX_BIN").unwrap_or_else(|_| "codex".to_string());
+    let mut cmd = tokio::process::Command::new(&codex_bin);
+    cmd.args(&arguments)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = cmd.spawn().map_err(|_| anyhow::anyhow!("memory model unavailable"))?;
+    let mut stdin = child.stdin.take().context("missing child stdin")?;
+    let prompt_bytes = prompt.as_bytes().to_vec();
+    let communicate = async move {
+        use tokio::io::AsyncWriteExt;
+        stdin
+            .write_all(&prompt_bytes)
+            .await
+            .map_err(|e| anyhow::anyhow!("stdin write error: {}", e))?;
+        drop(stdin);
+        child
+            .wait_with_output()
+            .await
+            .map_err(|e| anyhow::anyhow!("wait error: {}", e))
+    };
+    let wait_res = tokio::time::timeout(Duration::from_secs(180), communicate).await;
+    let child_output = match wait_res {
+        Ok(Ok(out)) => out,
+        _ => bail!("memory model timeout"),
+    };
+    if !child_output.status.success() || !output.is_file() {
+        bail!("memory model failed");
+    }
+    let raw_out = std::fs::read_to_string(&output)?;
+    let parsed: Value = serde_json::from_str(&raw_out).context("memory model returned invalid JSON")?;
+    if !parsed.is_object() {
+        bail!("memory model returned non-object JSON");
+    }
+    Ok(parsed)
+}
+
 pub async fn generate_api_with_requester<F, R>(
     prompt: &str,
     images: &[PathBuf],

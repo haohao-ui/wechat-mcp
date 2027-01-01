@@ -56,6 +56,8 @@ private final class PixelBuffer {
     }
 }
 
+func isOwnGreen(_ r: Int, _ g: Int, _ b: Int) -> Bool { g > 110 && g > r+45 && g > b+30 }
+
 /// Detects theme by sampling background pixels in chat_content.
 public func detectTheme(_ image: CGImage, scale: Int, layout: WechatLayout) -> String? {
     guard let pixels = PixelBuffer(image: image) else { return nil }
@@ -67,31 +69,82 @@ public func detectTheme(_ image: CGImage, scale: Int, layout: WechatLayout) -> S
     let pyStart = max(0, Int(round(region.y * Double(scale))))
     let pyEnd = min(pixels.height, Int(round((region.y + region.h) * Double(scale))))
 
+    // A coarse 101pt grid gave only 30 votes, easily dominated by a
+    // multiline outgoing bubble. Sample the whole rectangle at both scales.
+    let step = 12 * max(1, scale)
+    guard pxEnd - pxStart >= step, pyEnd - pyStart >= step else { return nil }
+    let rows = Array(stride(from: pyStart + step/2, to: pyEnd, by: step))
     var samples: [(r: Int, g: Int, b: Int)] = []
-    let step = max(1, 101 / scale)
-    var count = 0
-    for y in stride(from: pyStart, to: pyEnd, by: step) {
-        for x in stride(from: pxStart, to: pxEnd, by: step) {
+    for y in rows {
+        for x in stride(from: pxStart + step/2, to: pxEnd, by: step) {
             samples.append(pixels.rgb(x: x, y: y))
-            count += 1
-            if count >= 1000 { break }
         }
-        if count >= 1000 { break }
     }
     guard !samples.isEmpty else { return nil }
 
-    let half = samples.count / 2
+    let green = samples.filter { isOwnGreen($0.r, $0.g, $0.b) }.count
     for (name, theme) in layout.themes {
-        if let bgMax = theme.backgroundMax {
-            let matches = samples.filter { $0.r < bgMax && $0.g < bgMax && $0.b < bgMax }.count
-            if matches > half { return name }
+        func background(_ p: (r:Int,g:Int,b:Int)) -> Bool {
+            if let hi = theme.backgroundMax { return max(p.r,p.g,p.b) < hi }
+            if let lo = theme.backgroundMin { return min(p.r,p.g,p.b) >= lo }
+            return false
         }
-        if let bgMin = theme.backgroundMin {
-            let matches = samples.filter { $0.r >= bgMin && $0.g >= bgMin && $0.b >= bgMin }.count
-            if matches > half { return name }
+        let matches = samples.filter(background).count
+        if matches * 2 > samples.count { return name }
+        // Exclude known outgoing green only when multiple clean background
+        // columns on both sides independently confirm this theme. A clean column
+        // is at least 95% background over the visible rows, so avatar lanes,
+        // bubbles, photos and the scrollbar do not qualify; the right edge is
+        // also inset past the scrollbar strip. Unknown, dimmed and one-sided
+        // overlay frames still fail.
+        if theme.own == "green", green * 5 >= samples.count,
+           matches * 5 >= samples.count,
+           matches * 2 > samples.count - green {
+            let clean = cleanBackgroundColumns(
+                pixels, rows: rows, pxStart: pxStart, pxEnd: pxEnd, scale: scale,
+                background: background)
+            if clean.left >= 2, clean.right >= 2, clean.total >= 6 {
+                return name
+            }
         }
     }
     return nil
+}
+
+/// Counts narrow vertical columns that are almost entirely theme background.
+/// The scan covers the chat content but stays clear of the scrollbar strip at
+/// the right edge. Requiring clean columns in both the left and right quarters
+/// accepts a long outgoing bubble only while the background remains visible on
+/// both sides; a wide one-sided overlay or unknown background cannot satisfy it.
+private func cleanBackgroundColumns(
+    _ pixels: PixelBuffer,
+    rows: [Int],
+    pxStart: Int,
+    pxEnd: Int,
+    scale: Int,
+    background: ((r: Int, g: Int, b: Int)) -> Bool
+) -> (left: Int, right: Int, total: Int) {
+    guard rows.count >= 12 else { return (0, 0, 0) }
+    let colStep = 3 * max(1, scale)
+    let scanStart = pxStart + scale
+    let scanEnd = pxEnd - 12 * scale
+    let leftLimit = pxStart + (pxEnd - pxStart) / 4
+    let rightLimit = pxStart + (pxEnd - pxStart) * 3 / 4
+    var left = 0, right = 0, total = 0
+    var x = scanStart
+    while x < scanEnd {
+        var matched = 0
+        for y in rows {
+            if background(pixels.rgb(x: x, y: y)) { matched += 1 }
+        }
+        if matched * 20 >= rows.count * 19 {
+            total += 1
+            if x < leftLimit { left += 1 }
+            if x > rightLimit { right += 1 }
+        }
+        x += colStep
+    }
+    return (left, right, total)
 }
 
 /// Locates a single horizontal line spanning >= 70% length of the given rect with stable contrast to both sides.
@@ -244,7 +297,28 @@ public func verifyAnchors(_ image: CGImage, scale: Int, layout: WechatLayout, to
     var measured: [String: Double] = [:]
 
     // 1. Detect theme
-    let detectedTheme = detectTheme(image, scale: scale, layout: layout)
+    // A contact card or large photo may cover the chat background. For list
+    // operations verify the fixed sidebar, never infer a bubble colour from it.
+    var detectedTheme = detectTheme(image, scale: scale, layout: layout)
+    if detectedTheme == nil, regions == Set(["session_list"]),
+       let list = layout.regions["session_list"], let pixels = PixelBuffer(image: image) {
+        var dark = 0, light = 0, total = 0
+        for y in stride(from: Int(list.y + 5), to: Int(list.y + list.h - 5), by: 7) {
+            for dx in [5, Int(list.w)-8, Int(list.w)-16] {
+                let x = (Int(list.x)+dx)*scale
+                guard x >= 0, x < pixels.width, y*scale >= 0, y*scale < pixels.height else { continue }
+                let (r,g,b) = pixels.rgb(x:x,y:y*scale)
+                total += 1
+                guard max(r,g,b)-min(r,g,b) <= 12 else { continue }
+                if let bound = layout.themes["wechat-4-dark"]?.backgroundMax,
+                   max(r,g,b) <= bound+16 { dark += 1 }
+                if let bound = layout.themes["wechat-4-light"]?.backgroundMin,
+                   min(r,g,b) >= bound-16 { light += 1 }
+            }
+        }
+        if total >= 60 && dark*4 >= total*3 { detectedTheme = "wechat-4-dark" }
+        if total >= 60 && light*4 >= total*3 { detectedTheme = "wechat-4-light" }
+    }
     if detectedTheme == nil {
         failures.append("theme")
     }

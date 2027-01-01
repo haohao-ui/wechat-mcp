@@ -25,6 +25,25 @@ public final class ShellViewController: NSViewController, NSTableViewDataSource,
     private var pages: [ShellPageEntry] = []
     private let splitView = NSSplitView()
     private let sidebarTable = NSTableView()
+    private let sidebarHint = SidebarHint()
+    private weak var hoveredRow: NavigationRowView?
+
+    private func showHint(for row: NavigationRowView?, title: String = "") {
+        hoveredRow?.isHovered = false
+        hoveredRow = row
+        row?.isHovered = true
+        sidebarHint.isHidden = row == nil || !isSidebarCollapsed
+        guard isSidebarCollapsed, let row else { return }
+        let region = row.convert(row.itemBounds, to: view)
+        sidebarHint.show(title, at: NSPoint(x: sidebarScroll.convert(sidebarScroll.bounds, to: view).maxX + 8,
+                                           y: region.midY))
+    }
+    private let sidebarContainer = NSView()
+    private let sidebarScroll = NSScrollView()
+    private let sidebarToggleButton = SidebarToggleButton(frame: .zero)
+    private var sidebarWidthConstraint: NSLayoutConstraint?
+    private static let sidebarPreferenceKey = "wbot.shell.sidebar.collapsed"
+    private var sidebarCollapsePreference: Bool?
     private let contentContainer = NSView()
     private let pageHost = NSView()
     private let pageTitle = NSTextField(labelWithString: "")
@@ -34,14 +53,139 @@ public final class ShellViewController: NSViewController, NSTableViewDataSource,
     private var activePageController: NSViewController?
     /// 当前选中页面的 id：切换语言重建侧栏时用来保持原页面。
     public private(set) var selectedPageID: String = ""
+    public private(set) var isSidebarCollapsed = false
+    private var windowObservers: [NSObjectProtocol] = []
+    private weak var observedWindow: NSWindow?
 
     public override func loadView() {
-        self.view = NSView(frame: NSRect(x: 0, y: 0, width: 1180, height: 800))
+        self.view = NSView(frame: NSRect(origin: .zero, size: HostWindowLayout.defaultContentSize))
     }
 
     public override func viewDidLoad() {
         super.viewDidLoad()
+        if UserDefaults.standard.object(forKey: Self.sidebarPreferenceKey) != nil {
+            sidebarCollapsePreference = UserDefaults.standard.bool(forKey: Self.sidebarPreferenceKey)
+        }
         setupLayout()
+        updateSidebarCollapse(force: true)
+    }
+
+    deinit {
+        for observer in windowObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    public override func viewDidLayout() {
+        super.viewDidLayout()
+        updateSidebarCollapse()
+    }
+
+    public override func viewDidAppear() {
+        super.viewDidAppear()
+        observeWindowChangesIfNeeded()
+        updateSidebarCollapse()
+    }
+
+    /// The sidebar follows both window resizes and changes of the window's screen.
+    private func observeWindowChangesIfNeeded() {
+        guard let window = view.window else { return }
+        if observedWindow === window && !windowObservers.isEmpty { return }
+        for observer in windowObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        windowObservers.removeAll()
+        observedWindow = window
+        sidebarScroll.contentView.postsBoundsChangedNotifications = true
+        windowObservers.append(NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification,
+            object: sidebarScroll.contentView, queue: .main) { [weak self] _ in self?.showHint(for: nil) })
+        let names: [Notification.Name] = [
+            NSWindow.didResizeNotification,
+            NSWindow.didMoveNotification,
+            NSWindow.didResignKeyNotification,
+            NSWindow.didChangeScreenNotification,
+            NSApplication.didChangeScreenParametersNotification
+        ]
+        for name in names {
+            let object: Any? = name == NSApplication.didChangeScreenParametersNotification ? nil : window
+            let observer = NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                self?.showHint(for: nil)
+                self?.updateSidebarCollapse()
+            }
+            windowObservers.append(observer)
+        }
+    }
+
+    private func updateSidebarCollapse(force: Bool = false) {
+        let windowWidth = view.window?.frame.width ?? view.bounds.width
+        let screenWidth = view.window?.screen?.visibleFrame.width
+            ?? NSScreen.main?.visibleFrame.width
+            ?? .greatestFiniteMagnitude
+        let automatic = HostWindowLayout.shouldCollapseSidebar(
+            windowWidth: windowWidth,
+            screenWidth: screenWidth
+        )
+        let shouldCollapse = sidebarCollapsePreference ?? automatic
+        guard force || shouldCollapse != isSidebarCollapsed else { return }
+        applySidebarCollapse(shouldCollapse)
+    }
+
+    private func applySidebarCollapse(_ collapsed: Bool) {
+        showHint(for: nil)
+        isSidebarCollapsed = collapsed
+        let sidebarWidth = collapsed
+            ? HostWindowLayout.collapsedSidebarWidth
+            : HostWindowLayout.expandedSidebarWidth
+        sidebarWidthConstraint?.constant = sidebarWidth
+        // Monterey's source-list style applies insets and resizes the column as the
+        // split view settles. Keep the compact column pinned to its visible width.
+        // Both states use .plain plus NavigationRowView's own selection drawing so the
+        // selected pill never switches to the system source-list highlight.
+        sidebarTable.style = .plain
+        sidebarTable.selectionHighlightStyle = .regular
+        sidebarTable.columnAutoresizingStyle = .noColumnAutoresizing
+        sidebarTable.intercellSpacing = NSSize(width: 0, height: 2)
+        if let column = sidebarTable.tableColumns.first {
+            column.resizingMask = []
+            column.minWidth = 0
+            column.maxWidth = sidebarWidth
+            column.width = sidebarWidth
+            column.minWidth = sidebarWidth
+        }
+        sidebarToggleButton.collapsedState = collapsed
+        updateSidebarToggleAccessibility()
+        sidebarScroll.contentView.scroll(to: NSPoint(x: 0, y: sidebarScroll.contentView.bounds.minY))
+        sidebarTable.reloadData()
+        if let index = pages.firstIndex(where: { $0.id == selectedPageID }) {
+            sidebarTable.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+        }
+        refreshSidebarSelectionAppearance()
+    }
+
+    @objc private func toggleSidebar() {
+        let next = !isSidebarCollapsed
+        sidebarCollapsePreference = next
+        UserDefaults.standard.set(next, forKey: Self.sidebarPreferenceKey)
+        applySidebarCollapse(next)
+        view.layoutSubtreeIfNeeded()
+    }
+
+    private func updateSidebarToggleAccessibility() {
+        let label = L10n.t(isSidebarCollapsed ? .navExpandSidebar : .navCollapseSidebar)
+        sidebarToggleButton.setAccessibilityLabel(label)
+        sidebarToggleButton.toolTip = label
+        sidebarToggleButton.setAccessibilityValue(isSidebarCollapsed ? 1 : 0)
+    }
+
+    private func refreshSidebarSelectionAppearance() {
+        for row in 0..<pages.count {
+            if let cell = sidebarTable.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarItemView {
+                cell.setSelected(pages[row].id == selectedPageID)
+            }
+        }
+        sidebarTable.enumerateAvailableRowViews { rowView, _ in
+            rowView.needsDisplay = true
+        }
     }
 
     private func setupLayout() {
@@ -49,11 +193,44 @@ public final class ShellViewController: NSViewController, NSTableViewDataSource,
         splitView.dividerStyle = .thin
         splitView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(splitView)
+        sidebarHint.isHidden = true
+        view.addSubview(sidebarHint)
 
-        // 左侧侧边栏
-        let sidebarScroll = NSScrollView()
+        // 左侧侧边栏：上方可滚动导航 + 底部固定的收起/展开按钮
+        sidebarContainer.translatesAutoresizingMaskIntoConstraints = false
+        sidebarContainer.wantsLayer = true
+        sidebarContainer.layer?.backgroundColor = Theme.Colors.sidebarBackground.cgColor
         sidebarScroll.hasVerticalScroller = true
+        sidebarScroll.hasHorizontalScroller = false
+        sidebarScroll.horizontalScrollElasticity = .none
         sidebarScroll.autohidesScrollers = true
+        sidebarScroll.drawsBackground = false
+        sidebarScroll.translatesAutoresizingMaskIntoConstraints = false
+        sidebarContainer.addSubview(sidebarScroll)
+        sidebarToggleButton.translatesAutoresizingMaskIntoConstraints = false
+        sidebarToggleButton.target = self
+        sidebarToggleButton.action = #selector(toggleSidebar)
+        sidebarToggleButton.identifier = NSUserInterfaceItemIdentifier("shell.sidebar.toggle")
+        sidebarContainer.addSubview(sidebarToggleButton)
+        let toggleRule = NSView()
+        toggleRule.wantsLayer = true
+        toggleRule.layer?.backgroundColor = Theme.Colors.cardBorder.cgColor
+        toggleRule.translatesAutoresizingMaskIntoConstraints = false
+        sidebarContainer.addSubview(toggleRule)
+        NSLayoutConstraint.activate([
+            sidebarScroll.topAnchor.constraint(equalTo: sidebarContainer.topAnchor),
+            sidebarScroll.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
+            sidebarScroll.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
+            sidebarScroll.bottomAnchor.constraint(equalTo: toggleRule.topAnchor),
+            toggleRule.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor, constant: 12),
+            toggleRule.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor, constant: -12),
+            toggleRule.heightAnchor.constraint(equalToConstant: 1),
+            toggleRule.bottomAnchor.constraint(equalTo: sidebarToggleButton.topAnchor),
+            sidebarToggleButton.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
+            sidebarToggleButton.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
+            sidebarToggleButton.bottomAnchor.constraint(equalTo: sidebarContainer.bottomAnchor),
+            sidebarToggleButton.heightAnchor.constraint(equalToConstant: 40)
+        ])
 
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("MainCol"))
         col.title = "导航"
@@ -61,8 +238,9 @@ public final class ShellViewController: NSViewController, NSTableViewDataSource,
         sidebarTable.headerView = nil
         sidebarTable.dataSource = self
         sidebarTable.delegate = self
-        sidebarTable.rowHeight = 40
-        sidebarTable.style = .sourceList
+        sidebarTable.rowHeight = 34
+        sidebarTable.style = .plain
+        sidebarTable.selectionHighlightStyle = .regular
         sidebarTable.backgroundColor = Theme.Colors.sidebarBackground
         sidebarTable.setAccessibilityLabel(L10n.t(.uiShell047))
         sidebarTable.intercellSpacing = NSSize(width: 0, height: 2)
@@ -71,8 +249,9 @@ public final class ShellViewController: NSViewController, NSTableViewDataSource,
         // 右侧内容区
         contentContainer.translatesAutoresizingMaskIntoConstraints = false
         contentContainer.wantsLayer = true
-        contentContainer.layer?.backgroundColor = Theme.Colors.pageBackground.cgColor
-        pageTitle.font = NSFont.systemFont(ofSize: 28, weight: .semibold)
+        contentContainer.appearance = NSAppearance(named: .aqua)
+        contentContainer.layer?.backgroundColor = Theme.Colors.cardBackground.cgColor
+        pageTitle.font = ThemePageStyle.pageTitleFont
         pageTitle.textColor = Theme.Colors.textPrimary
         pageTitle.setAccessibilityLabel(L10n.t(.uiShell048))
         pageTitle.setContentHuggingPriority(.required, for: .horizontal)
@@ -94,29 +273,39 @@ public final class ShellViewController: NSViewController, NSTableViewDataSource,
         titleRow.addArrangedSubview(actionsStack)
 
         pageHost.translatesAutoresizingMaskIntoConstraints = false
+        let rule = NSView()
+        rule.wantsLayer = true
+        rule.layer?.backgroundColor = Theme.Colors.cardBorder.cgColor
+        rule.translatesAutoresizingMaskIntoConstraints = false
+        contentContainer.addSubview(rule)
         contentContainer.addSubview(titleRow)
         contentContainer.addSubview(pageHost)
         NSLayoutConstraint.activate([
             titleRow.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor, constant: 24),
             titleRow.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor, constant: -24),
-            titleRow.topAnchor.constraint(equalTo: contentContainer.topAnchor, constant: 20),
-            titleRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
-            pageHost.topAnchor.constraint(equalTo: titleRow.bottomAnchor, constant: 16),
+            titleRow.topAnchor.constraint(equalTo: contentContainer.topAnchor, constant: 14),
+            titleRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
+            rule.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
+            rule.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
+            rule.topAnchor.constraint(equalTo: titleRow.bottomAnchor, constant: 11),
+            rule.heightAnchor.constraint(equalToConstant: 1),
+            pageHost.topAnchor.constraint(equalTo: rule.bottomAnchor),
             pageHost.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
             pageHost.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
             pageHost.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor)
         ])
 
-        splitView.addArrangedSubview(sidebarScroll)
+        splitView.addArrangedSubview(sidebarContainer)
         splitView.addArrangedSubview(contentContainer)
 
+        let sidebarWidth = sidebarContainer.widthAnchor.constraint(equalToConstant: HostWindowLayout.expandedSidebarWidth)
+        sidebarWidthConstraint = sidebarWidth
         NSLayoutConstraint.activate([
             splitView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             splitView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             splitView.topAnchor.constraint(equalTo: view.topAnchor),
             splitView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            sidebarScroll.widthAnchor.constraint(greaterThanOrEqualToConstant: 220),
-            sidebarScroll.widthAnchor.constraint(lessThanOrEqualToConstant: 220)
+            sidebarWidth
         ])
     }
 
@@ -136,8 +325,10 @@ public final class ShellViewController: NSViewController, NSTableViewDataSource,
 
     public func selectPage(at index: Int) {
         guard index >= 0 && index < pages.count else { return }
+        showHint(for: nil)
         selectedPageID = pages[index].id
         sidebarTable.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+        refreshSidebarSelectionAppearance()
 
         let target = pages[index].controller
         pageTitle.stringValue = pages[index].title
@@ -187,27 +378,57 @@ public final class ShellViewController: NSViewController, NSTableViewDataSource,
         return pages.count
     }
 
+    private func groupInset(_ index: Int) -> CGFloat {
+        ["brain", "model"].contains(pages[index].id) ? 18 : 0
+    }
+
+    public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        tableView.rowHeight + groupInset(row)
+    }
+
+    private func sidebarSymbols(for id: String) -> (base: String, filled: String?) {
+        let map: [String: (String, String?)] = [
+            "overview": ("square.grid.2x2", "square.grid.2x2.fill"),
+            "sessions": ("bubble.left.and.bubble.right", "bubble.left.and.bubble.right.fill"),
+            "contacts": ("person.2", "person.2.fill"),
+            "brain": ("brain", "brain.fill"),
+            "skills": ("square.stack.3d.up", "square.stack.3d.up.fill"),
+            "connectors": ("point.3.connected.trianglepath.dotted", nil),
+            "model": ("cpu", "cpu.fill"),
+            "mcp": ("link", nil),
+            "settings": ("gearshape", "gearshape.fill"),
+            "logs": ("doc.text", "doc.text.fill"),
+            "update": ("arrow.down.circle", "arrow.down.circle.fill")
+        ]
+        return map[id] ?? ("square", "square.fill")
+    }
+
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let entry = pages[row]
-        let symbols = ["overview": "square.grid.2x2", "sessions": "bubble.left.and.bubble.right",
-                       "contacts": "person.2", "brain": "brain", "model": "cpu", "mcp": "link",
-                       "settings": "gearshape", "logs": "doc.text", "update": "arrow.down.circle"]
-        let icon = NSImageView(image: NSImage(systemSymbolName: symbols[entry.id] ?? "square", accessibilityDescription: nil) ?? NSImage())
-        icon.contentTintColor = Theme.Colors.textSecondary
-        icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
-        icon.heightAnchor.constraint(equalToConstant: 16).isActive = true
-        let label = NSTextField(labelWithString: entry.title)
-        label.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        label.textColor = Theme.Colors.textPrimary
-        let row = NSStackView(views: [icon, label])
-        row.spacing = 10
-        row.alignment = .centerY
-        row.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 8)
-        return row
+        let symbols = sidebarSymbols(for: entry.id)
+        let view = SidebarItemView(
+            identifier: "navigation." + entry.id,
+            title: entry.title,
+            symbol: symbols.base,
+            filledSymbol: symbols.filled,
+            groupInset: groupInset(row),
+            isCompact: isSidebarCollapsed
+        )
+        view.setSelected(entry.id == selectedPageID)
+        return view
     }
 
     public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        return NavigationRowView()
+        let cell = NavigationRowView()
+        cell.groupInset = groupInset(row)
+        cell.isCompact = isSidebarCollapsed
+        let title = pages[row].title
+        cell.onHover = { [weak self] item, inside in
+            guard let self else { return }
+            if inside { self.showHint(for: item, title: title) }
+            else if self.hoveredRow === item { self.showHint(for: nil) }
+        }
+        return cell
     }
 
     public func tableViewSelectionDidChange(_ notification: Notification) {
@@ -226,23 +447,15 @@ extension NSBox {
         if boxType == .primary {
             let stack = NSStackView()
             if titlePosition != .noTitle && !title.isEmpty {
-                let heading = NSTextField(labelWithString: title)
-                heading.font = NSFont.systemFont(ofSize: 17, weight: .semibold)
-                heading.textColor = Theme.Colors.textPrimary
-                stack.addArrangedSubview(heading)
+                stack.addArrangedSubview(ThemePageStyle.sectionTitle(title))
             }
             stack.addArrangedSubview(content)
             stack.orientation = .vertical
             stack.alignment = .leading
-            stack.spacing = 14
+            stack.spacing = 10
             content.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
             embedded = stack
-            boxType = .custom
-            titlePosition = .noTitle
-            fillColor = Theme.Colors.cardBackground
-            borderColor = Theme.Colors.cardBorder
-            borderWidth = 1
-            cornerRadius = 12
+            ThemePageStyle.styleCard(self)
         } else {
             embedded = content
         }
@@ -262,10 +475,223 @@ extension NSBox {
     }
 }
 
+// A single label outside the scroll view avoids clipping and overlapping
+// native tooltips from the table, image and text. It never captures clicks.
+private final class SidebarHint: NSView {
+    private let label = NSTextField(labelWithString: "")
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        layer?.backgroundColor = NSColor(white: 0.14, alpha: 0.96).cgColor
+        label.font = .systemFont(ofSize: 12, weight: .medium)
+        label.textColor = .white
+        label.identifier = NSUserInterfaceItemIdentifier("navigationHint")
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func show(_ title: String, at point: NSPoint) {
+        label.stringValue = title
+        label.sizeToFit()
+        let height = ceil(label.frame.height) + 10
+        let top = max(0, (superview?.bounds.height ?? 0) - height)
+        frame = NSRect(x: round(point.x), y: min(top, max(0, round(point.y - height / 2))),
+                       width: ceil(label.frame.width) + 16, height: height)
+        label.setFrameOrigin(NSPoint(x: 8, y: 5))
+    }
+}
+
+private final class SidebarItemView: FlippedView {
+    private let iconView = NSImageView()
+    private let labelView = NSTextField(labelWithString: "")
+    private let baseImage: NSImage
+    private let filledImage: NSImage?
+
+    init(identifier: String, title: String, symbol: String, filledSymbol: String?,
+         groupInset: CGFloat, isCompact: Bool) {
+        let base = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+            ?? NSApp.applicationIconImage ?? NSImage()
+        self.baseImage = base
+        let filled: NSImage? = filledSymbol.flatMap { name in
+            NSImage(systemSymbolName: name, accessibilityDescription: title)
+        }
+        self.filledImage = filled
+        super.init(frame: .zero)
+        iconView.image = base
+        iconView.identifier = NSUserInterfaceItemIdentifier(identifier)
+        iconView.setAccessibilityLabel(title)
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.contentTintColor = Theme.Colors.textSecondary
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.widthAnchor.constraint(equalToConstant: 16).isActive = true
+        iconView.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        if isCompact {
+            setAccessibilityLabel(title)
+            addSubview(iconView)
+            NSLayoutConstraint.activate([
+                iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
+                iconView.centerYAnchor.constraint(equalTo: centerYAnchor, constant: groupInset / 2)
+            ])
+        } else {
+            labelView.stringValue = title
+            labelView.font = ThemePageStyle.bodyFont
+            labelView.lineBreakMode = .byTruncatingTail
+            labelView.textColor = Theme.Colors.textPrimary
+            labelView.translatesAutoresizingMaskIntoConstraints = false
+            let row = NSStackView(views: [iconView, labelView])
+            row.spacing = 10
+            row.alignment = .centerY
+            row.edgeInsets = NSEdgeInsets(top: 0, left: 20, bottom: 0, right: 16)
+            row.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(row)
+            NSLayoutConstraint.activate([
+                row.leadingAnchor.constraint(equalTo: leadingAnchor),
+                row.trailingAnchor.constraint(equalTo: trailingAnchor),
+                row.centerYAnchor.constraint(equalTo: centerYAnchor, constant: groupInset / 2)
+            ])
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// 选中项统一为品牌绿文字与图标；有 filled 变体时切换为 filled。
+    private var selected = false
+    var hovered = false { didSet { setSelected(selected) } }
+    func setSelected(_ selected: Bool) {
+        self.selected = selected
+        if selected {
+            iconView.image = filledImage ?? baseImage
+            iconView.contentTintColor = Theme.Colors.brand
+            labelView.textColor = Theme.Colors.brand
+            labelView.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        } else {
+            iconView.image = baseImage
+            iconView.contentTintColor = hovered ? Theme.Colors.brand : Theme.Colors.textSecondary
+            labelView.textColor = hovered ? Theme.Colors.brand : Theme.Colors.textPrimary
+            labelView.font = ThemePageStyle.bodyFont
+        }
+    }
+}
+
+/// 侧栏底部固定的收起/展开按钮，图标与文字尺寸对齐导航项。
+private final class SidebarToggleButton: NSButton {
+    var collapsedState: Bool = false {
+        didSet { needsDisplay = true }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        isBordered = false
+        bezelStyle = .regularSquare
+        setButtonType(.momentaryPushIn)
+        focusRingType = .none
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.masksToBounds = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let symbol = collapsedState ? "sidebar.right" : "sidebar.left"
+        let fallback = collapsedState ? "chevron.right" : "chevron.left"
+        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+        let icon = (NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            ?? NSImage(systemSymbolName: fallback, accessibilityDescription: nil))?
+            .withSymbolConfiguration(config)
+        let iconSize = icon?.size ?? NSSize(width: 16, height: 16)
+        let iconX = collapsedState ? (bounds.width - iconSize.width) / 2 : 12
+        let iconY = (bounds.height - iconSize.height) / 2
+        if let icon = icon, let tinted = icon.copy() as? NSImage {
+            tinted.lockFocus()
+            Theme.Colors.textSecondary.set()
+            NSRect(origin: .zero, size: tinted.size).fill(using: .sourceAtop)
+            tinted.unlockFocus()
+            tinted.isTemplate = false
+            tinted.draw(in: NSRect(x: iconX, y: iconY, width: iconSize.width, height: iconSize.height))
+        }
+        guard !collapsedState else { return }
+        let title = L10n.t(.navCollapseSidebar)
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 13, weight: .regular),
+            .foregroundColor: Theme.Colors.textPrimary
+        ]
+        let string = NSAttributedString(string: title, attributes: attributes)
+        let size = string.size()
+        string.draw(at: NSPoint(x: 12 + iconSize.width + 10, y: (bounds.height - size.height) / 2))
+    }
+}
+
 private final class NavigationRowView: NSTableRowView {
+    var groupInset: CGFloat = 0
+    var onHover: ((NavigationRowView, Bool) -> Void)?
+    private var hoverArea: NSTrackingArea?
+    var itemBounds: NSRect { NSRect(x: 0, y: groupInset, width: bounds.width, height: max(0, bounds.height - groupInset)) }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        let rect = visibleRect.intersection(itemBounds)
+        if let old = hoverArea {
+            if old.rect == rect { return }
+            removeTrackingArea(old)
+            hoverArea = nil
+        }
+        guard !rect.isEmpty else { return }
+        let area = NSTrackingArea(rect: rect, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { onHover?(self, true) }
+    override func mouseExited(with event: NSEvent) { onHover?(self, false) }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { onHover?(self, false) }
+        super.viewWillMove(toWindow: newWindow)
+    }
+    var isCompact: Bool = false
+
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+    var isHovered = false {
+        didSet {
+            (view(atColumn: 0) as? SidebarItemView)?.hovered = isHovered
+            needsDisplay = true
+        }
+    }
+    private func fillItem(_ color: NSColor) {
+        color.setFill()
+        NSBezierPath(roundedRect: itemBounds.insetBy(dx: 8, dy: 2), xRadius: 8, yRadius: 8).fill()
+    }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        super.drawBackground(in: dirtyRect)
+        if isHovered && !isSelected { fillItem(Theme.Colors.brand.withAlphaComponent(0.07)) }
+        guard groupInset > 0, !isCompact else { return }
+        Theme.Colors.cardBorder.setFill()
+        NSRect(x: 20, y: groupInset / 2, width: max(0, bounds.width - 40), height: 1).fill()
+    }
+
     override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }
-        Theme.Colors.selectedRowBackground.setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 2), xRadius: 8, yRadius: 8).fill()
+        fillItem(isHovered ? Theme.Colors.brand.withAlphaComponent(0.16) : Theme.Colors.selectedRowBackground)
+    }
+}
+
+
+extension NSStackView {
+    /// Standalone pages keep the controls inline until the shell adopts them.
+    func takeForToolbar() -> [NSView] {
+        if let owner = superview as? NSStackView { owner.removeArrangedSubview(self) }
+        removeFromSuperview()
+        return [self]
     }
 }

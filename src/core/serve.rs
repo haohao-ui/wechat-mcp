@@ -549,6 +549,11 @@ async fn run_core_for_account(
     paths: &ServePaths,
     custom_detector: Option<AccountDetector>,
 ) -> Result<CoreRunEnd> {
+    // 销售助手模式：微信右上角状态图标与自动模式保持一致（Wbot 图标，而非旧文字浮层）。
+    crate::desktop::overlay::set_status_only(
+        config.execution_mode == crate::foundation::ExecutionMode::Copilot,
+    );
+
     // 3. 构造外部大脑并启动 core.sock
     let external_brain = ExternalBrain::new_with_socket(
         &config.brain,
@@ -556,6 +561,7 @@ async fn run_core_for_account(
         config.state_dir.clone(),
         paths.core_sock.clone(),
     );
+    external_brain.state.lock().await.model_providers = config.model_providers.clone();
     let sock_path = external_brain.socket_path.clone();
     let listener = bind_core_socket(&sock_path)?;
     let (server_stop_tx, server_stop_rx) = tokio::sync::watch::channel(false);
@@ -577,6 +583,12 @@ async fn run_core_for_account(
 
     // 4. 运行调度器
     let mut coordinator = BotCoordinator::new_with_account(config_path, account.clone())?;
+    // Live sessions share bounded inference concurrency. Offline replay remains single-step.
+    let pool = crate::core::turns::ModelPool::new(4);
+    coordinator.model_pool = Some(pool.clone());
+    for session in coordinator.sessions.values_mut() {
+        session.model_pool = coordinator.model_pool.clone();
+    }
     if source == AccountSource::WeChat {
         coordinator.account_detector = custom_detector.or_else(|| {
             Some(std::sync::Arc::new(
@@ -636,12 +648,47 @@ async fn run_core_for_account(
         }
     }
 
+    // 销售助手模式：自动回复保持暂停，并启动右侧吸附面板桥接子进程。
+    let mut copilot_task = if config.execution_mode == crate::foundation::ExecutionMode::Copilot {
+        let bridge_config = config.clone();
+        let bridge_state_dir = bridge_config.state_dir.clone();
+        let gateway_db = paths
+            .gateway_db
+            .clone()
+            .flatten()
+            .unwrap_or_else(crate::foundation::bridge::resolve_gateway_db);
+        let bridge_stop = coordinator.stop.clone();
+        Some(tokio::spawn(async move {
+            if let Err(error) = crate::foundation::bridge::run_copilot_bridge(
+                bridge_config,
+                gateway_db,
+                bridge_stop,
+            )
+            .await
+            {
+                tracing::error!(error = %error, "copilot_bridge_failed");
+                let _ = write_private(
+                    &bridge_state_dir.join("copilot-panel.json"),
+                    &json!({
+                        "running": false,
+                        "pid": std::process::id(),
+                        "error": format!("{error:#}"),
+                        "updated_at": now_secs(),
+                    }),
+                );
+            }
+        }))
+    } else {
+        None
+    };
+
     coordinator.log_event(
         "service_started",
         json!({
             "pid": std::process::id(),
             "mode": "multi-private",
             "model_backend": coordinator.config.model_config.backend,
+            "execution_mode": config.execution_mode,
         }),
     );
     coordinator.health("connecting", serde_json::Map::new())?;
@@ -700,6 +747,45 @@ async fn run_core_for_account(
             None
         }
     };
+
+    let index_cfg = coordinator.config.clone();
+    let index_stop = coordinator.stop.clone();
+    let index_task = tokio::spawn(async move {
+        while !index_stop.load(Ordering::SeqCst) {
+            let root = index_cfg.state_dir.clone();
+            let account = index_cfg.account_id.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::core::agent::workspace::library::sweep(&root, &account)
+            }).await;
+            tokio::time::sleep(Duration::from_secs(10)).await;
+        }
+    });
+
+    let memory_cfg = coordinator.config.clone();
+    let memory_history = coordinator.history.clone();
+    let memory_stop = coordinator.stop.clone();
+    let memory_task = tokio::spawn(async move {
+        loop {
+            if memory_stop.load(Ordering::SeqCst) {
+                break;
+            }
+            if let Err(e) = crate::core::friend_memory::process_due_jobs(
+                &memory_cfg,
+                &memory_history,
+                crate::core::friend_memory::now_ms(),
+            )
+            .await
+            {
+                tracing::warn!(error = %e, "friend_memory_job_batch_failed");
+            }
+            for _ in 0..4 {
+                if memory_stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        }
+    });
 
     let backups_dir = coordinator.config.state_dir.join("backups");
     let mut last_backup_at = crate::core::backup::latest_backup_timestamp(&backups_dir);
@@ -805,8 +891,13 @@ async fn run_core_for_account(
         }
 
         // 等待下一轮轮询，同时响应退出信号（细粒度 100ms 检查，最多 poll_seconds 秒）
-        let check_steps = (poll_seconds * 10).max(1);
-        for _ in 0..check_steps {
+        let wait = coordinator.sessions.values()
+            .filter_map(|child| child.next_check_in())
+            .fold(poll_seconds as f64, f64::min);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs_f64(wait.max(0.025));
+        let interval = Duration::from_millis(250);
+        let mut probe_at = Some(tokio::time::Instant::now() + interval);
+        while tokio::time::Instant::now() < deadline {
             if STOP_SIGNAL.load(Ordering::SeqCst) || coordinator.stop.load(Ordering::SeqCst) {
                 break;
             }
@@ -816,11 +907,36 @@ async fn run_core_for_account(
                     break;
                 }
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            let now = tokio::time::Instant::now();
+            if probe_at.is_some_and(|at| now >= at) {
+                // Never cancel an outstanding RPC on the shared line-oriented socket.
+                match coordinator.watch_changes().await {
+                    Some(true) => break,
+                    Some(false) => probe_at = Some(tokio::time::Instant::now() + interval),
+                    None => probe_at = None, // Busy desktop or older worker: retain normal polling.
+                }
+                continue;
+            }
+            let wake_at = probe_at.unwrap_or(deadline).min(deadline).min(now + Duration::from_millis(100));
+            tokio::select! {
+                _ = pool.ready.notified() => break,
+                _ = tokio::time::sleep_until(wake_at) => {}
+            }
         }
     }
 
     // 退出前完成连接关闭与健康状态落盘
+    if let Some(mut handle) = copilot_task.take() {
+        if tokio::time::timeout(Duration::from_secs(3), &mut handle)
+            .await
+            .is_err()
+        {
+            handle.abort();
+            let _ = handle.await;
+        }
+    }
+    index_task.abort();
+    memory_task.abort();
     let _ = coordinator.close_connection().await;
     for child in coordinator.sessions.values_mut() {
         let _ = child.health("stopped", serde_json::Map::new());

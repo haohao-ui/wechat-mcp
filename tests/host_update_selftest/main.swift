@@ -707,7 +707,7 @@ func runTests() -> Int32 {
             visibleText(updateVC.view, "目标版本:")
         )
 
-        let detailToggle = collectViews(updateVC.view).compactMap { $0 as? NSButton }.first { $0.title == "显示技术详情" }
+        let detailToggle = collectViews(updateVC.view).compactMap { $0 as? NSButton }.first { $0.title == "技术详情" }
         check("technical_disclosure_available", detailToggle != nil)
         check("technical_details_collapsed_initially", !visibleText(updateVC.view, "防降级高水位"))
         detailToggle?.performClick(nil)
@@ -769,6 +769,18 @@ func runTests() -> Int32 {
             ),
             guardInfo: UpdateGuardInfo(highestAcceptedSequence: 1001, maintenanceActive: false)
         ))
+        updateVC.applyCheckResult(UpdateCheckResult(status: .incompatible, reason: "stable_only"))
+        check("read_error_clears_on_success", !visibleText(updateVC.view, L10n.t(.updateReadRetry)))
+        check("test_package_is_not_a_failure", visibleText(updateVC.view, "发布目录中暂无正式更新"))
+        check("test_package_hides_actions", !collectViews(updateVC.view).contains {
+            guard let button = $0 as? NSButton else { return false }
+            return ["安装并重启", "延期更新", "下载更新", "刷新状态"].contains(button.title)
+                && !button.isHiddenOrHasHiddenAncestor
+        })
+        check("no_local_paths_in_main_view", !collectViews(updateVC.view).contains {
+            guard let label = $0 as? NSTextField else { return false }
+            return !label.isHiddenOrHasHiddenAncestor && label.stringValue.contains("config.json")
+        })
         // 720 宽
         updateVC.view.frame = NSRect(origin: .zero, size: fullSize720)
         updateVC.view.layoutSubtreeIfNeeded()

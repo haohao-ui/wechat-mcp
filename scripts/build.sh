@@ -14,4 +14,6 @@ swiftc -parse-as-library native/macos/*.swift -o target/release/wechat_runtime
 target/release/wechat_runtime --self-test
 swiftc native/overlay/main.swift -o target/release/wechat_overlay
 target/release/wechat_overlay --self-test
+swiftc native/copilot/main.swift -o target/release/wechat_copilot
+target/release/wechat_copilot --self-test
 swiftc -O -target "$(uname -m)-apple-macos12" -parse-as-library -D BOT_WORKER native/wechat_bubbles.swift native/common/*.swift native/eyes/*.swift native/action/*.swift native/bot/*.swift -o target/release/wechat_bot_worker

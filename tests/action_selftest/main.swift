@@ -141,6 +141,8 @@ func execScenario(_ name: String, _ seed: UInt64) -> [String:Any] {
     var pressed: Any = NSNull()
     do {
         switch name {
+        case "moved_row":
+            try actions.click(rect) { _ in throw ActionError.targetNotReached }
         case "scroll": try actions.scroll(in:rect, lines:10, ticks:3)
         case "right_click": let p = try actions.rightClick(rect); pressed = [Double(p.x), Double(p.y)]
         case "within":

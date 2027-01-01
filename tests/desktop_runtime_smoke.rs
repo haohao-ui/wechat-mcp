@@ -45,18 +45,17 @@ fn desktop_selftest_bin() -> Option<&'static PathBuf> {
             .join("main.swift");
 
         let mut cmd = Command::new("swiftc");
-        cmd.arg("-O");
+        cmd.args(["-parse-as-library","-O"]);
         cmd.arg(&main_swift);
         cmd.arg("-o").arg(&bin_path);
 
         let output = cmd.output().ok()?;
         if !output.status.success() {
-            eprintln!(
+            panic!(
                 "swiftc compilation of desktop_smoke_selftest failed:\nstdout: {}\nstderr: {}",
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr)
             );
-            return None;
         }
         Some(bin_path)
     })
@@ -64,12 +63,7 @@ fn desktop_selftest_bin() -> Option<&'static PathBuf> {
 }
 
 fn wechat_mcp_binary() -> PathBuf {
-    if let Ok(path) = std::env::var("CARGO_BIN_EXE_wechat-mcp") {
-        PathBuf::from(path)
-    } else {
-        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-        manifest.join("target").join("debug").join("wechat-mcp")
-    }
+    PathBuf::from(env!("CARGO_BIN_EXE_wechat-mcp"))
 }
 
 struct TempDir {
@@ -198,7 +192,9 @@ fn run_case(mode: &str) {
     let bin_dir = case_dir.join("bin");
     fs::create_dir_all(&bin_dir).unwrap();
 
-    let binary = wechat_mcp_binary();
+    // Resolve helper binaries from the fixture only, even with a shared Cargo target dir.
+    let binary = case_dir.join("wechat-mcp");
+    fs::copy(wechat_mcp_binary(), &binary).unwrap();
     let legacy_case = mode.starts_with("legacy_");
 
     // helper script
@@ -239,7 +235,21 @@ fn run_case(mode: &str) {
     // bin/wechat_click
     write_executable(
         &bin_dir.join("wechat_click"),
-        "#!/bin/sh\nprintf '%s %s\\n' \"$1\" \"$2\" >> \"$HELPER_CLICKS\"\n",
+        r#"#!/bin/sh
+[ "$1" != key ] || exit 0
+# Activate an existing client without posting a mouse event.
+if [ "$1" = activate ]; then
+    [ "$#" -eq 1 ] || exit 1
+    exit 0
+fi
+if [ "$1" = guarded ]; then
+    printf 'ready\n'
+    read -r answer || exit 1
+    [ "$answer" = press ] || exit 1
+    shift
+fi
+printf '%s %s\n' "$1" "$2" >> "$HELPER_CLICKS"
+"#,
     );
 
     // bin/wechat_ocr
@@ -372,7 +382,7 @@ fi
     for req in &requests {
         process.send(req);
         let resp = process
-            .receive(Duration::from_secs(10))
+            .receive(Duration::from_secs(25))
             .expect("receive response");
         responses.push(resp);
     }
@@ -393,7 +403,7 @@ fi
                     }
                 }));
                 let resp = process
-                    .receive(Duration::from_secs(10))
+                    .receive(Duration::from_secs(25))
                     .expect("receive tool response");
                 assert_eq!(resp["id"], number, "{:?}", resp);
                 let result = &resp["result"];
@@ -473,7 +483,8 @@ fi
             "blank_window" => 0,
             "legacy_success" => 2,
             "legacy_query_mismatch" => 1,
-            "legacy_duplicate" => 1,
+            "legacy_duplicate" | "legacy_panel_shift" | "search_moving" => 1,
+            "legacy_shift" => 0,
             _ => 0,
         };
         assert_eq!(clicks, expected_clicks, "clicks for {}", mode);
@@ -484,7 +495,8 @@ fi
             let events: Vec<&str> = events_str.lines().filter(|l| !l.is_empty()).collect();
             let move_count = events.iter().filter(|&&e| e == "move").count();
             let click_count = events.iter().filter(|&&e| e == "click").count();
-            assert_eq!(move_count, clicks, "{:?}", events);
+            let refused = usize::from(matches!(mode,"legacy_panel_shift" | "search_moving"));
+            assert_eq!(move_count, clicks + refused, "{:?}", events);
             assert_eq!(click_count, clicks, "{:?}", events);
         }
 
@@ -616,4 +628,12 @@ fn test_desktop_runtime_legacy_query_mismatch() {
 #[test]
 fn test_desktop_runtime_legacy_duplicate() {
     run_case("legacy_duplicate");
+}
+
+
+#[test]
+fn navigation_refuses_to_press_a_moving_row() {
+    for case in ["legacy_shift", "legacy_panel_shift", "search_moving"] {
+        run_case(case);
+    }
 }

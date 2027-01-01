@@ -484,14 +484,16 @@ fn incomplete_reasons(result: &Value) -> Vec<String> {
 
 /// 只有分类、名字精确一致且唯一的有效强身份才可免开资料卡。
 fn incremental_contact<'a>(existing: &'a [Value], category: &str, name: &str) -> Option<&'a str> {
-    let key = crate::core::config::name_key(name);
+    // The list displays the remark when present. If it vanished, reopening
+    // the card is required even when the new row still matches the nickname.
     let mut matches = existing.iter().filter(|p| {
+        let display = p["remark"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| p["nickname"].as_str());
         p["category"] == category
-            && ["nickname", "remark"].iter().any(|field| {
-                p[*field]
-                    .as_str()
-                    .is_some_and(|n| crate::core::config::name_key(n) == key)
-            })
+            && !name.trim().is_empty()
+            && display.is_some_and(|s| s.trim() == name.trim())
     });
     let first = matches.next()?;
     if matches.next().is_some() || first["identity"] != "strong" || !first["removed_at"].is_null() {
@@ -652,34 +654,8 @@ async fn run_sync_inner(
     retry: &mut RetryBudget,
 ) -> Result<SyncReport> {
     let state_dir = checkpoint.parent().unwrap_or_else(|| Path::new("."));
-    // 不再断点续做：中途停下就下次从头来（按微信号更新，重复跑不会重复记录）
+    // 一次同步从顶部连续往下读到当前末尾；中途不回顶、不按片重放。
     let _ = fs::remove_file(checkpoint);
-
-    // 停对话监控：写暂停标记（用户已手动暂停则保留用户的标记）
-    let pause_file = state_dir.join("admin-pause.json");
-    let initially_paused = pause_file.exists();
-    if !initially_paused {
-        let _ = write_private(
-            &pause_file,
-            &json!({"paused": true, "reason": "contacts_sync", "at_ms": now_ms}),
-        );
-    }
-    struct PauseGuard<'a> {
-        pause_file: &'a Path,
-        should_clean: bool,
-    }
-    impl<'a> Drop for PauseGuard<'a> {
-        fn drop(&mut self) {
-            if self.should_clean {
-                let _ = fs::remove_file(self.pause_file);
-            }
-        }
-    }
-    let _pause_guard = PauseGuard {
-        pause_file: &pause_file,
-        should_clean: !initially_paused,
-    };
-
     anyhow::ensure!(!should_yield(), "contacts_sync_interrupted");
     call_resilient(capture, retry, "contacts_enter", json!({})).await?;
     let top = reset_list_to_top(capture, retry).await?;
@@ -795,11 +771,13 @@ async fn run_sync_inner(
     if !stuck_groups.is_empty() {
         res_obj["scroll_stuck_groups"] = json!(stuck_groups);
     }
+    let _ = fs::remove_file(checkpoint);
     write_sync_result(state_dir, account_id, &res_obj)?;
     info!(complete, stopped, unreadable, needs_review, "sync finished");
     Ok(report)
 }
 
+#[derive(Clone)]
 struct GroupResult {
     ids: Vec<String>,
     unreadable: u32,
@@ -1450,7 +1428,7 @@ async fn sync_group(
             "contacts_sync_screen"
         );
         let limit = done_until + 10.0;
-        for (y, name) in rows.iter().filter(|(y, _)| *y > limit) {
+        'row: for (y, name) in rows.iter().filter(|(y, _)| *y > limit) {
             if should_yield() {
                 r.stopped = true;
                 return Ok(r);
@@ -1474,15 +1452,24 @@ async fn sync_group(
                     {
                         if !r.ids.iter().any(|x| x == cid) {
                             r.ids.push(cid.to_string());
-                            continue;
                         }
+                        continue;
                     }
                 }
             }
-
-            // 点资料卡也可能被瞬时打断：按预算重试；重试用尽仍失败就按原来的“这一行读不到”处理
-            let resp =
-                match call_resilient(capture, retry, "contacts_open_row", json!({"y": y})).await {
+            // A transitioning card may still show the previous contact. Retry a
+            // named row once, without relaxing the row/profile identity checks.
+            let mut attempt = 0;
+            let (prof, f, changed) = loop {
+                // 点资料卡也可能被瞬时打断：按预算重试；重试用尽仍失败就按原来的“这一行读不到”处理
+                let resp = match call_resilient(
+                    capture,
+                    retry,
+                    "contacts_open_row",
+                    json!({"y": y,"verbatim": attempt > 0}),
+                )
+                .await
+                {
                     Ok(v) => v,
                     Err(e) => {
                         info!(
@@ -1494,105 +1481,117 @@ async fn sync_group(
                         Value::default()
                     }
                 };
-            if should_yield() {
-                r.stopped = true;
-                return Ok(r);
-            }
-            let prof = lines_of(&resp);
-            // 资料卡画面没变：只有本行名字和资料卡对得上才算（点的正好是已显示的那个人），否则不记
-            let changed = resp
-                .get("changed")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true);
-            if prof.is_empty() {
-                info!(category, row_y = *y, "contacts_sync_profile_empty");
-                r.unreadable += 1;
-                continue;
-            }
-            let f = parse_profile(&prof, category).fields;
-            if category == "work" {
-                // 诊断：企业微信资料卡逐行结构（界面固有文字原样，其余只记字形），用于核对名字/企业的解析
-                let layout: Vec<String> = prof
-                    .iter()
-                    .map(|l| format!("{}@{},{}", card_line_shape(&l.text), l.x as i64, l.y as i64))
-                    .collect();
-                info!(
-                    category,
-                    row_y = *y,
-                    card = layout.join(" | ").as_str(),
-                    "contacts_sync_card_layout"
-                );
-            }
-            let matched = match name {
-                Some(name) => {
-                    row_matches_profile(name, &prof, &f.nickname, f.remark.as_deref()) || {
-                        let at = rows.iter().position(|(ry, _)| ry == y);
-                        let neighbors: Vec<&str> = at
-                            .into_iter()
-                            .flat_map(|i| [i.checked_sub(1), Some(i + 1)])
-                            .flatten()
-                            .filter_map(|i| rows.get(i).and_then(|(_, n)| n.as_deref()))
-                            .collect();
-                        let near = row_near_matches_profile(
-                            name,
-                            &neighbors,
-                            &prof,
-                            &f.nickname,
-                            f.remark.as_deref(),
-                            changed,
-                        );
-                        if near {
-                            info!(category, row_y = *y, "contacts_sync_profile_near_match");
-                        }
-                        near
-                    }
+                if should_yield() {
+                    r.stopped = true;
+                    return Ok(r);
                 }
-                None => changed && !f.nickname.trim().is_empty(),
+                let prof = lines_of(&resp);
+                // 资料卡画面没变：只有本行名字和资料卡对得上才算（点的正好是已显示的那个人），否则不记
+                let changed = resp
+                    .get("changed")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                if prof.is_empty() {
+                    info!(category, row_y = *y, "contacts_sync_profile_empty");
+                    if attempt == 0 && name.is_some() && !resp.is_null() && !should_yield() {
+                        attempt += 1;
+                        continue;
+                    }
+                    r.unreadable += 1;
+                    continue 'row;
+                }
+                let f = parse_profile(&prof, category).fields;
+                if category == "work" {
+                    // 诊断：企业微信资料卡逐行结构（界面固有文字原样，其余只记字形），用于核对名字/企业的解析
+                    let layout: Vec<String> = prof
+                        .iter()
+                        .map(|l| {
+                            format!("{}@{},{}", card_line_shape(&l.text), l.x as i64, l.y as i64)
+                        })
+                        .collect();
+                    info!(
+                        category,
+                        row_y = *y,
+                        card = layout.join(" | ").as_str(),
+                        "contacts_sync_card_layout"
+                    );
+                }
+                let matched = match name {
+                    Some(name) => {
+                        row_matches_profile(name, &prof, &f.nickname, f.remark.as_deref()) || {
+                            let at = rows.iter().position(|(ry, _)| ry == y);
+                            let neighbors: Vec<&str> = at
+                                .into_iter()
+                                .flat_map(|i| [i.checked_sub(1), Some(i + 1)])
+                                .flatten()
+                                .filter_map(|i| rows.get(i).and_then(|(_, n)| n.as_deref()))
+                                .collect();
+                            let near = row_near_matches_profile(
+                                name,
+                                &neighbors,
+                                &prof,
+                                &f.nickname,
+                                f.remark.as_deref(),
+                                changed,
+                            );
+                            if near {
+                                info!(category, row_y = *y, "contacts_sync_profile_near_match");
+                            }
+                            near
+                        }
+                    }
+                    None => changed && !f.nickname.trim().is_empty(),
+                };
+                if !matched {
+                    info!(
+                        category,
+                        row_y = *y,
+                        changed,
+                        profile_lines = prof.len(),
+                        row_len = name
+                            .as_deref()
+                            .map_or(0, |n| name_key_for_match(n).chars().count()),
+                        nickname_len = name_key_for_match(&f.nickname).chars().count(),
+                        has_wechat_id = f.wechat_id.is_some(),
+                        best_line = name.as_deref().map_or(-1, |n| {
+                            let (i, _) = best_profile_line(n, &prof);
+                            if i == usize::MAX { -1 } else { i as i64 }
+                        }),
+                        best_common = name.as_deref().map_or(0, |n| best_profile_line(n, &prof).1),
+                        nickname_common = name.as_deref().map_or(0, |n| best_profile_line(
+                            n,
+                            &[OcrLine {
+                                text: f.nickname.clone(),
+                                x: 0.0,
+                                y: 0.0,
+                                w: 0.0,
+                                h: 0.0
+                            }]
+                        )
+                        .1),
+                        row_shape = name
+                            .as_deref()
+                            .map_or(String::new(), |n| shape_against(n, &f.nickname)),
+                        nick_shape = name
+                            .as_deref()
+                            .map_or(String::new(), |n| shape_against(&f.nickname, n)),
+                        line0_shape = name.as_deref().map_or(String::new(), |n| prof
+                            .first()
+                            .map_or(String::new(), |l| shape_against(&l.text, n))),
+                        line1_shape = name.as_deref().map_or(String::new(), |n| prof
+                            .get(1)
+                            .map_or(String::new(), |l| shape_against(&l.text, n))),
+                        "contacts_sync_profile_name_mismatch"
+                    );
+                    if attempt == 0 && name.is_some() && !resp.is_null() && !should_yield() {
+                        attempt += 1;
+                        continue;
+                    }
+                    r.unreadable += 1;
+                    continue 'row;
+                }
+                break (prof, f, changed);
             };
-            if !matched {
-                info!(
-                    category,
-                    row_y = *y,
-                    changed,
-                    profile_lines = prof.len(),
-                    row_len = name
-                        .as_deref()
-                        .map_or(0, |n| name_key_for_match(n).chars().count()),
-                    nickname_len = name_key_for_match(&f.nickname).chars().count(),
-                    has_wechat_id = f.wechat_id.is_some(),
-                    best_line = name.as_deref().map_or(-1, |n| {
-                        let (i, _) = best_profile_line(n, &prof);
-                        if i == usize::MAX { -1 } else { i as i64 }
-                    }),
-                    best_common = name.as_deref().map_or(0, |n| best_profile_line(n, &prof).1),
-                    nickname_common = name.as_deref().map_or(0, |n| best_profile_line(
-                        n,
-                        &[OcrLine {
-                            text: f.nickname.clone(),
-                            x: 0.0,
-                            y: 0.0,
-                            w: 0.0,
-                            h: 0.0
-                        }]
-                    )
-                    .1),
-                    row_shape = name
-                        .as_deref()
-                        .map_or(String::new(), |n| shape_against(n, &f.nickname)),
-                    nick_shape = name
-                        .as_deref()
-                        .map_or(String::new(), |n| shape_against(&f.nickname, n)),
-                    line0_shape = name.as_deref().map_or(String::new(), |n| prof
-                        .first()
-                        .map_or(String::new(), |l| shape_against(&l.text, n))),
-                    line1_shape = name.as_deref().map_or(String::new(), |n| prof
-                        .get(1)
-                        .map_or(String::new(), |l| shape_against(&l.text, n))),
-                    "contacts_sync_profile_name_mismatch"
-                );
-                r.unreadable += 1;
-                continue;
-            }
             let input = ProfileInput {
                 category: category.to_string(),
                 wechat_id: f.wechat_id,
@@ -3157,7 +3156,6 @@ mod tests {
         )
         .await
         .unwrap();
-
         assert!(report.complete, "report should be complete: {report:?}");
         assert_eq!(report.per_category, vec![("personal".to_string(), 22, 22)]);
 
@@ -3303,8 +3301,8 @@ mod tests {
         assert!(!report.complete);
         assert_eq!(report.unreadable_rows, 1);
         assert!(
-            ui.row_open_clicks.len() >= 1,
-            "Must have opened the row to detect misalignment"
+            ui.row_open_clicks.len() == 2,
+            "Retry a mismatched named card exactly once"
         );
         let profiles = store.list_profiles("test_acct", None).unwrap();
         assert_eq!(
@@ -4567,6 +4565,17 @@ mod tests {
         assert_eq!(
             incremental_contact(&profiles, "personal", "同名客户"),
             Some("personal")
+        );
+        let mut renamed = profiles.clone();
+        renamed[0]["remark"] = json!("客户备注");
+        assert_eq!(incremental_contact(&renamed, "personal", "同名客户"), None);
+        assert_eq!(
+            incremental_contact(&renamed, "personal", "客户备注"),
+            Some("personal")
+        );
+        assert_eq!(
+            incremental_contact(&renamed, "personal", "客户备注🌿"),
+            None
         );
         assert_eq!(incremental_contact(&profiles, "work", "同名客户"), None);
         assert_eq!(incremental_contact(&profiles, "personal", "同名"), None);

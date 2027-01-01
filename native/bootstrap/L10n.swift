@@ -8,7 +8,7 @@
 //      页面控制器会重新创建，重新取一次 L10n.t 即可。
 //
 // 关键用语只在这里定义一次，其他地方一律引用，不要再写字面量：
-//   .termPersona（客服角色）、.replyModeBuiltin（内置回复）、.replyModeExternal（外部回复（MCP 接管））、
+//   .termPersona（智能体）、.replyModeBuiltin（内置回复）、.replyModeExternal（外部回复（MCP 接管））、
 //   .termSent（已发送）、.sentToday（今日已发送）、.sentNotDelivered（发送不等于送达）。
 import Foundation
 
@@ -67,15 +67,53 @@ public enum L10nKey: String, CaseIterable {
     // UI 对齐：设置页分组标题
     case uiSettings047, uiSettings048, uiSettings049, uiSettings050, uiSettings051, uiSettings052
     // UI 对齐：联系人来源与同步原因、MCP 分组
-    case contactsSourcePresetTag, contactsPresetBannerMessageFmt, contactsSyncStatusIncomplete, contactsSyncStatusFailed, contactsSyncReasonUserInput, contactsSyncReasonDesktopBusy, contactsSyncReasonLayoutMismatch, contactsSyncReasonTargetNotReached, contactsSyncReasonImageChanged, contactsSyncReasonStopped, contactsSyncReasonUnreadableFmt, contactsSyncReasonReviewFmt, contactsSyncReasonCategoriesFmt, contactsSyncReasonGeneric, contactsBannersMore, contactsBannersCollapse, contactsBannerExpand, contactsBannerCollapseInline, mcpSectionTimeoutPolicy, mcpSectionDeveloperTools, mcpLabelStatus, mcpColEntry, mcpColEndpoint, mcpStatusEnabled, mcpStatusDisabled, mcpTechDetailsTitle, mcpTechDetailsHint, mcpCopyTechDetails, mcpTechDetailsCopied
+    case contactsSourcePresetTag, contactsPresetBannerMessageFmt, contactsSyncStatusIncomplete, contactsSyncStatusFailed, contactsSyncReasonThemeUnrecognized, contactsSyncReasonUserInput, contactsSyncReasonDesktopBusy, contactsSyncReasonLayoutMismatch, contactsSyncReasonTargetNotReached, contactsSyncReasonImageChanged, contactsSyncReasonStopped, contactsSyncReasonUnreadableFmt, contactsSyncReasonReviewFmt, contactsSyncReasonCategoriesFmt, contactsSyncReasonGeneric, contactsBannersMore, contactsBannersCollapse, contactsBannerExpand, contactsBannerCollapseInline, mcpSectionTimeoutPolicy, mcpSectionDeveloperTools, mcpLabelStatus, mcpColEntry, mcpColEndpoint, mcpStatusEnabled, mcpStatusDisabled, mcpTechDetailsTitle, mcpTechDetailsHint, mcpCopyTechDetails, mcpTechDetailsCopied
     // 通用
     case loadMore, unreadCount, recordedOnlyNote
     case appName, quitApp, cancel, loading, valueUnavailable
+    // 菜单栏
+    case menuShowWindow, menuHideWindow, menuDockToWechatRight
+    case menuAutoMode, menuCopilotMode
     // 关键用语（只在这里定义）
+    case modelFollow, modelMakeDefault, modelUnavailable, modelSavedProviders
+    case docIdentity, docSoul, docMemory, docWorkflow, docCheck, docTools, docUser, docPolicies, docReadOnly, docReset, docLimit
+    case docMigrationNotice
+    case memoryCountFmt, memorySharedTitle, memorySharedDesc, memorySharedEdit, memoryAutoToggle, memoryFriendsTitle, memoryFriendsDesc, memoryIsolationNote, memorySearchPlaceholder, memoryEmptyFriends, memoryEmptyTitle, memoryEmptyDesc, memoryAdd, memoryEdit, memoryDelete, memorySave, memoryCancel, memoryPause, memoryResume, memorySummarize, memorySummarizing, memoryClear, memoryPreview, memoryFromAuto, memoryFromManual, memoryLockedNotice, memoryStatusSynced, memoryStatusPendingFmt, memoryStatusPaused, memoryStatusAutoOff, memoryStatusFailedFmt, memoryStatusSummarizing, memoryStatusCleared, memoryDeleteTitle, memoryDeleteBodyFmt, memoryClearTitleFmt, memoryClearBodyFmt, memoryAddTitle, memoryEditTitle, memoryCategoryLabel, memoryContentLabel, memoryContentPlaceholder, memorySensitiveNotice, memoryPreviewTitle, memoryPreviewEmpty, memoryErrorSensitive, memoryErrorInvalid, memoryErrorStale, memoryErrorDuplicate, memoryErrorCapacity, memoryErrorFailed, memoryActionQueued, memoryActionUpToDate, memoryPausedConfirmTitle, memoryPausedConfirmBody, memoryActionContinue, memoryCategoryPreference, memoryCategoryFact, memoryCategoryAgreement, memoryCategoryCommunication, memoryCategoryFollowUp, memoryPausedTag, memoryPendingTag, memoryDetailScopeFmt, memoryActionClear, memoryActionDelete, memorySharedNote
+    case providerAdd
+    case providerNew
+    case providerEdit
+    case providerEditing
+    case providerMore
+    case providerUsed
+    case providerDuplicate
+    case providerCheckFailed
+    case providerRemove
+    case providerRemoveBody
+    case providerChangeFirst
+    case providerSwitch
+    case providerRestart
+    case providerBuiltin
+    case providerChecking
+    case providerEmpty
+    case modelProvider, modelCustom, modelDirect, modelEnterKey, modelReplaceKey, modelInvalidKey
+    case modelRefresh, modelFetching, modelManual, modelCount, modelUnsaved, modelLocalReady, modelLocalCheck
+    case modelTesting, mcpToggleHint
+    case workspaceGeneral, workspaceReply, workspaceTools
+    case agentRefCount, agentMore, agentDraft, agentContext, agentRun, agentStoreHint
+    case agentBrowser, agentSearch, agentBrowserHint, agentSearchHint
+    case wsDefault, wsRestore, wsOpen, wsLocalKnowledge, wsFiles
+    case kbEnable, kbPrivate, kbLocal, kbContacts, kbScope, kbInherit, kbSync, kbReady, kbPending, kbFailed, kbNotice, kbReset
+    case wsUpload, wsEmpty, wsExists, wsBack, wsPrevious, wsNext
+    case wsVersion, wsPickFolder, wsTab, wsLocal, wsSaveFirst, wsSources, wsTemplates, wsOutput
+    case wsAdd, wsChoose, wsRemove, wsPreview, wsUse, wsOrder
+    case wsGenerate, wsHint, wsPlaceholder, wsReveal, wsError, wsOverlap
+    case wsFormat, wsFields, wsTable, wsStale, wsLimit, wsNeedOutput
+    case agentSkills, agentLinks, agentShop, agentOrder, agentShip, agentReturns, agentKB, agentOnly, agentExternal, agentImport, agentImportHint, agentInvalid, agentManage, agentAdd, agentHost, agentMerchant, agentCheck, agentOff, agentOn, agentDrop, agentImpact, agentNone, agentUnbound, agentGrant, agentGranted, agentKey, agentKeyHelp, agentLocal, agentVerified, agentDone, agentFail, agentProbe, agentSample, agentNoSend, agentNoMatch, agentMissing, agentUnverified, agentManual, agentNeedKB, agentFound, agentPins, agentGroup, agentEmpty, agentReady, agentConfirm, agentEndpointHelp
     case termPersona, replyModeBuiltin, replyModeExternal, termSent, termAutoReply
     case sentToday, sentNotDelivered, deliveryUnknown
     // 导航
     case navOverview, navSessions, navContacts, navModel, navMcp, navSettings, navUpdate, navLogs
+    case navCollapseSidebar, navExpandSidebar
     // 状态标签
     case tagNormal, tagAttention, tagError, tagOff
     // 统一状态源：核心服务卡片 / 横幅 / 需要处理
@@ -545,6 +583,7 @@ public enum L10nKey: String, CaseIterable {
     case contactsHandlingIgnored
     case contactsHandlingNeverReply
     case contactsHandlingRecordOnly
+    case groupMemberName, groupMemberSet, groupMemberMissing, groupMentionOnly, groupMemberTitle, groupMentionHint, groupMemberInvalid
     case contactsInitSync
     case contactsInitSyncDialogConfirm
     case contactsInitSyncDialogMsg
@@ -733,7 +772,7 @@ public enum L10nKey: String, CaseIterable {
     case updateRollbackRecordedSafe
     case updateRollbackTimeout
     case updateRollbackingFmt
-    case updateSectionCandidate
+    case updateSectionCandidate, updateNoStableRelease, updatePackageVersion, updateReadRetry
     case updateSectionCurrentEnv
     case updateSectionProgress
     case updateSeqUnknown
@@ -766,6 +805,29 @@ public enum L10nKey: String, CaseIterable {
     case brainStatusActive
     case brainVersionDraftHumanFmt
     case brainVersionActiveHumanFmt
+    case learningTab, learningTitle, learningRefresh, learningLoading, learningRetry, learningDefaultOperator, learningAnalyze, learningOverviewOperator
+    case learningOverviewConfirmed, learningOverviewSwitch, learningOverviewStyle, learningOverviewVersion, learningOverviewPending, learningOverviewLearned, learningOverviewSamples, learningConfirmedYes
+    case learningConfirmedNo, learningSwitchPaused, learningSwitchOn, learningSwitchOff, learningStyleOn, learningStyleOff, learningNoVersion, learningContextFmt
+    case learningSetupTitle, learningOperatorLabel, learningOperatorConfirm, learningOperatorHint, learningOperatorStateFmt, learningScopeTitle, learningScopeDesc, learningScopeSave
+    case learningScopeSelectedFmt, learningScopeEmpty, learningScopeUnavailable, learningPause, learningResume, learningEnable, learningStyleDisable, learningStyleEnable
+    case learningSwitchHint, learningCandidatesTitle, learningCandidatesDesc, learningCandidateApprove, learningCandidateReject, learningCandidateEdit, learningCandidateDueFmt, learningCandidateSceneFmt
+    case learningCandidateKindExpression, learningCandidateKindStrategy, learningCandidateKindTerminology, learningCandidateNeedsReview, learningCandidateRiskFmt, learningCandidateEvidenceFmt, learningRuleWhen, learningRuleSteps
+    case learningRuleStop, learningRuleProhibit, learningRuleScope, learningCandidateUpdatedFmt, learningCandidatesEmptyTitle, learningThresholdsFmt, learningSamplesStatsFmt, learningAnalyzeHint
+    case learningLearnedTitle, learningLearnedDesc, learningLearnedEmpty, learningLearnedStatusApproved, learningLearnedStatusDisabled, learningDisable, learningProfileTitle, learningProfileFmt
+    case learningProfileEmpty, learningProfileSummaryEmpty, learningInstructionFmt, learningVersionsTitle, learningVersionsDesc, learningVersionsEmpty, learningVersionTitleFmt, learningVersionActive
+    case learningVersionMetaFmt, learningRollback, learningRollbackConfirmTitle, learningRollbackConfirmBodyFmt, learningRecordsTitle, learningRecordsDesc, learningBatchesTitle, learningBatchesEmpty
+    case learningBatchStatusImported, learningBatchStatusUndone, learningBatchMetaFmt, learningBatchIssuesFmt, learningBatchUndo, learningUndoConfirmTitle, learningUndoConfirmBodyFmt, learningRecentTitle
+    case learningRecentEmpty, learningSampleMetaFmt, learningSampleCustomerFmt, learningSampleSalesFmt, learningSampleStatusApproved, learningSampleStatusNeedsReview, learningSampleStatusRejected, learningClear
+    case learningClearConfirmTitle, learningClearConfirmBody, learningClearConfirmAction, learningDraftsFmt, learningImportTitle, learningImportDesc, learningImportPick, learningImportConfirm
+    case learningImportCancel, learningPreviewTitleFmt, learningPreviewSummaryFmt, learningPreviewSamplesTitle, learningPreviewEmpty, learningPreviewConfirmHint, learningFileTooLarge, learningFileUnreadable
+    case learningFileWrongType, learningDemoTitle, learningDemoDesc, learningDemoCustomerLabel, learningDemoCustomerPlaceholder, learningDemoReplyLabel, learningDemoReplyPlaceholder, learningDemoSceneLabel
+    case learningDemoScenePlaceholder, learningDemoAdd, learningDemoMissing, learningErrorGeneric, learningErrorStale, learningErrorImportEmpty, learningErrorImportTooLarge, learningErrorNoRole
+    case learningEmptyHint, learningLoadErrorFmt, learningOperatorUpdated, learningPaused, learningResumed, learningEnabled, learningStyleOffMsg, learningStyleOnMsg
+    case learningScopeSaved, learningAnalyzed, learningApproved, learningRejected, learningDisabled, learningUpdated, learningRolledBack, learningBatchUndone
+    case learningCleared, learningDemoAdded, learningImportDone, learningPreviewDone, learningImportPreviewing, learningEditTitleLabel, learningEditDescriptionLabel, learningUntitled
+    case learningScopeGroupDisabled, learningPreviewTryTitle, learningPreviewTryDesc, learningPreviewTryPlaceholder, learningPreviewTryButton, learningPreviewTryLoading, learningPreviewTrySceneFmt, learningPreviewTryActive, learningPreviewTryInactive, learningPreviewTryEmpty, learningPreviewTryInactiveHint, learningPreviewTryMissing, learningPreviewTryNoteFmt, learningPreviewTryItemsFmt
+    // 连接器（只读网关 / 远程 MCP）
+    case connectorSubtitle, connectorAdd, connectorFilterAll, connectorFilterConnected, connectorFilterPending, connectorFilterFailed, connectorCountFmt, connectorEmptyTitle, connectorEmptyDesc, connectorEmptyFiltered, connectorLoadFailed, connectorKindGateway, connectorKindGatewayFull, connectorKindGatewayBadge, connectorKindMcp, connectorKindMcpBadge, connectorKindGatewayDesc, connectorKindMcpDesc, connectorStatusUnverified, connectorStatusConnected, connectorStatusFailed, connectorStatusNeedsAuth, connectorGatewayOps, connectorApprovedToolsFmt, connectorToolsPendingFmt, connectorNoToolsYet, connectorNoApprovedTools, connectorTesting, connectorManage, connectorTestingSuccessFmt, connectorTestingSuccess, connectorDisconnectedFmt, connectorKeychainCleanupFailed, connectorConfirmDisconnectTitleFmt, connectorConfirmDisconnectBody, connectorCardGatewayMetaFmt, connectorCardMcpMetaFmt, connectorNoAccount, connectorManageConnectors, connectorSelectAccount, connectorSelectAccountLabel, connectorSkillNeedsAccount, connectorUsePage, connectorWizardTitle, connectorStepKind, connectorStepInfo, connectorStepCredential, connectorStepReview, connectorNext, connectorBack, connectorFinish, connectorKindIntro, connectorInfoNote, connectorNameLabel, connectorNamePlaceholder, connectorNameHint, connectorMerchantLabel, connectorMerchantPlaceholder, connectorMerchantHint, connectorEndpointHintGateway, connectorEndpointHintMcp, connectorTokenLabel, connectorTokenPlaceholder, connectorTokenSave, connectorTokenSaved, connectorTokenEmpty, connectorTokenKeychainErrorFmt, connectorKeychainHintFmt, connectorKeychainManualHintFmt, connectorOpenKeychain, connectorLocalNoToken, connectorSaveAndTest, connectorProbing, connectorProbeRetry, connectorProbeDraftKept, connectorReviewTitle, connectorReviewDesc, connectorSelectAllReadOnly, connectorClearSelection, connectorToolsEmpty, connectorToolApproved, connectorToolPending, connectorToolRejected, connectorToolUnavailable, connectorToolReadOnlyTag, connectorToolDestructiveTag, connectorToolWriteTag, connectorToolBlockedReason, connectorToolUnavailableReason, connectorToolParamsFmt, connectorToolNoParams, connectorToolServerMetaFmt, connectorToolServerUnknown, connectorSaveApprove, connectorUpdateApproval, connectorSaveApproveSuccessFmt, connectorSelectToolFirst, connectorNoSelectableTools, connectorReadOnlyTestTitle, connectorReadOnlyTestDesc, connectorTestToolLabel, connectorTestArgsLabel, connectorRunTest, connectorRunningTest, connectorTestNoApproved, connectorTestOutputLabel, connectorTestOutputError, connectorTestEmptyOutput, connectorTestArgsInvalid, connectorTestArgsTooLarge, connectorDoneDescGateway, connectorDoneDescMcp, connectorCleanupBusy, connectorCancelCleanupFailed, connectorCleanupFailedBack, connectorManageTitle, connectorImmutableHint, connectorSaveName, connectorNameSaved, connectorTokenSavedTestOk, connectorTokenSavedProbeFailed, connectorTokenDelete, connectorTokenDeleted, connectorTokenDeleteConfirmTitle, connectorTokenDeleteConfirmBody, connectorKeychainStatusFmt, connectorKeychainAccountFmt, connectorKeychainStatusPresent, connectorKeychainStatusMissing, connectorKeychainStatusUnavailable, connectorClose, connectorAddedFmt, connectorValidationFailed, connectorErrorInvalidKind, connectorErrorInvalidName, connectorErrorInvalidEndpoint, connectorErrorInvalidEndpointGateway, connectorErrorInvalidEndpointMcp, connectorErrorInvalidMerchant, connectorErrorCredentialRequired, connectorErrorAuthorizationRequired, connectorErrorConnectionFailed, connectorErrorConnectionTimeout, connectorErrorProtocolUnsupported, connectorErrorResponseInvalid, connectorErrorConnectionDenied, connectorErrorToolNotApproved, connectorErrorStaleTool, connectorErrorToolNotReadonly, connectorErrorToolInputInvalid, connectorErrorConnectionRequired, connectorErrorLimitReached, connectorErrorImmutableEndpoint, connectorErrorRevisionConflict, connectorErrorNotFound, connectorErrorGeneric
 }
 
 public enum L10n {
@@ -819,6 +881,11 @@ public enum L10n {
 
     private static func e(_ zh: String, _ en: String, _ fr: String, _ it: String, _ pl: String) -> L10nEntry {
         return L10nEntry(zh: zh, en: en, fr: fr, it: it, pl: pl)
+    }
+
+    /// fr/it/pl reuse English for newer connector strings.
+    private static func en(_ zh: String, _ en: String) -> L10nEntry {
+        return L10nEntry(zh: zh, en: en, fr: en, it: en, pl: en)
     }
 
     public static func entry(_ key: L10nKey) -> L10nEntry {
@@ -911,7 +978,7 @@ public enum L10n {
         case .componentsBannerNormalTitle:
             return e("核心服务运行中", "Core service running", "Cœur en cours d'exécution", "Servizio principale attivo", "Rdzeń działa")
         case .componentsBannerNormalMsg:
-            return e("微信客服助手正在后台持续监听消息并按规则自动回复。", "The assistant monitors messages and replies automatically according to your rules.", "L'assistant surveille les messages et répond automatiquement selon vos règles.", "L'assistente monitora i messaggi e risponde secondo le regole.", "Asystent monitoruje wiadomości i odpowiada zgodnie z regułami.")
+            return e("Wbot正在后台持续监听消息并按规则自动回复。", "The assistant monitors messages and replies automatically according to your rules.", "L'assistant surveille les messages et répond automatiquement selon vos règles.", "L'assistente monitora i messaggi e risponde secondo le regole.", "Asystent monitoruje wiadomości i odpowiada zgodnie z regułami.")
         case .componentsBannerWarningTitle:
             return e("重启后生效提示", "Restart required", "Redémarrage requis", "Riavvio richiesto", "Wymagane ponowne uruchomienie")
         case .componentsBannerWarningMsg:
@@ -957,92 +1024,100 @@ public enum L10n {
         case .componentsFieldDisabledHelper:
             return e("固定参数，由核心引擎严格限制，当前角色只读", "Fixed parameter enforced by the core engine; read-only for this role", "Paramètre fixe imposé par le cœur ; lecture seule pour ce rôle", "Parametro fisso imposto dal motore; sola lettura per questo ruolo", "Stały parametr rdzenia; tylko odczyt dla tej roli")
 
+        case .modelFollow:
+            return e("跟随默认", "Use default", "Par défaut", "Predefinito", "Domyślny")
+        case .modelMakeDefault:
+            return e("设为默认", "Set as default", "Définir par défaut", "Imposta predefinito", "Ustaw jako domyślny")
+        case .modelUnavailable:
+            return e("服务商不可用，请重新选择", "Provider unavailable. Choose another.", "Fournisseur indisponible. Sélectionnez-en un autre.", "Provider non disponibile. Selezionane un altro.", "Dostawca niedostępny. Wybierz innego.")
+        case .modelSavedProviders:
+            return e("已添加", "Saved", "Enregistrés", "Salvati", "Zapisane")
         case .modelPageScopeNote:
-            return e("全局配置 · 所有客服角色共用", "Global settings · shared by all support personas", "Réglages globaux · communs à toutes les personas", "Impostazioni globali · condivise da tutte le persone di assistenza", "Ustawienia globalne · wspólne dla wszystkich person obsługi")
+            return e("默认", "Default", "Par défaut", "Predefinito", "Domyślny")
         case .modelPageBannerDefaultCodex:
-            return e("未设置兼容接口，当前使用默认接入方式 codex-exec。", "No compatible API configured; using codex-exec.", "Aucune API compatible configurée ; utilisation de codex-exec.", "Nessuna API compatibile configurata; uso di codex-exec.", "Brak zgodnego API; używany jest codex-exec.")
+            return e("当前使用本机 Codex。", "No compatible API configured; using codex-exec.", "Aucune API compatible configurée ; utilisation de codex-exec.", "Nessuna API compatibile configurata; uso di codex-exec.", "Brak zgodnego API; używany jest codex-exec.")
         case .modelPageBannerUnset:
-            return e("模型未配置：已选择 openai-compatible，但缺少接口地址、模型名或密钥。自动回复无法生成回复。", "Model unavailable: API URL, model name or key is missing. Auto-reply cannot generate replies.", "Modèle indisponible : adresse API, nom ou clé manquant. Les réponses automatiques ne peuvent pas être générées.", "Modello non disponibile: mancano URL API, nome o chiave. Impossibile generare risposte automatiche.", "Model niedostępny: brak adresu API, nazwy lub klucza. Nie można generować odpowiedzi automatycznych.")
+            return e("填写地址、模型名和密钥后才能自动回复。", "Model unavailable: API URL, model name or key is missing. Auto-reply cannot generate replies.", "Modèle indisponible : adresse API, nom ou clé manquant. Les réponses automatiques ne peuvent pas être générées.", "Modello non disponibile: mancano URL API, nome o chiave. Impossibile generare risposte automatiche.", "Model niedostępny: brak adresu API, nazwy lub klucza. Nie można generować odpowiedzi automatycznych.")
         case .modelPageBannerPendingRestart:
-            return e("已保存的连接设置尚未生效，重启核心服务后生效。", "Saved connection settings take effect after restarting the core service.", "Les réglages enregistrés prennent effet après le redémarrage du cœur.", "Le impostazioni salvate hanno effetto dopo il riavvio del servizio principale.", "Zapisane ustawienia zaczną działać po ponownym uruchomieniu rdzenia.")
+            return e("重启核心服务后，新设置生效。", "Saved connection settings take effect after restarting the core service.", "Les réglages enregistrés prennent effet après le redémarrage du cœur.", "Le impostazioni salvate hanno effetto dopo il riavvio del servizio principale.", "Zapisane ustawienia zaczną działać po ponownym uruchomieniu rdzenia.")
         case .modelPageBannerErrorSummary:
-            return e("有 %d 项配置需要修改，改好后才能测试连接或保存。", "Fix %d configuration issues before testing or saving.", "Corrigez %d problèmes avant de tester ou d'enregistrer.", "Correggi %d problemi prima di testare o salvare.", "Popraw %d problemów przed testem lub zapisem.")
+            return e("请先修正 %d 项配置，再测试或保存。", "Fix %d configuration issues before testing or saving.", "Corrigez %d problèmes avant de tester ou d'enregistrer.", "Correggi %d problemi prima di testare o salvare.", "Popraw %d problemów przed testem lub zapisem.")
         case .modelPageSectionBackend:
             return e("接入方式", "Backend", "Mode de connexion", "Modalità di connessione", "Sposób połączenia")
         case .modelPageBackendCodexLabel:
             return e("本机 Codex", "Local Codex", "Codex local", "Codex locale", "Lokalny Codex")
         case .modelPageBackendOpenAILabel:
-            return e("OpenAI 兼容接口", "OpenAI-Compatible API", "API compatible OpenAI", "API compatibile OpenAI", "API kompatybilne z OpenAI")
+            return e("API 接入", "Model API", "API compatible OpenAI", "API compatibile OpenAI", "API kompatybilne z OpenAI")
         case .modelPageBackendCodexDesc:
-            return e("使用本机 Codex 命令行调用模型（codex-exec），不需要填写接口地址、模型名和密钥。", "Use the local Codex CLI (codex-exec). No API URL, model name or key is required.", "Utilisez Codex CLI localement (codex-exec). Aucune adresse API, nom ou clé requis.", "Usa Codex CLI locale (codex-exec). Non servono URL API, nome o chiave.", "Używa lokalnego Codex CLI (codex-exec). Adres API, nazwa i klucz nie są wymagane.")
+            return e("通过本机 Codex 命令行生成回复，无需填写接口信息。", "Use the local Codex CLI (codex-exec). No API URL, model name or key is required.", "Utilisez Codex CLI localement (codex-exec). Aucune adresse API, nom ou clé requis.", "Usa Codex CLI locale (codex-exec). Non servono URL API, nome o chiave.", "Używa lokalnego Codex CLI (codex-exec). Adres API, nazwa i klucz nie są wymagane.")
         case .modelPageBackendOpenAIDesc:
-            return e("调用兼容 OpenAI 接口的模型服务（openai-compatible），需要填写接口地址、模型名和密钥来源。", "Use an OpenAI-compatible API (openai-compatible); provide its URL, model name and key source.", "Utilisez une API compatible OpenAI (openai-compatible) avec son adresse, le nom du modèle et la source de clé.", "Usa un'API compatibile OpenAI (openai-compatible) con URL, nome del modello e origine della chiave.", "Używa API zgodnego z OpenAI (openai-compatible); podaj adres, nazwę modelu i źródło klucza.")
+            return e("选择服务商并填写 API 密钥。", "Use an OpenAI-compatible API (openai-compatible); provide its URL, model name and key source.", "Utilisez une API compatible OpenAI (openai-compatible) avec son adresse, le nom du modèle et la source de clé.", "Usa un'API compatibile OpenAI (openai-compatible) con URL, nome del modello e origine della chiave.", "Używa API zgodnego z OpenAI (openai-compatible); podaj adres, nazwę modelu i źródło klucza.")
         case .modelPageSectionConnection:
             return e("连接", "Connection", "Connexion", "Connessione", "Połączenie")
         case .modelPageFieldBaseUrl:
             return e("接口地址", "API URL", "Adresse API", "URL API", "Adres API")
         case .modelPageFieldBaseUrlHelper:
-            return e("需 HTTPS；本机地址（localhost / 127.0.0.1 / [::1]）可用 HTTP。不能含用户名、密码或 ? 参数。", "HTTPS required; localhost / 127.0.0.1 / [::1] may use HTTP. No credentials or query parameters.", "HTTPS requis ; localhost / 127.0.0.1 / [::1] autorisent HTTP. Sans identifiants ni paramètres de requête.", "Richiesto HTTPS; localhost / 127.0.0.1 / [::1] consentono HTTP. Senza credenziali o parametri di query.", "Wymagany HTTPS; localhost / 127.0.0.1 / [::1] mogą używać HTTP. Bez danych logowania i parametrów zapytania.")
+            return e("使用 HTTPS，仅本机可用 HTTP。地址不能含账号、密码或查询参数。", "HTTPS required; localhost / 127.0.0.1 / [::1] may use HTTP. No credentials or query parameters.", "HTTPS requis ; localhost / 127.0.0.1 / [::1] autorisent HTTP. Sans identifiants ni paramètres de requête.", "Richiesto HTTPS; localhost / 127.0.0.1 / [::1] consentono HTTP. Senza credenziali o parametri di query.", "Wymagany HTTPS; localhost / 127.0.0.1 / [::1] mogą używać HTTP. Bez danych logowania i parametrów zapytania.")
         case .modelPageFieldModel:
             return e("模型名", "Model name", "Nom du modèle", "Nome del modello", "Nazwa modelu")
         case .modelPageFieldModelPlaceholder:
             return e("例如 gpt-4o-mini", "For example gpt-4o-mini", "Par exemple gpt-4o-mini", "Ad esempio gpt-4o-mini", "Na przykład gpt-4o-mini")
         case .modelPageFieldKeySource:
-            return e("密钥来源", "Key source", "Source de la clé", "Origine della chiave", "Źródło klucza")
+            return e("API 密钥", "Key source", "Source de la clé", "Origine della chiave", "Źródło klucza")
         case .modelPageKeySourceEnv:
             return e("环境变量", "Environment variable", "Variable d'environnement", "Variabile d'ambiente", "Zmienna środowiskowa")
         case .modelPageKeySourceFile:
             return e("密钥文件", "Key file", "Fichier de clé", "File della chiave", "Plik klucza")
         case .modelPageKeySourceEnvHelper:
-            return e("填变量名，不填密钥本身。例如 OPENAI_API_KEY", "Enter the variable name, never the key. Example: OPENAI_API_KEY", "Saisissez le nom de variable, jamais la clé. Exemple : OPENAI_API_KEY", "Inserisci il nome della variabile, mai la chiave. Esempio: OPENAI_API_KEY", "Podaj nazwę zmiennej, nigdy klucz. Przykład: OPENAI_API_KEY")
+            return e("只填变量名，请勿粘贴密钥", "Enter the variable name, never the key. Example: OPENAI_API_KEY", "Saisissez le nom de variable, jamais la clé. Exemple : OPENAI_API_KEY", "Inserisci il nome della variabile, mai la chiave. Esempio: OPENAI_API_KEY", "Podaj nazwę zmiennej, nigdy klucz. Przykład: OPENAI_API_KEY")
         case .modelPageKeySourceFileHelper:
-            return e("绝对路径；文件权限须为 0600，不能是符号链接。", "Absolute path; permissions must be 0600. Symbolic links are not allowed.", "Chemin absolu ; permissions 0600 requises. Liens symboliques interdits.", "Percorso assoluto; permessi 0600 obbligatori. Link simbolici non consentiti.", "Ścieżka bezwzględna; uprawnienia 0600. Dowiązania symboliczne są niedozwolone.")
+            return e("使用绝对路径，权限 0600，不支持符号链接", "Absolute path; permissions must be 0600. Symbolic links are not allowed.", "Chemin absolu ; permissions 0600 requises. Liens symboliques interdits.", "Percorso assoluto; permessi 0600 obbligatori. Link simbolici non consentiti.", "Ścieżka bezwzględna; uprawnienia 0600. Dowiązania symboliczne są niedozwolone.")
         case .modelPageFieldKeyStatus:
             return e("密钥状态", "Key status", "État de la clé", "Stato della chiave", "Stan klucza")
         case .modelPageKeyStatusEnvNotFound:
-            return e("（当前环境中未检测到该变量）", "(Variable not found in this environment)", "(Variable absente de cet environnement)", "(Variabile non trovata nell'ambiente)", "(Nie znaleziono zmiennej w środowisku)")
+            return e("未检测到变量", "(Variable not found in this environment)", "(Variable absente de cet environnement)", "(Variabile non trovata nell'ambiente)", "(Nie znaleziono zmiennej w środowisku)")
         case .modelPageKeyNeverExposed:
-            return e("密钥只显示配置状态或掩码，保存后永远不显示明文，也不写进可见日志。", "Only key status or a mask is shown. Plaintext keys are never displayed or written to visible logs.", "Seul l'état ou un masque est affiché. Les clés ne sont jamais affichées en clair ni inscrites dans les journaux visibles.", "Si mostra solo lo stato o una maschera. Le chiavi non sono mai mostrate in chiaro o nei registri visibili.", "Wyświetlany jest tylko stan lub maska. Klucze nie są pokazywane ani zapisywane jawnie w widocznych dziennikach.")
+            return e("密钥仅显示掩码，明文不会写入日志。", "Only key status or a mask is shown. Plaintext keys are never displayed or written to visible logs.", "Seul l'état ou un masque est affiché. Les clés ne sont jamais affichées en clair ni inscrites dans les journaux visibles.", "Si mostra solo lo stato o una maschera. Le chiavi non sono mai mostrate in chiaro o nei registri visibili.", "Wyświetlany jest tylko stan lub maska. Klucze nie są pokazywane ani zapisywane jawnie w widocznych dziennikach.")
         case .modelPageSectionParameters:
-            return e("参数设置", "Parameters", "Paramètres", "Parametri", "Parametry")
+            return e("参数", "Parameters", "Paramètres", "Parametri", "Parametry")
         case .modelPageFieldTimeout:
             return e("超时时间", "Timeout", "Délai d'attente", "Timeout", "Limit czasu")
         case .modelPageTimeoutHelper:
-            return e("1–180 秒，默认 60 秒", "1–180 seconds; default 60", "1–180 secondes ; défaut 60", "1–180 secondi; predefinito 60", "1–180 sekund; domyślnie 60")
+            return e("1–180 秒", "1–180 seconds; default 60", "1–180 secondes ; défaut 60", "1–180 secondi; predefinito 60", "1–180 sekund; domyślnie 60")
         case .modelPageFieldSupportsImages:
-            return e("支持图片输入", "Image input", "Entrée d'images", "Input immagini", "Obsługa obrazów")
+            return e("图片输入", "Image input", "Entrée d'images", "Input immagini", "Obsługa obrazów")
         case .modelPageSupportsImagesHelper:
-            return e("模型能读取图片时开启；关闭后只发送文字。", "Enable only for models that read images. Otherwise only text is sent.", "Activez uniquement pour un modèle lisant les images. Sinon, seul le texte est envoyé.", "Abilita solo per modelli che leggono immagini. Altrimenti si invia solo testo.", "Włącz tylko dla modeli odczytujących obrazy. W przeciwnym razie wysyłany jest tylko tekst.")
+            return e("仅在模型支持图片时开启。", "Enable only for models that read images. Otherwise only text is sent.", "Activez uniquement pour un modèle lisant les images. Sinon, seul le texte est envoyé.", "Abilita solo per modelli che leggono immagini. Altrimenti si invia solo testo.", "Włącz tylko dla modeli odczytujących obrazy. W przeciwnym razie wysyłany jest tylko tekst.")
         case .modelPageFieldImagesPerCall:
-            return e("单次最多图片数", "Maximum images per call", "Images maximum par appel", "Immagini massime per chiamata", "Maksymalna liczba obrazów na wywołanie")
+            return e("每次图片上限", "Maximum images per call", "Images maximum par appel", "Immagini massime per chiamata", "Maksymalna liczba obrazów na wywołanie")
         case .modelPageImagesPerCallHelper:
-            return e("1–16 张，默认 4 张（仅在开启图片输入时生效）", "1–16 images; default 4 (only when image input is enabled)", "1–16 images ; défaut 4 (si l'entrée d'images est activée)", "1–16 immagini; predefinito 4 (con input immagini abilitato)", "1–16 obrazów; domyślnie 4 (gdy obrazy są włączone)")
+            return e("每次 1–16 张", "1–16 images; default 4 (only when image input is enabled)", "1–16 images ; défaut 4 (si l'entrée d'images est activée)", "1–16 immagini; predefinito 4 (con input immagini abilitato)", "1–16 obrazów; domyślnie 4 (gdy obrazy są włączone)")
         case .modelPageFieldJsonOutput:
-            return e("要求 JSON 格式输出", "Require JSON output", "Exiger une sortie JSON", "Richiedi output JSON", "Wymagaj odpowiedzi JSON")
+            return e("JSON 输出", "Require JSON output", "Exiger une sortie JSON", "Richiedi output JSON", "Wymagaj odpowiedzi JSON")
         case .modelPageJsonOutputHelper:
             return e("要求模型只返回 JSON", "Ask the model to return JSON only", "Demander uniquement du JSON", "Richiedi al modello solo JSON", "Model ma zwracać tylko JSON")
         case .modelPageFieldMaxTokens:
-            return e("单次生成上限 (max_tokens)", "Output limit (max_tokens)", "Limite de sortie (max_tokens)", "Limite output (max_tokens)", "Limit odpowiedzi (max_tokens)")
+            return e("输出上限", "Output limit (max_tokens)", "Limite de sortie (max_tokens)", "Limite output (max_tokens)", "Limit odpowiedzi (max_tokens)")
         case .modelPageMaxTokensReadOnly:
-            return e("1024（由系统固定分配，不可修改）", "1024 (fixed by the system; read-only)", "1024 (fixé par le système ; lecture seule)", "1024 (fisso dal sistema; sola lettura)", "1024 (ustalone przez system; tylko odczyt)")
+            return e("1,024 tokens（固定）", "1024 (fixed by the system; read-only)", "1024 (fixé par le système ; lecture seule)", "1024 (fisso dal sistema; sola lettura)", "1024 (ustalone przez system; tylko odczyt)")
         case .modelPageButtonTest:
             return e("测试连接", "Test connection", "Tester la connexion", "Prova connessione", "Testuj połączenie")
         case .modelPageButtonDiscard:
-            return e("放弃修改", "Discard changes", "Annuler les modifications", "Annulla modifiche", "Odrzuć zmiany")
+            return e("撤销", "Discard changes", "Annuler les modifications", "Annulla modifiche", "Odrzuć zmiany")
         case .modelPageTestPassedTitle:
-            return e("测试通过：接口与模型列表可用", "Test passed: API and model list available", "Test réussi : API et liste des modèles disponibles", "Test superato: API ed elenco modelli disponibili", "Test udany: API i lista modeli są dostępne")
+            return e("已找到模型", "Model found", "Modèle trouvé", "Modello trovato", "Znaleziono model")
         case .modelPageTestPassedNote:
-            return e("测试通过只说明接口和模型列表可用，不代表对话一定能生成。", "This confirms API and model-list access only; reply generation may still fail.", "Cela confirme uniquement l'accès à l'API et aux modèles ; la génération peut encore échouer.", "Conferma solo l'accesso ad API e modelli; la generazione può ancora fallire.", "Potwierdza tylko dostęp do API i modeli; generowanie odpowiedzi nadal może się nie udać.")
+            return e("仅检查可用性，未发送对话。", "Availability check only. No chat was sent.", "Disponibilité uniquement. Aucun message envoyé.", "Solo disponibilità. Nessun messaggio inviato.", "Sprawdzono dostępność. Nie wysłano wiadomości.")
         case .modelPageTestFailedTitle:
-            return e("连接测试失败", "Connection test failed", "Échec du test de connexion", "Test connessione fallito", "Test połączenia nieudany")
+            return e("未能确认模型", "Model not verified", "Modèle non vérifié", "Modello non verificato", "Nie zweryfikowano modelu")
         case .modelPageTestFailedNote:
-            return e("请检查接口地址、模型名或密钥权限是否正确。测试失败不显示密钥或供应商原始报错。", "Check the API URL, model name and key permissions. Keys and raw provider errors are hidden.", "Vérifiez l'adresse API, le modèle et les permissions de clé. Les clés et erreurs brutes sont masquées.", "Verifica URL API, modello e permessi della chiave. Chiavi ed errori originali sono nascosti.", "Sprawdź adres API, model i uprawnienia klucza. Klucze i surowe błędy dostawcy są ukryte.")
+            return e("请核对密钥和模型名。部分服务不提供模型列表。", "Check the key and model name. Some services don’t list models.", "Vérifiez la clé et le modèle. Certains services ne publient pas de liste.", "Controlla chiave e modello. Alcuni servizi non forniscono un elenco.", "Sprawdź klucz i model. Niektóre usługi nie udostępniają listy.")
         case .modelPageDialogConfirmTitle:
             return e("保存连接设置？", "Save connection settings?", "Enregistrer la connexion ?", "Salvare la connessione?", "Zapisać ustawienia połączenia?")
         case .modelPageDialogConfirmBody:
-            return e("自动回复正在运行。你修改了：%@。保存后，正在运行的服务仍使用旧设置，重启核心服务后才生效。", "Auto-reply is running. Changed: %@. The service keeps using old settings until the core service restarts.", "La réponse automatique est active. Modifications : %@. Les anciens réglages restent actifs jusqu'au redémarrage du cœur.", "Risposta automatica attiva. Modifiche: %@. Il servizio usa le vecchie impostazioni fino al riavvio.", "Odpowiedzi automatyczne działają. Zmiany: %@. Stare ustawienia pozostają aktywne do ponownego uruchomienia rdzenia.")
+            return e("将更新%@。保存后会重启自动回复。", "Updating %@ will restart auto-reply.", "La modification de %@ redémarrera les réponses automatiques.", "La modifica di %@ riavvierà le risposte automatiche.", "Zmiana %@ spowoduje ponowne uruchomienie automatycznych odpowiedzi.")
         case .modelPageDialogConfirmCheckbox:
-            return e("我知道重启核心服务后才会生效", "I understand that a core service restart is required", "Je comprends qu'un redémarrage du cœur est requis", "Comprendo che è necessario riavviare il servizio principale", "Rozumiem, że wymagane jest ponowne uruchomienie rdzenia")
+            return e("保存并重启", "Save and restart", "Enregistrer et redémarrer", "Salva e riavvia", "Zapisz i uruchom ponownie")
         case .modelPageDialogConfirmButton:
             return e("保存", "Save", "Enregistrer", "Salva", "Zapisz")
         case .modelPageErrorUrlRequired:
@@ -1050,15 +1125,15 @@ public enum L10n {
         case .modelPageErrorUrlInvalid:
             return e("不是有效的网址", "Invalid URL", "Adresse invalide", "URL non valido", "Nieprawidłowy adres")
         case .modelPageErrorHttpsRequired:
-            return e("必须使用 HTTPS（只有本机地址可用 HTTP）", "HTTPS required except for local addresses", "HTTPS requis sauf pour les adresses locales", "HTTPS richiesto tranne per indirizzi locali", "HTTPS wymagany poza adresami lokalnymi")
+            return e("非本机地址请用 HTTPS", "HTTPS required except for local addresses", "HTTPS requis sauf pour les adresses locales", "HTTPS richiesto tranne per indirizzi locali", "HTTPS wymagany poza adresami lokalnymi")
         case .modelPageErrorUrlCredentials:
             return e("地址不能包含用户名、密码或 ? 参数", "URL cannot include credentials or query parameters", "L'adresse ne doit contenir ni identifiants ni paramètres", "L'URL non può contenere credenziali o parametri", "Adres nie może zawierać danych logowania ani parametrów")
         case .modelPageErrorModelRequired:
             return e("请填写模型名", "Enter a model name", "Saisissez le nom du modèle", "Inserisci il nome del modello", "Podaj nazwę modelu")
         case .modelPageErrorTimeoutRange:
-            return e("请输入 1–180 之间的整数", "Enter an integer from 1 to 180", "Saisissez un entier de 1 à 180", "Inserisci un intero da 1 a 180", "Podaj liczbę całkowitą od 1 do 180")
+            return e("限 1–180 秒", "Enter an integer from 1 to 180", "Saisissez un entier de 1 à 180", "Inserisci un intero da 1 a 180", "Podaj liczbę całkowitą od 1 do 180")
         case .modelPageErrorImagesRange:
-            return e("请输入 1–16 之间的整数", "Enter an integer from 1 to 16", "Saisissez un entier de 1 à 16", "Inserisci un intero da 1 a 16", "Podaj liczbę całkowitą od 1 do 16")
+            return e("限 1–16 张", "Enter an integer from 1 to 16", "Saisissez un entier de 1 à 16", "Inserisci un intero da 1 a 16", "Podaj liczbę całkowitą od 1 do 16")
         case .modelPageErrorEnvRequired:
             return e("请填写环境变量名", "Enter an environment variable name", "Saisissez un nom de variable", "Inserisci un nome di variabile", "Podaj nazwę zmiennej")
         case .modelPageErrorEnvInvalid:
@@ -1072,17 +1147,17 @@ public enum L10n {
         case .modelPageErrorFileNotFoundOrAccess:
             return e("密钥文件无法读取或不存在", "Key file unreadable or missing", "Fichier de clé illisible ou absent", "File della chiave illeggibile o assente", "Plik klucza nieczytelny lub nie istnieje")
         case .brainPageTabRoleDefinition:
-            return e("角色设定", "Role definition", "Définition du rôle", "Definizione del ruolo", "Definicja roli")
+            return e("基础设置", "Role definition", "Définition du rôle", "Definizione del ruolo", "Definicja roli")
         case .brainPageTabKnowledge:
-            return e("知识", "Knowledge", "Connaissances", "Conoscenze", "Wiedza")
+            return e("知识库", "Knowledge", "Connaissances", "Conoscenze", "Wiedza")
         case .brainPageTabTemplates:
-            return e("异常回复", "Fallback replies", "Réponses de secours", "Risposte di ripiego", "Odpowiedzi awaryjne")
+            return e("回复策略", "Fallback replies", "Réponses de secours", "Risposte di ripiego", "Odpowiedzi awaryjne")
         case .brainPageTabBindings:
-            return e("适用会话", "Conversations", "Conversations", "Conversazioni", "Rozmowy")
+            return e("适用范围", "Conversations", "Conversations", "Conversazioni", "Rozmowy")
         case .brainPageTabHistory:
-            return e("历史版本", "Version history", "Historique des versions", "Cronologia versioni", "Historia wersji")
+            return e("版本历史", "Version history", "Historique des versions", "Cronologia versioni", "Historia wersji")
         case .brainPageTabPreview:
-            return e("试一试", "Try it", "Essayer", "Prova", "Wypróbuj")
+            return e("调试", "Try it", "Essayer", "Prova", "Wypróbuj")
         case .brainPageModelConfigured:
             return e("模型：已配置", "Model: configured", "Modèle : configuré", "Modello: configurato", "Model: skonfigurowano")
         case .brainPageModelUnconfigured:
@@ -1108,19 +1183,19 @@ public enum L10n {
         case .brainPageTryItNotice:
             return e("合成测试仅执行确定性组装预览 (assemble_only)，标明【未调用模型】，不产生费用，绝不发送真实微信消息。", "Deterministic assembly preview only (assemble_only). No model call, no charges and no real WeChat messages.", "Aperçu déterministe uniquement (assemble_only). Aucun appel au modèle, aucun coût ni message WeChat réel.", "Solo anteprima deterministica (assemble_only). Nessuna chiamata al modello, costo o messaggio WeChat reale.", "Tylko deterministyczny podgląd (assemble_only). Bez wywołania modelu, opłat i prawdziwych wiadomości WeChat.")
         case .brainPageSaveDraftFirstNotice:
-            return e("请先保存客服角色草稿。请先保存角色草稿，再执行「试一试」。", "Save the persona draft before trying it", "Enregistrez le brouillon avant d'essayer", "Salva la bozza prima di provare", "Zapisz szkic przed próbą")
+            return e("请先保存智能体草稿。", "Save the persona draft before trying it", "Enregistrez le brouillon avant d'essayer", "Salva la bozza prima di provare", "Zapisz szkic przed próbą")
         case .brainPageEmptyHistoryTitle:
             return e("暂无多版本历史记录", "No version history yet", "Aucun historique pour le moment", "Nessuna cronologia disponibile", "Brak historii wersji")
         case .contactsPageEmptyAll:
-            return e("暂无联系人数据，可点击上方【初始化通讯录】或【快速同步】拉取数据", "No contacts yet. Initialize or sync the address book above.", "Aucun contact. Initialisez ou synchronisez le carnet ci-dessus.", "Nessun contatto. Inizializza o sincronizza la rubrica qui sopra.", "Brak kontaktów. Zainicjuj lub zsynchronizuj książkę powyżej.")
+            return e("暂无联系人，请先初始化通讯录或快速同步。", "No contacts yet. Initialize or sync the address book above.", "Aucun contact. Initialisez ou synchronisez le carnet ci-dessus.", "Nessun contatto. Inizializza o sincronizza la rubrica qui sopra.", "Brak kontaktów. Zainicjuj lub zsynchronizuj książkę powyżej.")
         case .contactsPageEmptyCategory:
             return e("当前分类下暂无联系人", "No contacts in this category", "Aucun contact dans cette catégorie", "Nessun contatto in questa categoria", "Brak kontaktów w tej kategorii")
         case .contactsPageSelectDetailPrompt:
             return e("选择左侧联系人查看详细信息", "Select a contact on the left to view details", "Sélectionnez un contact à gauche pour voir les détails", "Seleziona un contatto a sinistra per i dettagli", "Wybierz kontakt po lewej, aby zobaczyć szczegóły")
         case .contactsPageSyncStarted:
-            return e("正在启动通讯录同步...", "Starting address book sync…", "Démarrage de la synchronisation…", "Avvio sincronizzazione rubrica…", "Uruchamianie synchronizacji kontaktów…")
+            return e("正在同步通讯录，完成后自动刷新", "Syncing contacts. This page refreshes automatically.", "Démarrage de la synchronisation…", "Avvio sincronizzazione rubrica…", "Uruchamianie synchronizacji kontaktów…")
         case .contactsPagePersonaBinding:
-            return e("绑定客服角色", "Bind support persona", "Associer une persona du support", "Associa persona di assistenza", "Przypisz personę obsługi")
+            return e("绑定智能体", "Bind support persona", "Associer une persona du support", "Associa persona di assistenza", "Przypisz personę obsługi")
         case .mcpPageSectionReplyMode:
             return e("回复方式与决策", "Reply mode and decisions", "Mode de réponse et décisions", "Modalità risposta e decisioni", "Tryb odpowiedzi i decyzje")
         case .mcpPageSaveSettingsBtn:
@@ -1128,9 +1203,9 @@ public enum L10n {
         case .mcpPageSaveSuccess:
             return e("回复设置已保存", "Reply settings saved", "Réglages de réponse enregistrés", "Impostazioni risposte salvate", "Ustawienia odpowiedzi zapisane")
         case .mcpPageGoToPersona:
-            return e("前往客服角色页面", "Open support persona", "Ouvrir la persona du support", "Apri persona di assistenza", "Otwórz personę obsługi")
+            return e("前往智能体页面", "Open support persona", "Ouvrir la persona du support", "Apri persona di assistenza", "Otwórz personę obsługi")
         case .mcpPagePointerText:
-            return e("角色定义、知识与话术请前往【客服角色】页面管理；本页面仅管理回复模式、外部超时与对外接口连接。", "Manage roles, knowledge and templates on the support persona page. This page manages reply mode, external timeouts and API connections.", "Gérez rôles, connaissances et modèles sur la page de persona. Cette page gère le mode, les délais et les connexions API.", "Gestisci ruoli, conoscenze e modelli nella pagina persona. Qui si gestiscono modalità, timeout e connessioni API.", "Zarządzaj rolami, wiedzą i szablonami na stronie persony. Ta strona zarządza trybem, limitami czasu i połączeniami API.")
+            return e("角色定义、知识与话术请前往【智能体】页面管理；本页面仅管理回复模式、外部超时与对外接口连接。", "Manage roles, knowledge and templates on the support persona page. This page manages reply mode, external timeouts and API connections.", "Gérez rôles, connaissances et modèles sur la page de persona. Cette page gère le mode, les délais et les connexions API.", "Gestisci ruoli, conoscenze e modelli nella pagina persona. Qui si gestiscono modalità, timeout e connessioni API.", "Zarządzaj rolami, wiedzą i szablonami na stronie persony. Ta strona zarządza trybem, limitami czasu i połączeniami API.")
         case .mcpPageRotateTokenTitle:
             return e("重新生成对外接口访问令牌？", "Regenerate the API access token?", "Régénérer le jeton d'accès API ?", "Rigenerare il token API?", "Wygenerować ponownie token API?")
         case .mcpPageRotateTokenInfo:
@@ -1138,15 +1213,15 @@ public enum L10n {
         case .mcpPageOpenApiBusy:
             return e("已有客户端连接中", "A client is already connected", "Un client est déjà connecté", "Un client è già connesso", "Klient jest już połączony")
         case .mcpPageEmptyEndpoints:
-            return e("暂无可用服务端点", "No service endpoints available", "Aucun point de terminaison disponible", "Nessun endpoint disponibile", "Brak dostępnych punktów końcowych")
+            return e("暂无连接", "No service endpoints available", "Aucun point de terminaison disponible", "Nessun endpoint disponibile", "Brak dostępnych punktów końcowych")
         case .mcpPageEmptyTools:
-            return e("暂无可用 MCP 工具", "No MCP tools available", "Aucun outil MCP disponible", "Nessuno strumento MCP disponibile", "Brak dostępnych narzędzi MCP")
+            return e("暂无工具", "No MCP tools available", "Aucun outil MCP disponible", "Nessuno strumento MCP disponibile", "Brak dostępnych narzędzi MCP")
         case .logsPageExportLogsTitle:
             return e("导出日志...", "Export logs…", "Exporter les journaux…", "Esporta registri…", "Eksportuj dzienniki…")
         case .logsPageEmptyLogsTitle:
-            return e("当前暂无日志记录", "No log entries yet", "Aucune entrée de journal", "Nessuna voce nel registro", "Brak wpisów w dzienniku")
+            return e("暂无日志", "No log entries yet", "Aucune entrée de journal", "Nessuna voce nel registro", "Brak wpisów w dzienniku")
         case .logsPageEmptyFilterTitle:
-            return e("无匹配日志，请尝试更换筛选条件", "No matching logs; try another filter", "Aucun résultat ; essayez un autre filtre", "Nessun risultato; prova un altro filtro", "Brak wyników; spróbuj innego filtra")
+            return e("没有匹配的日志", "No matching logs; try another filter", "Aucun résultat ; essayez un autre filtre", "Nessun risultato; prova un altro filtro", "Brak wyników; spróbuj innego filtra")
         case .logsPageExportSuccess:
             return e("日志已导出", "Logs exported", "Journaux exportés", "Registri esportati", "Dzienniki wyeksportowane")
         case .logsPageExportFailed:
@@ -1181,11 +1256,11 @@ public enum L10n {
         case .legacyConfig:
             return e("常用配置", "Common settings", "Réglages courants", "Impostazioni comuni", "Ustawienia ogólne")
         case .openAttachments:
-            return e("打开附件文件夹", "Open attachments folder", "Ouvrir le dossier des pièces jointes", "Apri cartella allegati", "Otwórz folder załączników")
+            return e("附件目录", "Open attachments folder", "Ouvrir le dossier des pièces jointes", "Apri cartella allegati", "Otwórz folder załączników")
         case .openLogs:
-            return e("打开日志文件夹", "Open logs folder", "Ouvrir les journaux", "Apri cartella registri", "Otwórz folder dzienników")
+            return e("日志目录", "Open logs folder", "Ouvrir les journaux", "Apri cartella registri", "Otwórz folder dzienników")
         case .copyDiagnostics:
-            return e("复制诊断信息", "Copy diagnostics", "Copier le diagnostic", "Copia diagnostica", "Kopiuj diagnostykę")
+            return e("复制诊断", "Copy diagnostics", "Copier le diagnostic", "Copia diagnostica", "Kopiuj diagnostykę")
         case .allowlist:
             return e("允许名单 (allowlist):", "Allowlist:", "Liste autorisée :", "Lista consentiti:", "Lista dozwolonych:")
         case .ignorelist:
@@ -1314,21 +1389,21 @@ public enum L10n {
         case .uiBrain044:
             return e("版本历史：尚未加载", "Version history: not loaded yet", "Historique des versions : pas encore chargé", "Storico versioni: non ancora caricato", "Historia wersji: jeszcze nie wczytano")
         case .uiBrain045:
-            return e("真实模型调用：状态待加载", "Real model calls: status not loaded yet", "Appels réels au modèle : statut en attente de chargement", "Chiamate reali al modello: stato in attesa di caricamento", "Rzeczywiste wywołania modelu: stan oczekuje na wczytanie")
+            return e("回复方式待加载", "Real model calls: status not loaded yet", "Appels réels au modèle : statut en attente de chargement", "Chiamate reali al modello: stato in attesa di caricamento", "Rzeczywiste wywołania modelu: stan oczekuje na wczytanie")
         case .uiBrain046:
-            return e("欢迎语:", "Welcome message:", "Message d’accueil :", "Messaggio di benvenuto:", "Wiadomość powitalna:")
+            return e("欢迎语", "Welcome message:", "Message d’accueil :", "Messaggio di benvenuto:", "Wiadomość powitalna:")
         case .uiBrain047:
-            return e("信息不足:", "Insufficient information:", "Informations insuffisantes :", "Informazioni insufficienti:", "Niewystarczające informacje:")
+            return e("信息不足", "Insufficient information:", "Informations insuffisantes :", "Informazioni insufficienti:", "Niewystarczające informacje:")
         case .uiBrain048:
-            return e("格式不支持:", "Unsupported format:", "Format non pris en charge :", "Formato non supportato:", "Nieobsługiwany format:")
+            return e("格式不支持", "Unsupported format:", "Format non pris en charge :", "Formato non supportato:", "Nieobsługiwany format:")
         case .uiBrain049:
-            return e("文件超限:", "File too large:", "Fichier trop volumineux :", "File troppo grande:", "Plik przekracza limit:")
+            return e("文件超限", "File too large:", "Fichier trop volumineux :", "File troppo grande:", "Plik przekracza limit:")
         case .uiBrain050:
-            return e("绑定大脑角色:", "Bind Brain role", "Lier un rôle Brain", "Associa ruolo Brain", "Powiąż rolę Brain")
+            return e("智能体", "Bind Brain role", "Lier un rôle Brain", "Associa ruolo Brain", "Powiąż rolę Brain")
         case .uiBrain051:
-            return e("保存草稿不影响正在运行的版本；启用后只对之后的新对话生效，可随时回退到以前的版本。", "Saving a draft does not affect the currently running version. Enabling only takes effect for new conversations, and you can roll back to an earlier version at any time.", "L’enregistrement d’un brouillon n’affecte pas la version en cours d’exécution. L’activation ne prend effet que pour les nouvelles conversations, et vous pouvez revenir à une version précédente à tout moment.", "Salvare una bozza non influisce sulla versione attualmente in esecuzione. L’attivazione ha effetto solo per le nuove conversazioni ed è possibile tornare a una versione precedente in qualsiasi momento.", "Zapisanie szkicu nie wpływa na aktualnie działającą wersję. Włączenie zaczyna obowiązywać dopiero dla nowych rozmów, a w każdej chwili można powrócić do wcześniejszej wersji.")
+            return e("发布后，新对话使用新版本", "Saving a draft does not affect the currently running version. Enabling only takes effect for new conversations, and you can roll back to an earlier version at any time.", "L’enregistrement d’un brouillon n’affecte pas la version en cours d’exécution. L’activation ne prend effet que pour les nouvelles conversations, et vous pouvez revenir à une version précédente à tout moment.", "Salvare una bozza non influisce sulla versione attualmente in esecuzione. L’attivazione ha effetto solo per le nuove conversazioni ed è possibile tornare a una versione precedente in qualsiasi momento.", "Zapisanie szkicu nie wpływa na aktualnie działającą wersję. Włączenie zaczyna obowiązywać dopiero dla nowych rozmów, a w każdej chwili można powrócić do wcześniejszej wersji.")
         case .uiBrain052:
-            return e("历史版本：只读列出后端保存的代次与版本，可对比任意两个版本的差异，并可带二次确认回滚到选定代次。旧代次没有完整草稿时只展示后端已保存内容，不补全、不编造。", "Version history: a read-only list of the generations and versions saved by the backend; compare any two versions and roll back to a selected generation after confirmation. When an older generation has no full draft, only the content saved by the backend is shown — nothing is filled in or invented.", "Historique des versions : liste en lecture seule des générations et versions enregistrées par le backend ; comparez deux versions et revenez à une génération choisie après confirmation. Si une ancienne génération n’a pas de brouillon complet, seul le contenu enregistré par le backend est affiché, sans complétion ni invention.", "Storico versioni: elenco in sola lettura delle generazioni e versioni salvate dal backend; confronta due versioni e ripristina una generazione scelta dopo conferma. Se una generazione precedente non ha una bozza completa, viene mostrato solo il contenuto salvato dal backend, senza completamenti né invenzioni.", "Historia wersji: lista tylko do odczytu generacji i wersji zapisanych przez backend; porównaj dowolne dwie wersje i po potwierdzeniu przywróć wybraną generację. Gdy starsza generacja nie ma pełnego szkicu, wyświetlana jest tylko treść zapisana przez backend — bez uzupełniania i wymyślania.")
+            return e("可对比两个版本，确认后可回退。旧版本仅显示已保存的内容。", "Version history: a read-only list of the generations and versions saved by the backend; compare any two versions and roll back to a selected generation after confirmation. When an older generation has no full draft, only the content saved by the backend is shown — nothing is filled in or invented.", "Historique des versions : liste en lecture seule des générations et versions enregistrées par le backend ; comparez deux versions et revenez à une génération choisie après confirmation. Si une ancienne génération n’a pas de brouillon complet, seul le contenu enregistré par le backend est affiché, sans complétion ni invention.", "Storico versioni: elenco in sola lettura delle generazioni e versioni salvate dal backend; confronta due versioni e ripristina una generazione scelta dopo conferma. Se una generazione precedente non ha una bozza completa, viene mostrato solo il contenuto salvato dal backend, senza completamenti né invenzioni.", "Historia wersji: lista tylko do odczytu generacji i wersji zapisanych przez backend; porównaj dowolne dwie wersje i po potwierdzeniu przywróć wybraną generację. Gdy starsza generacja nie ma pełnego szkicu, wyświetlana jest tylko treść zapisana przez backend — bez uzupełniania i wymyślania.")
         case .uiBrain053:
             return e("版本与代次规则说明", "Version and generation rules", "Règles des versions et générations", "Regole di versioni e generazioni", "Zasady wersji i generacji")
         case .uiBrain054:
@@ -1340,27 +1415,27 @@ public enum L10n {
         case .uiBrain057:
             return e("操作", "Operation", "Opération", "Operazione", "Operacja")
         case .uiBrain058:
-            return e("默认版本ID", "Default version ID", "ID de version par défaut", "ID versione predefinito", "Domyślny ID wersji")
+            return e("默认版本", "Default version ID", "ID de version par défaut", "ID versione predefinito", "Domyślny ID wersji")
         case .uiBrain059:
-            return e("回滚到历史版本 (二次确认)", "Roll back to a historical version (confirm)", "Revenir à une version historique (confirmation)", "Ripristina una versione storica (conferma)", "Przywróć wersję historyczną (potwierdzenie)")
+            return e("回退到历史版本", "Roll back to a historical version (confirm)", "Revenir à une version historique (confirmation)", "Ripristina una versione storica (conferma)", "Przywróć wersję historyczną (potwierdzenie)")
         case .uiBrain060:
-            return e("试一试：输入一段客户问题，查看大脑如何组装上下文与预览回复。合成测试仅执行确定性组装预览 (assemble_only)，标明【未调用模型】，不产生费用，绝不发送真实微信消息。", "Try it: enter a customer question to see how the Brain assembles context and previews a reply. The synthetic test only runs a deterministic assembly preview (assemble_only), is labelled [no model call], incurs no cost and never sends real WeChat messages.", "Essai : saisissez une question client pour voir comment le Brain assemble le contexte et prévisualise une réponse. Le test synthétique exécute uniquement un aperçu d’assemblage déterministe (assemble_only), est marqué [aucun appel au modèle], ne coûte rien et n’envoie jamais de vrais messages WeChat.", "Prova: inserisci una domanda di un cliente per vedere come il Brain assembla il contesto e genera l’anteprima di una risposta. Il test sintetico esegue solo un’anteprima di assemblaggio deterministica (assemble_only), è contrassegnato [nessuna chiamata al modello], non comporta costi e non invia mai messaggi WeChat reali.", "Wypróbuj: wpisz pytanie klienta, aby zobaczyć, jak Brain składa kontekst i generuje podgląd odpowiedzi. Test syntetyczny wykonuje wyłącznie deterministyczny podgląd składania (assemble_only), jest oznaczony [bez wywołania modelu], nie generuje kosztów i nigdy nie wysyła prawdziwych wiadomości WeChat.")
+            return e("仅预览，不调用模型或发送消息", "Try it: enter a customer question to see how the Brain assembles context and previews a reply. The synthetic test only runs a deterministic assembly preview (assemble_only), is labelled [no model call], incurs no cost and never sends real WeChat messages.", "Essai : saisissez une question client pour voir comment le Brain assemble le contexte et prévisualise une réponse. Le test synthétique exécute uniquement un aperçu d’assemblage déterministe (assemble_only), est marqué [aucun appel au modèle], ne coûte rien et n’envoie jamais de vrais messages WeChat.", "Prova: inserisci una domanda di un cliente per vedere come il Brain assembla il contesto e genera l’anteprima di una risposta. Il test sintetico esegue solo un’anteprima di assemblaggio deterministica (assemble_only), è contrassegnato [nessuna chiamata al modello], non comporta costi e non invia mai messaggi WeChat reali.", "Wypróbuj: wpisz pytanie klienta, aby zobaczyć, jak Brain składa kontekst i generuje podgląd odpowiedzi. Test syntetyczny wykonuje wyłącznie deterministyczny podgląd składania (assemble_only), jest oznaczony [bez wywołania modelu], nie generuje kosztów i nigdy nie wysyła prawdziwych wiadomości WeChat.")
         case .uiBrain061:
             return e("例如：你们支持七天无理由退货吗？", "Example: do you accept seven-day returns with no questions asked?", "Exemple : acceptez-vous les retours sous sept jours sans justification ?", "Esempio: accettate resi entro sette giorni senza motivo?", "Przykład: czy obsługujecie zwroty w ciągu siedmiu dni bez podania przyczyny?")
         case .uiBrain062:
-            return e("客户问题:", "Customer question:", "Question du client :", "Domanda del cliente:", "Pytanie klienta:")
+            return e("客户问题", "Customer question:", "Question du client :", "Domanda del cliente:", "Pytanie klienta:")
         case .uiBrain063:
-            return e("试一试结果（预览回复 + 组装预览快照与决策）:", "Try-it result (preview reply + assembly-preview snapshot and decision):", "Résultat de l’essai (réponse prévisualisée + instantané d’aperçu d’assemblage et décision) :", "Risultato della prova (risposta di anteprima + snapshot dell’anteprima di assemblaggio e decisione):", "Wynik próby (podgląd odpowiedzi + migawka podglądu składania i decyzja):")
+            return e("预览结果", "Try-it result (preview reply + assembly-preview snapshot and decision):", "Résultat de l’essai (réponse prévisualisée + instantané d’aperçu d’assemblage et décision) :", "Risultato della prova (risposta di anteprima + snapshot dell’anteprima di assemblaggio e decisione):", "Wynik próby (podgląd odpowiedzi + migawka podglądu składania i decyzja):")
         case .uiBrain064:
-            return e("加载大脑配置失败: %@", "Failed to load Brain configuration: %@", "Échec du chargement de la configuration Brain : %@", "Caricamento della configurazione Brain non riuscito: %@", "Nie udało się wczytać konfiguracji Brain: %@")
+            return e("智能体加载失败 · %@", "Failed to load Brain configuration: %@", "Échec du chargement de la configuration Brain : %@", "Caricamento della configurazione Brain non riuscito: %@", "Nie udało się wczytać konfiguracji Brain: %@")
         case .uiBrain065:
             return e("版本历史：正在加载…", "Version history: loading…", "Historique des versions : chargement…", "Storico versioni: caricamento…", "Historia wersji: wczytywanie…")
         case .uiBrain066:
             return e("暂无版本历史记录", "No version history yet", "Aucun historique de versions", "Nessuno storico versioni", "Brak historii wersji")
         case .uiBrain067:
-            return e("版本历史：当前 %@ · 代次记录 %@ 条 · 版本 %@ 个", "Version history: current version %@ · %@ generation records · %@ versions", "Historique des versions : version actuelle %@ · %@ enregistrements de générations · %@ versions", "Storico versioni: versione attuale %@ · %@ record di generazioni · %@ versioni", "Historia wersji: bieżąca wersja %@ · rekordy generacji: %@ · wersje: %@")
+            return e("当前 %@ · %@ 条记录 · %@ 个版本", "Version history: current version %@ · %@ generation records · %@ versions", "Historique des versions : version actuelle %@ · %@ enregistrements de générations · %@ versions", "Storico versioni: versione attuale %@ · %@ record di generazioni · %@ versioni", "Historia wersji: bieżąca wersja %@ · rekordy generacji: %@ · wersje: %@")
         case .uiBrain068:
-            return e("\n后端历史口径：%@（只保留已生效激活、已提交写入与可达版本；更早的编辑历史未保留）", "\nBackend history scope: %@ (only applied activations, committed writes and reachable versions are kept; earlier edit history is not retained)", "\nPérimètre de l’historique backend : %@ (seules les activations appliquées, les écritures validées et les versions accessibles sont conservées ; l’historique des modifications antérieures n’est pas retenu)", "\nAmbito dello storico del backend: %@ (vengono conservate solo attivazioni applicate, scritture confermate e versioni raggiungibili; lo storico delle modifiche precedenti non è mantenuto)", "\nZakres historii backendu: %@ (zapisywane są tylko zastosowane aktywacje, zatwierdzone zapisy i osiągalne wersje; wcześniejsza historia edycji nie jest zachowywana)")
+            return e("\n历史范围：%@，更早的编辑记录未保留。", "\nBackend history scope: %@ (only applied activations, committed writes and reachable versions are kept; earlier edit history is not retained)", "\nPérimètre de l’historique backend : %@ (seules les activations appliquées, les écritures validées et les versions accessibles sont conservées ; l’historique des modifications antérieures n’est pas retenu)", "\nAmbito dello storico del backend: %@ (vengono conservate solo attivazioni applicate, scritture confermate e versioni raggiungibili; lo storico delle modifiche precedenti non è mantenuto)", "\nZakres historii backendu: %@ (zapisywane są tylko zastosowane aktywacje, zatwierdzone zapisy i osiągalne wersje; wcześniejsza historia edycji nie jest zachowywana)")
         case .uiBrain069:
             return e("请选择两个版本后点击「对比差异」。", "Select two versions, then click “Compare differences”.", "Sélectionnez deux versions, puis cliquez sur « Comparer les différences ».", "Seleziona due versioni, poi fai clic su «Confronta differenze».", "Wybierz dwie wersje, a następnie kliknij „Porównaj różnice”.")
         case .uiBrain070:
@@ -1370,7 +1445,7 @@ public enum L10n {
         case .uiBrain072:
             return e("未知（未返回模型摘要）", "Unknown (no model summary returned)", "Inconnu (aucun résumé du modèle renvoyé)", "Sconosciuto (nessun riepilogo del modello restituito)", "Nieznane (nie zwrócono podsumowania modelu)")
         case .uiBrain073:
-            return e("回复方式：%@ · 真实模型调用：当前构建仅支持 assemble_only 确定性组装预览（不调用模型、不产生费用），因此不会生成真实回复文本。", "Reply mode: %@ · Real model calls: this build only supports assemble_only deterministic assembly previews (no model call, no cost), so no real reply text is generated.", "Mode de réponse : %@ · Appels réels au modèle : cette version ne prend en charge que les aperçus d’assemblage déterministes assemble_only (aucun appel au modèle, aucun coût), aucun texte de réponse réel n’est donc généré.", "Modalità di risposta: %@ · Chiamate reali al modello: questa build supporta solo anteprime di assemblaggio deterministiche assemble_only (nessuna chiamata al modello, nessun costo), quindi non viene generato alcun testo di risposta reale.", "Tryb odpowiedzi: %@ · Rzeczywiste wywołania modelu: ta kompilacja obsługuje tylko deterministyczne podglądy składania assemble_only (bez wywołania modelu, bez kosztów), więc nie powstaje prawdziwy tekst odpowiedzi.")
+            return e("回复方式：%@", "Reply mode: %@ · Real model calls: this build only supports assemble_only deterministic assembly previews (no model call, no cost), so no real reply text is generated.", "Mode de réponse : %@ · Appels réels au modèle : cette version ne prend en charge que les aperçus d’assemblage déterministes assemble_only (aucun appel au modèle, aucun coût), aucun texte de réponse réel n’est donc généré.", "Modalità di risposta: %@ · Chiamate reali al modello: questa build supporta solo anteprime di assemblaggio deterministiche assemble_only (nessuna chiamata al modello, nessun costo), quindi non viene generato alcun testo di risposta reale.", "Tryb odpowiedzi: %@ · Rzeczywiste wywołania modelu: ta kompilacja obsługuje tylko deterministyczne podglądy składania assemble_only (bez wywołania modelu, bez kosztów), więc nie powstaje prawdziwy tekst odpowiedzi.")
         case .uiBrain074:
             return e("• 联系人: %@ [%@] ➔ %@ (%@) [版本: %@]", "• Contact: %@ [%@] ➔ %@ (%@) [version: %@]", "• Contact : %@ [%@] ➔ %@ (%@) [version : %@]", "• Contatto: %@ [%@] ➔ %@ (%@) [versione: %@]", "• Kontakt: %@ [%@] ➔ %@ (%@) [wersja: %@]")
         case .uiBrain075:
@@ -1378,7 +1453,7 @@ public enum L10n {
         case .uiBrain076:
             return e("删除失败：%@", "Delete failed: %@", "Échec de la suppression : %@", "Eliminazione non riuscita: %@", "Usuwanie nie powiodło się: %@")
         case .uiBrain077:
-            return e("角色「%@」已启用（%@），适用范围已核对。", "Role “%@” is enabled (%@) and its scope has been verified.", "Le rôle « %@ » est activé (%@) et son périmètre a été vérifié.", "Il ruolo «%@» è attivato (%@) e l’ambito è stato verificato.", "Rola „%@” jest włączona (%@), a jej zakres został sprawdzony.")
+            return e("「%@」已发布 · %@", "Role “%@” is enabled (%@) and its scope has been verified.", "Le rôle « %@ » est activé (%@) et son périmètre a été vérifié.", "Il ruolo «%@» è attivato (%@) e l’ambito è stato verificato.", "Rola „%@” jest włączona (%@), a jej zakres został sprawdzony.")
         case .uiBrain078:
             return e("启用未确认：%@。请重新读取配置核对；已保存的绑定草稿会保留。", "Activation not confirmed: %@. Reload the configuration to verify; the saved binding draft will be kept.", "Activation non confirmée : %@. Rechargez la configuration pour vérifier ; le brouillon de liaison enregistré sera conservé.", "Attivazione non confermata: %@. Ricarica la configurazione per verificare; la bozza di associazione salvata verrà mantenuta.", "Aktywacja niepotwierdzona: %@. Wczytaj ponownie konfigurację, aby to sprawdzić; zapisany szkic powiązania zostanie zachowany.")
         case .uiBrain079:
@@ -1452,25 +1527,25 @@ public enum L10n {
         case .uiMcp113:
             return e("无效 UTF8 数据", "Invalid UTF8 data", "Données UTF8 non valides", "Dati UTF8 non validi", "Nieprawidłowe dane UTF8")
         case .uiMcp114:
-            return e("角色定义、知识与话术请前往【客服角色】页面管理；本页面仅管理回复模式、外部超时与对外接口连接。", "Manage role definitions, knowledge and scripts on the [Brain] page; this page only manages the Brain mode, external timeouts and the external interface connection.", "La définition des rôles, les connaissances et les scripts se gèrent sur la page [Brain] ; cette page ne gère que le mode Brain, les délais d’attente externes et la connexion de l’interface externe.", "Definizioni dei ruoli, conoscenze e copioni si gestiscono nella pagina [Brain]; questa pagina gestisce solo la modalità Brain, i timeout esterni e la connessione dell’interfaccia esterna.", "Definicje ról, wiedzę i skrypty konfiguruje się na stronie [Brain]; ta strona zarządza tylko trybem Brain, limitami czasu zewnętrznego i połączeniem interfejsu zewnętrznego.")
+            return e("角色、知识和话术在「智能体」中管理。", "Manage role definitions, knowledge and scripts on the [Brain] page; this page only manages the Brain mode, external timeouts and the external interface connection.", "La définition des rôles, les connaissances et les scripts se gèrent sur la page [Brain] ; cette page ne gère que le mode Brain, les délais d’attente externes et la connexion de l’interface externe.", "Definizioni dei ruoli, conoscenze e copioni si gestiscono nella pagina [Brain]; questa pagina gestisce solo la modalità Brain, i timeout esterni e la connessione dell’interfaccia esterna.", "Definicje ról, wiedzę i skrypty konfiguruje się na stronie [Brain]; ta strona zarządza tylko trybem Brain, limitami czasu zewnętrznego i połączeniem interfejsu zewnętrznego.")
         case .uiMcp115:
-            return e("内置大脑 (调用配置好的大模型生成回复)", "Built-in Brain (calls the configured large model to generate replies)", "Brain intégré (appelle le grand modèle configuré pour générer les réponses)", "Brain integrato (chiama il modello di grandi dimensioni configurato per generare risposte)", "Wbudowany Brain (wywołuje skonfigurowany duży model, aby generować odpowiedzi)")
+            return e("内置回复", "Built-in Brain (calls the configured large model to generate replies)", "Brain intégré (appelle le grand modèle configuré pour générer les réponses)", "Brain integrato (chiama il modello di grandi dimensioni configurato per generare risposte)", "Wbudowany Brain (wywołuje skonfigurowany duży model, aby generować odpowiedzi)")
         case .uiMcp116:
-            return e("外部大脑 (MCP 协议接管消息轮询与回复决策)", "External Brain (the MCP protocol takes over message polling and reply decisions)", "Brain externe (le protocole MCP prend en charge l’interrogation des messages et les décisions de réponse)", "Brain esterno (il protocollo MCP gestisce il polling dei messaggi e le decisioni di risposta)", "Zewnętrzny Brain (protokół MCP przejmuje odpytywanie wiadomości i decyzje o odpowiedzi)")
+            return e("外部回复", "External Brain (the MCP protocol takes over message polling and reply decisions)", "Brain externe (le protocole MCP prend en charge l’interrogation des messages et les décisions de réponse)", "Brain esterno (il protocollo MCP gestisce il polling dei messaggi e le decisioni di risposta)", "Zewnętrzny Brain (protokół MCP przejmuje odpytywanie wiadomości i decyzje o odpowiedzi)")
         case .uiMcp117:
-            return e("保存大脑设置", "Save Brain settings", "Enregistrer les réglages Brain", "Salva impostazioni Brain", "Zapisz ustawienia Brain")
+            return e("保存", "Save Brain settings", "Enregistrer les réglages Brain", "Salva impostazioni Brain", "Zapisz ustawienia Brain")
         case .uiMcp118:
-            return e("启用对外接口（外部大脑通过 HTTP 接入）", "Enable external interface (external Brain connects over HTTP)", "Activer l’interface externe (le Brain externe se connecte via HTTP)", "Abilita interfaccia esterna (il Brain esterno si collega tramite HTTP)", "Włącz interfejs zewnętrzny (zewnętrzny Brain łączy się przez HTTP)")
+            return e("HTTP 接口", "Enable external interface (external Brain connects over HTTP)", "Activer l’interface externe (le Brain externe se connecte via HTTP)", "Abilita interfaccia esterna (il Brain esterno si collega tramite HTTP)", "Włącz interfejs zewnętrzny (zewnętrzny Brain łączy się przez HTTP)")
         case .uiMcp119:
-            return e("回复决策大脑", "Reply decision Brain", "Brain décisionnel des réponses", "Brain per le decisioni di risposta", "Brain decydujący o odpowiedziach")
+            return e("回复方式", "Reply decision Brain", "Brain décisionnel des réponses", "Brain per le decisioni di risposta", "Brain decydujący o odpowiedziach")
         case .uiMcp120:
-            return e("等待回复:", "Reply wait:", "Attente de réponse :", "Attesa risposta:", "Oczekiwanie na odpowiedź:")
+            return e("等待回复", "Reply wait:", "Attente de réponse :", "Attesa risposta:", "Oczekiwanie na odpowiedź:")
         case .uiMcp121:
-            return e("超时后动作:", "Action on timeout:", "Action après expiration :", "Azione allo scadere:", "Działanie po przekroczeniu czasu:")
+            return e("超时处理", "Action on timeout:", "Action après expiration :", "Azione allo scadere:", "Działanie po przekroczeniu czasu:")
         case .uiMcp122:
-            return e("最长排队:", "Max queue wait:", "Attente max. en file :", "Attesa massima in coda:", "Maks. czas w kolejce:")
+            return e("最长排队", "Max queue wait:", "Attente max. en file :", "Attesa massima in coda:", "Maks. czas w kolejce:")
         case .uiMcp123:
-            return e("前往大脑页面", "Go to Brain page", "Aller à la page Brain", "Vai alla pagina Brain", "Przejdź do strony Brain")
+            return e("智能体", "Go to Brain page", "Aller à la page Brain", "Vai alla pagina Brain", "Przejdź do strony Brain")
         case .uiMcp124:
             return e("Bearer <令牌>", "Bearer <token>", "Bearer <token>", "Bearer <token>", "Bearer <token>")
         case .uiMcp125:
@@ -1480,7 +1555,7 @@ public enum L10n {
         case .uiMcp127:
             return e("接口地址: http://%@:%@/mcp", "Endpoint: http://%@:%@/mcp", "Adresse de l’interface : http://%@:%@/mcp", "Indirizzo dell’interfaccia: http://%@:%@/mcp", "Adres interfejsu: http://%@:%@/mcp")
         case .uiMcp128:
-            return e("大脑设置已保存", "Brain settings saved", "Réglages Brain enregistrés", "Impostazioni Brain salvate", "Ustawienia Brain zapisane")
+            return e("已保存", "Brain settings saved", "Réglages Brain enregistrés", "Impostazioni Brain salvate", "Ustawienia Brain zapisane")
         case .uiMcp129:
             return e("已开启，服务重启后生效（约数秒）", "Enabled; takes effect after the service restarts (a few seconds)", "Activé ; prend effet après le redémarrage du service (quelques secondes)", "Attivato; ha effetto dopo il riavvio del servizio (pochi secondi)", "Włączono; zacznie działać po ponownym uruchomieniu usługi (kilka sekund)")
         case .uiMcp130:
@@ -1490,9 +1565,9 @@ public enum L10n {
         case .uiMcp132:
             return e("重新生成后将立即生效，当前连接的大脑将会断开。确定重新生成吗？", "Regenerating takes effect immediately and disconnects the currently connected Brain. Regenerate now?", "La régénération prend effet immédiatement et déconnecte le Brain actuellement connecté. Régénérer maintenant ?", "La rigenerazione ha effetto immediato e disconnette il Brain attualmente connesso. Rigenerare ora?", "Ponowne wygenerowanie zadziała natychmiast i rozłączy obecnie podłączony Brain. Wygenerować ponownie?")
         case .uiMcp133:
-            return e("连接正常 (可用工具: %@ 个)", "Connected (available tools: %@)", "Connexion correcte (outils disponibles : %@)", "Connessione attiva (strumenti disponibili: %@)", "Połączenie działa (dostępne narzędzia: %@)")
+            return e("连接正常 · %@ 个工具", "Connected (available tools: %@)", "Connexion correcte (outils disponibles : %@)", "Connessione attiva (strumenti disponibili: %@)", "Połączenie działa (dostępne narzędzia: %@)")
         case .uiMcp134:
-            return e("已有大脑连接中", "A Brain is already connected", "Un Brain est déjà connecté", "Un Brain è già connesso", "Brain jest już podłączony")
+            return e("外部服务已连接", "A Brain is already connected", "Un Brain est déjà connecté", "Un Brain è già connesso", "Brain jest już podłączony")
         case .uiMcp135:
             return e("外部大脑接口", "External Brain interface", "Interface du Brain externe", "Interfaccia del Brain esterno", "Interfejs zewnętrznego Brain")
         case .uiUpdate136:
@@ -1506,7 +1581,7 @@ public enum L10n {
         case .uiUpdate140:
             return e("回滚到上一版本…", "Roll back to the previous version…", "Revenir à la version précédente…", "Ripristino alla versione precedente…", "Przywracanie poprzedniej wersji…")
         case .uiUpdate141:
-            return e("整包换回上一个已安装的应用程序，执行前需要二次确认", "Swap the whole bundle back to the previously installed application; a confirmation is required before running", "Remplacer l’intégralité du paquet par l’application précédemment installée ; une confirmation est requise avant l’exécution", "Sostituisce l’intero bundle con l’applicazione installata in precedenza; è necessaria una conferma prima dell’esecuzione", "Przywraca cały pakiet do poprzednio zainstalowanej aplikacji; przed wykonaniem wymagane jest potwierdzenie")
+            return e("确认后将整个应用替换为上一个已安装版本。", "Swap the whole bundle back to the previously installed application; a confirmation is required before running", "Remplacer l’intégralité du paquet par l’application précédemment installée ; une confirmation est requise avant l’exécution", "Sostituisce l’intero bundle con l’applicazione installata in precedenza; è necessaria una conferma prima dell’esecuzione", "Przywraca cały pakiet do poprzednio zainstalowanej aplikacji; przed wykonaniem wymagane jest potwierdzenie")
         case .uiUpdate142:
             return e("查询中…", "Checking…", "Vérification…", "Verifica in corso…", "Sprawdzanie…")
         case .uiUpdate143:
@@ -1538,7 +1613,7 @@ public enum L10n {
         case .uiUpdate156:
             return e("未校验 (未知)", "Not verified (unknown)", "Non vérifié (inconnu)", "Non verificato (sconosciuto)", "Niezweryfikowane (nieznane)")
         case .uiUpdate157:
-            return e("尚未检查更新。点击「检查更新」读取授权清单状态；未配置更新源时不会联网或下载。", "Updates have not been checked yet. Click “Check for updates” to read the authorized manifest status; without a configured update source, nothing connects to the network or downloads.", "Les mises à jour n’ont pas encore été vérifiées. Cliquez sur « Rechercher des mises à jour » pour lire l’état du manifeste autorisé ; sans source de mise à jour configurée, aucun accès réseau ni téléchargement n’a lieu.", "Gli aggiornamenti non sono ancora stati controllati. Fai clic su «Verifica aggiornamenti» per leggere lo stato del manifest autorizzato; senza un’origine degli aggiornamenti configurata non vengono effettuati accessi alla rete né download.", "Nie sprawdzono jeszcze aktualizacji. Kliknij „Sprawdź aktualizacje”, aby odczytać stan autoryzowanego manifestu; bez skonfigurowanego źródła aktualizacji nie ma połączenia sieciowego ani pobierania.")
+            return e("点击「检查更新」查看新版本。未配置更新源时不会联网。", "Updates have not been checked yet. Click “Check for updates” to read the authorized manifest status; without a configured update source, nothing connects to the network or downloads.", "Les mises à jour n’ont pas encore été vérifiées. Cliquez sur « Rechercher des mises à jour » pour lire l’état du manifeste autorisé ; sans source de mise à jour configurée, aucun accès réseau ni téléchargement n’a lieu.", "Gli aggiornamenti non sono ancora stati controllati. Fai clic su «Verifica aggiornamenti» per leggere lo stato del manifest autorizzato; senza un’origine degli aggiornamenti configurata non vengono effettuati accessi alla rete né download.", "Nie sprawdzono jeszcze aktualizacji. Kliknij „Sprawdź aktualizacje”, aby odczytać stan autoryzowanego manifestu; bez skonfigurowanego źródła aktualizacji nie ma połączenia sieciowego ani pobierania.")
         case .uiUpdate158:
             return e("只读", "Read-only", "Lecture seule", "Sola lettura", "Tylko odczyt")
         case .uiUpdate159:
@@ -1558,7 +1633,7 @@ public enum L10n {
         case .uiUpdate166:
             return e("当前处于只读状态查看阶段；真实下载、安装、排空延期与恢复写入均已安全禁用；整包回滚由回滚卡片单独控制。", "Currently in a read-only viewing phase; real downloads, installs, draining deferrals and restore writes are safely disabled; full-bundle rollback is controlled separately by the rollback card.", "Phase d’observation en lecture seule ; les téléchargements réels, installations, reports en cours de vidage et écritures de restauration sont désactivés en toute sécurité ; le retour de l’intégralité du paquet est contrôlé séparément par la carte de retour.", "Fase di visualizzazione in sola lettura; download, installazioni, rinvii in svuotamento e scritture di ripristino reali sono disattivati in sicurezza; il ripristino dell’intero bundle è controllato separatamente dalla scheda di ripristino.", "Trwa etap przeglądania tylko do odczytu; rzeczywiste pobierania, instalacje, odroczenia w trakcie opróżniania i zapisy przywracania są bezpiecznie wyłączone; przywracanie całego pakietu jest sterowane osobno przez kartę przywracania.")
         case .uiUpdate167:
-            return e("显示技术详情", "Show technical details", "Afficher les détails techniques", "Mostra dettagli tecnici", "Pokaż szczegóły techniczne")
+            return e("技术详情", "Show technical details", "Afficher les détails techniques", "Mostra dettagli tecnici", "Pokaż szczegóły techniczne")
         case .uiUpdate168:
             return e("版本与更新", "Version and updates", "Version et mises à jour", "Versione e aggiornamenti", "Wersja i aktualizacje")
         case .uiUpdate169:
@@ -1626,7 +1701,7 @@ public enum L10n {
         case .uiUpdate200:
             return e("缓存尚未重新校验，不代表已安装", "The cache has not been re-verified; this does not mean it is installed", "Le cache n’a pas été vérifié à nouveau ; cela ne signifie pas qu’il est installé", "La cache non è stata verificata di nuovo; ciò non significa che sia installato", "Pamięć podręczna nie została ponownie zweryfikowana; nie oznacza to, że jest zainstalowana")
         case .uiUpdate201:
-            return e("下载到本机私有缓存，不会停止业务或安装", "Downloads to a local private cache; does not stop operations or install anything", "Télécharge dans un cache privé local ; n’arrête pas l’activité et n’installe rien", "Scarica in una cache privata locale; non interrompe l’attività né installa nulla", "Pobiera do lokalnej prywatnej pamięci podręcznej; nie wstrzymuje działania ani nic nie instaluje")
+            return e("仅下载到本机，不停服、不安装。", "Downloads to a local private cache; does not stop operations or install anything", "Télécharge dans un cache privé local ; n’arrête pas l’activité et n’installe rien", "Scarica in una cache privata locale; non interrompe l’attività né installa nulla", "Pobiera do lokalnej prywatnej pamięci podręcznej; nie wstrzymuje działania ani nic nie instaluje")
         case .uiUpdate202:
             return e("当前更新器未报告可用的下载能力", "The updater does not currently report download capability", "Le programme de mise à jour ne signale actuellement aucune capacité de téléchargement", "Il programma di aggiornamento attualmente non segnala capacità di download", "Aktualizator nie zgłasza obecnie możliwości pobierania")
         case .uiUpdate203:
@@ -1638,9 +1713,9 @@ public enum L10n {
         case .uiUpdate206:
             return e("下载需由更新器报告支持；安装、延期和恢复尚未启用。", "Downloads require the updater to report support; install, defer and restore are not enabled yet.", "Le téléchargement nécessite que le programme de mise à jour signale sa prise en charge ; l’installation, le report et la restauration ne sont pas encore activés.", "Il download richiede che il programma di aggiornamento ne segnali il supporto; installazione, rinvio e ripristino non sono ancora attivi.", "Pobieranie wymaga zgłoszenia obsługi przez aktualizator; instalacja, odroczenie i przywracanie nie są jeszcze włączone.")
         case .uiUpdate207:
-            return e("尚未配置授权更新清单；当前不会联网、下载或安装。", "No authorized update manifest is configured; nothing connects to the network, downloads or installs.", "Aucun manifeste de mise à jour autorisé n’est configuré ; aucun accès réseau, téléchargement ou installation n’a lieu.", "Nessun manifest di aggiornamento autorizzato è configurato; non vengono effettuati accessi alla rete, download o installazioni.", "Nie skonfigurowano autoryzowanego manifestu aktualizacji; nie ma połączenia sieciowego, pobierania ani instalacji.")
+            return e("当前不会联网、下载或安装。", "No authorized update manifest is configured; nothing connects to the network, downloads or installs.", "Aucun manifeste de mise à jour autorisé n’est configuré ; aucun accès réseau, téléchargement ou installation n’a lieu.", "Nessun manifest di aggiornamento autorizzato è configurato; non vengono effettuati accessi alla rete, download o installazioni.", "Nie skonfigurowano autoryzowanego manifestu aktualizacji; nie ma połączenia sieciowego, pobierania ani instalacji.")
         case .uiUpdate208:
-            return e("尚未配置授权更新源；当前仅展示本地状态，不会联网、下载或安装。", "No authorized update source is configured; only local status is shown and nothing connects to the network, downloads or installs.", "Aucune source de mise à jour autorisée n’est configurée ; seul l’état local est affiché, sans accès réseau, téléchargement ni installation.", "Nessuna origine di aggiornamento autorizzata è configurata; viene mostrato solo lo stato locale e non si effettuano accessi alla rete, download o installazioni.", "Nie skonfigurowano autoryzowanego źródła aktualizacji; wyświetlany jest tylko stan lokalny, bez połączenia sieciowego, pobierania i instalacji.")
+            return e("仅显示本地状态，不会联网或安装。", "No authorized update source is configured; only local status is shown and nothing connects to the network, downloads or installs.", "Aucune source de mise à jour autorisée n’est configurée ; seul l’état local est affiché, sans accès réseau, téléchargement ni installation.", "Nessuna origine di aggiornamento autorizzata è configurata; viene mostrato solo lo stato locale e non si effettuano accessi alla rete, download o installazioni.", "Nie skonfigurowano autoryzowanego źródła aktualizacji; wyświetlany jest tylko stan lokalny, bez połączenia sieciowego, pobierania i instalacji.")
         case .uiUpdate209:
             return e("空闲 (只读状态)", "Idle (read-only state)", "Inactif (état en lecture seule)", "Inattivo (stato di sola lettura)", "Bezczynny (stan tylko do odczytu)")
         case .uiUpdate210:
@@ -1672,7 +1747,7 @@ public enum L10n {
         case .uiResidualUnknown:
             return e("未知", "unknown", "inconnu", "sconosciuto", "nieznane")
         case .uiResidualBuiltinBrain:
-            return e("内置大脑", "built-in brain", "cerveau intégré", "cervello integrato", "wbudowany mózg")
+            return e("内置回复", "built-in brain", "cerveau intégré", "cervello integrato", "wbudowany mózg")
         case .uiResidualYes:
             return e("是", "yes", "oui", "sì", "tak")
         case .uiResidualNo:
@@ -1714,17 +1789,17 @@ public enum L10n {
         case .uiOverview007:
             return e("%@ （建议: %@）", "%@ (suggested: %@)", "%@ (suggestion : %@)", "%@ (suggerimento: %@)", "%@ (sugestia: %@)")
         case .uiOverview008:
-            return e("MCP/大脑", "MCP/Brain", "MCP/Brain", "MCP/Brain", "MCP/Brain")
+            return e("回复服务", "MCP/Brain", "MCP/Brain", "MCP/Brain", "MCP/Brain")
         case .uiSessions009:
-            return e("会话监听列表", "Session monitoring list", "Liste des sessions surveillées", "Elenco delle sessioni monitorate", "Lista monitorowanych sesji")
+            return e("当前会话", "Session monitoring list", "Liste des sessions surveillées", "Elenco delle sessioni monitorate", "Lista monitorowanych sesji")
         case .uiSessions010:
-            return e("对话轮次追溯 (Provenance)", "Turn provenance", "Traçabilité des tours (Provenance)", "Tracciabilità dei turni (Provenance)", "Pochodzenie tur (Provenance)")
+            return e("回复详情", "Turn provenance", "Traçabilité des tours (Provenance)", "Tracciabilità dei turni (Provenance)", "Pochodzenie tur (Provenance)")
         case .uiSessions011:
             return e("停止自动回复，把这个会话交给人工处理", "Stop auto-reply and hand this conversation to a person", "Arrêter la réponse automatique et confier cette conversation à un humain", "Interrompi la risposta automatica e affida questa conversazione a una persona", "Zatrzymaj automatyczne odpowiedzi i przekaż tę rozmowę człowiekowi")
         case .uiSessions012:
-            return e("未找到轮次追溯 (该轮次 ID 不存在或为旧版无追溯轮次): %@", "Turn provenance not found (unknown turn ID or a legacy turn without provenance): %@", "Traçabilité du tour introuvable (ID inconnu ou tour hérité sans traçabilité) : %@", "Tracciamento del turno non trovato (ID sconosciuto o turno legacy senza tracciamento): %@", "Nie znaleziono śladu tury (nieznany ID lub starsza tura bez śladu): %@")
+            return e("未找到回复记录 · %@", "Turn provenance not found (unknown turn ID or a legacy turn without provenance): %@", "Traçabilité du tour introuvable (ID inconnu ou tour hérité sans traçabilité) : %@", "Tracciamento del turno non trovato (ID sconosciuto o turno legacy senza tracciamento): %@", "Nie znaleziono śladu tury (nieznany ID lub starsza tura bez śladu): %@")
         case .uiSessions013:
-            return e("【轮次追溯详情】\n", "[Turn provenance details]\n", "[Détails de la traçabilité du tour]\n", "[Dettagli di tracciabilità del turno]\n", "[Szczegóły pochodzenia tury]\n")
+            return e("轮次", "[Turn provenance details]\n", "[Détails de la traçabilité du tour]\n", "[Dettagli di tracciabilità del turno]\n", "[Szczegóły pochodzenia tury]\n")
         case .uiSessions014:
             return e("把这个会话转人工？", "Hand this conversation to a person?", "Confier cette conversation à un humain ?", "Affidare questa conversazione a una persona?", "Przekazać tę rozmowę człowiekowi?")
         case .uiSessions015:
@@ -1746,51 +1821,51 @@ public enum L10n {
         case .uiSettings023:
             return e("%@ (%@) 超出范围 (%@-%@ %@)", "%@ (%@) is out of range (%@-%@ %@)", "%@ (%@) est hors limites (%@-%@ %@)", "%@ (%@) è fuori intervallo (%@-%@ %@)", "%@ (%@) jest poza zakresem (%@-%@ %@)")
         case .uiSettings024:
-            return e("屏幕录制权限（微信窗口识别）", "Screen Recording permission (WeChat window detection)", "Autorisation Enregistrement de l'écran (détection des fenêtres WeChat)", "Autorizzazione Registrazione schermo (rilevamento delle finestre WeChat)", "Uprawnienie Nagrywanie ekranu (wykrywanie okien WeChat)")
+            return e("屏幕录制", "Screen Recording permission (WeChat window detection)", "Autorisation Enregistrement de l'écran (détection des fenêtres WeChat)", "Autorizzazione Registrazione schermo (rilevamento delle finestre WeChat)", "Uprawnienie Nagrywanie ekranu (wykrywanie okien WeChat)")
         case .uiSettings025:
-            return e("辅助功能权限（窗口控制与点击）", "Accessibility permission (window control and clicks)", "Autorisation Accessibilité (contrôle des fenêtres et clics)", "Autorizzazione Accessibilità (controllo finestre e clic)", "Uprawnienie Dostępność (sterowanie oknami i kliknięcia)")
+            return e("辅助功能", "Accessibility permission (window control and clicks)", "Autorisation Accessibilité (contrôle des fenêtres et clics)", "Autorizzazione Accessibilità (controllo finestre e clic)", "Uprawnienie Dostępność (sterowanie oknami i kliknięcia)")
         case .uiSettings026:
-            return e("桌面文件夹（附件与临时文件）", "Desktop folder (attachments and temp files)", "Dossier Bureau (pièces jointes et fichiers temporaires)", "Cartella Scrivania (allegati e file temporanei)", "Folder Pulpit (załączniki i pliki tymczasowe)")
+            return e("桌面文件夹", "Desktop folder (attachments and temp files)", "Dossier Bureau (pièces jointes et fichiers temporaires)", "Cartella Scrivania (allegati e file temporanei)", "Folder Pulpit (załączniki i pliki tymczasowe)")
         case .uiSettings027:
-            return e("文稿文件夹（附件读写）", "Documents folder (attachment read/write)", "Dossier Documents (lecture/écriture des pièces jointes)", "Cartella Documenti (lettura/scrittura allegati)", "Folder Dokumenty (odczyt i zapis załączników)")
+            return e("文稿文件夹", "Documents folder (attachment read/write)", "Dossier Documents (lecture/écriture des pièces jointes)", "Cartella Documenti (lettura/scrittura allegati)", "Folder Dokumenty (odczyt i zapis załączników)")
         case .uiSettings028:
-            return e("下载文件夹（附件读写）", "Downloads folder (attachment read/write)", "Dossier Téléchargements (lecture/écriture des pièces jointes)", "Cartella Download (lettura/scrittura allegati)", "Folder Pobrane (odczyt i zapis załączników)")
+            return e("下载文件夹", "Downloads folder (attachment read/write)", "Dossier Téléchargements (lecture/écriture des pièces jointes)", "Cartella Download (lettura/scrittura allegati)", "Folder Pobrane (odczyt i zapis załączników)")
         case .uiSettings029:
-            return e("请求权限", "Request permission", "Demander l'autorisation", "Richiedi autorizzazione", "Poproś o uprawnienie")
+            return e("授权", "Request permission", "Demander l'autorisation", "Richiedi autorizzazione", "Poproś o uprawnienie")
         case .uiSettings030:
-            return e("重新检查权限", "Recheck permissions", "Vérifier à nouveau les autorisations", "Ricontrolla le autorizzazioni", "Sprawdź uprawnienia ponownie")
+            return e("重新检查", "Recheck permissions", "Vérifier à nouveau les autorisations", "Ricontrolla le autorizzazioni", "Sprawdź uprawnienia ponownie")
         case .uiSettings031:
-            return e("冷却时间:", "Cooldown:", "Délai de recharge :", "Intervallo di attesa:", "Czas odnowienia:")
+            return e("冷却时间", "Cooldown:", "Délai de recharge :", "Intervallo di attesa:", "Czas odnowienia:")
         case .uiSettings032:
-            return e("0–300 秒 (默认 15)", "0–300 s (default 15)", "0–300 s (par défaut 15)", "0–300 s (predefinito 15)", "0–300 s (domyślnie 15)")
+            return e("0–300 秒", "0–300 s (default 15)", "0–300 s (par défaut 15)", "0–300 s (predefinito 15)", "0–300 s (domyślnie 15)")
         case .uiSettings033:
-            return e("每小时上限:", "Max per hour:", "Maximum par heure :", "Massimo all'ora:", "Maks. na godzinę:")
+            return e("每小时上限", "Max per hour:", "Maximum par heure :", "Massimo all'ora:", "Maks. na godzinę:")
         case .uiSettings034:
-            return e("1–100 条 (默认 20)", "1–100 messages (default 20)", "1–100 messages (par défaut 20)", "1–100 messaggi (predefinito 20)", "1–100 wiadomości (domyślnie 20)")
+            return e("1–100 条", "1–100 messages (default 20)", "1–100 messages (par défaut 20)", "1–100 messaggi (predefinito 20)", "1–100 wiadomości (domyślnie 20)")
         case .uiSettings035:
-            return e("静默等待:", "Silence wait:", "Attente de silence :", "Attesa del silenzio:", "Oczekiwanie na ciszę:")
+            return e("静默等待", "Silence wait:", "Attente de silence :", "Attesa del silenzio:", "Oczekiwanie na ciszę:")
         case .uiSettings036:
-            return e("0–120 秒 (默认 10)", "0–120 s (default 10)", "0–120 s (par défaut 10)", "0–120 s (predefinito 10)", "0–120 s (domyślnie 10)")
+            return e("0–120 秒", "0–120 s (default 10)", "0–120 s (par défaut 10)", "0–120 s (predefinito 10)", "0–120 s (domyślnie 10)")
         case .uiSettings037:
-            return e("单轮最长:", "Max per turn:", "Maximum par tour :", "Massimo per turno:", "Maks. na turę:")
+            return e("单轮最长", "Max per turn:", "Maximum par tour :", "Massimo per turno:", "Maks. na turę:")
         case .uiSettings038:
-            return e("10–600 秒 (默认 60)", "10–600 s (default 60)", "10–600 s (par défaut 60)", "10–600 s (predefinito 60)", "10–600 s (domyślnie 60)")
+            return e("10–600 秒", "10–600 s (default 60)", "10–600 s (par défaut 60)", "10–600 s (predefinito 60)", "10–600 s (domyślnie 60)")
         case .uiSettings039:
-            return e("上下文条数:", "Context messages:", "Messages de contexte :", "Messaggi di contesto:", "Liczba komunikatów kontekstu:")
+            return e("上下文条数", "Context messages:", "Messages de contexte :", "Messaggi di contesto:", "Liczba komunikatów kontekstu:")
         case .uiSettings040:
-            return e("0–100 条 (默认 5)", "0–100 messages (default 5)", "0–100 messages (par défaut 5)", "0–100 messaggi (predefinito 5)", "0–100 wiadomości (domyślnie 5)")
+            return e("0–100 条", "0–100 messages (default 5)", "0–100 messages (par défaut 5)", "0–100 messaggi (predefinito 5)", "0–100 wiadomości (domyślnie 5)")
         case .uiSettings041:
-            return e("附件上限:", "Attachment limit:", "Limite des pièces jointes :", "Limite allegati:", "Limit załączników:")
+            return e("附件上限", "Attachment limit:", "Limite des pièces jointes :", "Limite allegati:", "Limit załączników:")
         case .uiSettings042:
-            return e("1–200 MB (默认 50)", "1–200 MB (default 50)", "1–200 Mo (par défaut 50)", "1–200 MB (predefinito 50)", "1–200 MB (domyślnie 50)")
+            return e("1–200 MB", "1–200 MB (default 50)", "1–200 Mo (par défaut 50)", "1–200 MB (predefinito 50)", "1–200 MB (domyślnie 50)")
         case .uiSettings043:
-            return e("注：允许名单与忽略名单已移至「联系人」页；外部大脑配置已移至「MCP」页。", "Note: the allow and ignore lists moved to the Contacts page; external Brain settings moved to the MCP page.", "Remarque : les listes d'autorisation et d'ignorés ont été déplacées vers la page Contacts ; la configuration du Brain externe se trouve désormais sur la page MCP.", "Nota: gli elenchi di autorizzazione e di esclusione sono stati spostati nella pagina Contatti; la configurazione del Brain esterno è ora nella pagina MCP.", "Uwaga: listy dozwolonych i ignorowanych przeniesiono na stronę Kontakty; konfiguracja zewnętrznego Brain jest teraz na stronie MCP.")
+            return e("在「联系人」管理允许名单和忽略名单，在「MCP」设置外部回复。", "Note: the allow and ignore lists moved to the Contacts page; external Brain settings moved to the MCP page.", "Remarque : les listes d'autorisation et d'ignorés ont été déplacées vers la page Contacts ; la configuration du Brain externe se trouve désormais sur la page MCP.", "Nota: gli elenchi di autorizzazione e di esclusione sono stati spostati nella pagina Contatti; la configurazione del Brain esterno è ora nella pagina MCP.", "Uwaga: listy dozwolonych i ignorowanych przeniesiono na stronę Kontakty; konfiguracja zewnętrznego Brain jest teraz na stronie MCP.")
         case .uiSettings044:
             return e("已授权", "Authorized", "Autorisé", "Autorizzato", "Autoryzowano")
         case .uiSettings045:
-            return e("配置保存成功", "Configuration saved", "Configuration enregistrée", "Configurazione salvata", "Konfiguracja zapisana")
+            return e("已保存", "Configuration saved", "Configuration enregistrée", "Configurazione salvata", "Konfiguracja zapisana")
         case .uiSettings046:
-            return e("已载入默认值，点击「保存配置」后生效", "Defaults loaded; click \"Save configuration\" to apply", "Valeurs par défaut chargées ; cliquez sur « Enregistrer la configuration » pour appliquer", "Valori predefiniti caricati; fai clic su \"Salva configurazione\" per applicarli", "Wczytano wartości domyślne; kliknij „Zapisz konfigurację”, aby je zastosować")
+            return e("已恢复默认值，保存后生效", "Defaults loaded; click \"Save configuration\" to apply", "Valeurs par défaut chargées ; cliquez sur « Enregistrer la configuration » pour appliquer", "Valori predefiniti caricati; fai clic su \"Salva configurazione\" per applicarli", "Wczytano wartości domyślne; kliknij „Zapisz konfigurację”, aby je zastosować")
         case .uiShell047:
             return e("页面导航", "Page navigation", "Navigation des pages", "Navigazione pagine", "Nawigacja stron")
         case .uiShell048:
@@ -1798,7 +1873,7 @@ public enum L10n {
         case .uiStatusPanel049:
             return e("开发构建", "Development build", "Version de développement", "Build di sviluppo", "Kompilacja deweloperska")
         case .uiStatusPanel050:
-            return e("微信客服助手 — 系统状态 (版本: %@)", "WeChat Support Assistant — System status (version: %@)", "Assistant de support WeChat — État du système (version : %@)", "Assistente di supporto WeChat — Stato del sistema (versione: %@)", "Asystent obsługi WeChat — Stan systemu (wersja: %@)")
+            return e("Wbot — 系统状态 (版本: %@)", "Wbot — System status (version: %@)", "Wbot — État du système (version : %@)", "Wbot — Stato del sistema (versione: %@)", "Wbot — Stan systemu (wersja: %@)")
         case .uiStatusPanel051:
             return e("权限状态", "Permission status", "État des autorisations", "Stato delle autorizzazioni", "Stan uprawnień")
         case .uiStatusPanel052:
@@ -1964,9 +2039,9 @@ public enum L10n {
         case .overviewSuggestionNoAction:
             return e("建议：无需操作，一切正常。", "Suggestion: no action needed.", "Conseil : aucune action requise.", "Suggerimento: nessuna azione necessaria.", "Sugestia: nie trzeba nic robić.")
         case .overviewRequestScreenPermission:
-            return e("请求屏幕录制权限", "Request Screen Recording permission", "Demander l’autorisation d’enregistrement d’écran", "Richiedi autorizzazione Registrazione schermo", "Poproś o uprawnienie nagrywania ekranu")
+            return e("授权屏幕录制", "Request Screen Recording permission", "Demander l’autorisation d’enregistrement d’écran", "Richiedi autorizzazione Registrazione schermo", "Poproś o uprawnienie nagrywania ekranu")
         case .overviewRequestAccessibilityPermission:
-            return e("请求辅助功能权限", "Request Accessibility permission", "Demander l’autorisation d’accessibilité", "Richiedi autorizzazione Accessibilità", "Poproś o uprawnienie ułatwień dostępu")
+            return e("授权辅助功能", "Request Accessibility permission", "Demander l’autorisation d’accessibilité", "Richiedi autorizzazione Accessibilità", "Poproś o uprawnienie ułatwień dostępu")
         case .sessionsTableSessionColumn:
             return e("会话", "Conversation", "Conversation", "Conversazione", "Rozmowa")
         case .sessionsTableStatusColumn:
@@ -1994,11 +2069,13 @@ public enum L10n {
         case .contactsSourcePresetTag:
             return e("来自授权名单·未同步", "From allowlist · not synced", "Depuis la liste autorisée · non synchronisé", "Dall’elenco autorizzato · non sincronizzato", "Z listy dozwolonych · niezsynchronizowany")
         case .contactsPresetBannerMessageFmt:
-            return e("有 %@ 个联系人来自配置的授权名单，尚未从微信通讯录同步（微信号显示为 —）；同步完成后会自动补全资料。", "%@ contacts come from the configured allowlist and are not synced from WeChat yet (WeChat ID shows —); their profiles will be filled in after the next sync.", "%@ contacts proviennent de la liste autorisée configurée et ne sont pas encore synchronisés depuis WeChat (l’ID WeChat affiche —) ; leurs profils seront complétés après la prochaine synchronisation.", "%@ contatti provengono dall’elenco autorizzato configurato e non sono ancora sincronizzati da WeChat (l’ID WeChat mostra —); i profili saranno completati dopo la prossima sincronizzazione.", "%@ kontaktów pochodzi ze skonfigurowanej listy dozwolonych i nie zostało jeszcze zsynchronizowanych z WeChat (ID WeChat to —); profile zostaną uzupełnione po następnej synchronizacji.")
+            return e("%@ 位授权联系人待同步，同步后将补全资料。", "%@ contacts come from the configured allowlist and are not synced from WeChat yet (WeChat ID shows —); their profiles will be filled in after the next sync.", "%@ contacts proviennent de la liste autorisée configurée et ne sont pas encore synchronisés depuis WeChat (l’ID WeChat affiche —) ; leurs profils seront complétés après la prochaine synchronisation.", "%@ contatti provengono dall’elenco autorizzato configurato e non sono ancora sincronizzati da WeChat (l’ID WeChat mostra —); i profili saranno completati dopo la prossima sincronizzazione.", "%@ kontaktów pochodzi ze skonfigurowanej listy dozwolonych i nie zostało jeszcze zsynchronizowanych z WeChat (ID WeChat to —); profile zostaną uzupełnione po następnej synchronizacji.")
         case .contactsSyncStatusIncomplete:
             return e("同步未完成", "Sync incomplete", "Synchronisation incomplète", "Sincronizzazione incompleta", "Synchronizacja niekompletna")
         case .contactsSyncStatusFailed:
             return e("同步失败", "Sync failed", "Échec de la synchronisation", "Sincronizzazione non riuscita", "Synchronizacja nieudana")
+        case .contactsSyncReasonThemeUnrecognized:
+            return e("微信窗口主题无法识别，请关闭预览窗口并保持微信主窗口可见后重试。", "WeChat’s window theme couldn’t be recognized. Close preview windows, keep the main WeChat window visible, and retry.", "Thème de fenêtre WeChat non reconnu. Fermez les aperçus, gardez la fenêtre principale visible et réessayez.", "Tema della finestra di WeChat non riconosciuto. Chiudi le anteprime, mantieni visibile la finestra principale e riprova.", "Nie rozpoznano motywu okna WeChat. Zamknij podglądy, pozostaw główne okno widoczne i spróbuj ponownie.")
         case .contactsSyncReasonUserInput:
             return e("检测到你正在操作电脑，本次同步已跳过，稍后自动重试", "We detected you were using the computer, so this sync was skipped; it will retry automatically.", "Nous avons détecté que vous utilisiez l’ordinateur ; cette synchronisation a été ignorée et sera relancée automatiquement.", "Abbiamo rilevato che stavi usando il computer; questa sincronizzazione è stata saltata e verrà ritentata automaticamente.", "Wykryto, że korzystasz z komputera; ta synchronizacja została pominięta i zostanie automatycznie ponowiona.")
         case .contactsSyncReasonDesktopBusy:
@@ -2036,7 +2113,7 @@ public enum L10n {
         case .mcpColEntry:
             return e("入口", "Entry", "Entrée", "Voce", "Wejście")
         case .mcpColEndpoint:
-            return e("Endpoint", "Endpoint", "Point de terminaison", "Endpoint", "Punkt końcowy")
+            return e("地址", "Endpoint", "Point de terminaison", "Endpoint", "Punkt końcowy")
         case .mcpStatusEnabled:
             return e("已启用", "Enabled", "Activé", "Attivo", "Włączone")
         case .mcpStatusDisabled:
@@ -2044,7 +2121,7 @@ public enum L10n {
         case .mcpTechDetailsTitle:
             return e("技术详情", "Technical details", "Détails techniques", "Dettagli tecnici", "Szczegóły techniczne")
         case .mcpTechDetailsHint:
-            return e("原始参数名、socket 路径与错误码，可直接选中复制。", "Raw parameter names, socket paths and error codes; selectable and copyable.", "Noms de paramètres bruts, chemins de socket et codes d’erreur, sélectionnables et copiables.", "Nomi dei parametri grezzi, percorsi socket e codici di errore, selezionabili e copiabili.", "Surowe nazwy parametrów, ścieżki gniazd i kody błędów — można zaznaczyć i skopiować.")
+            return e("可选中复制参数、路径和错误码。", "Raw parameter names, socket paths and error codes; selectable and copyable.", "Noms de paramètres bruts, chemins de socket et codes d’erreur, sélectionnables et copiables.", "Nomi dei parametri grezzi, percorsi socket e codici di errore, selezionabili e copiabili.", "Surowe nazwy parametrów, ścieżki gniazd i kody błędów — można zaznaczyć i skopiować.")
         case .mcpCopyTechDetails:
             return e("复制技术详情", "Copy technical details", "Copier les détails techniques", "Copia dettagli tecnici", "Kopiuj szczegóły techniczne")
         case .mcpTechDetailsCopied:
@@ -2052,9 +2129,19 @@ public enum L10n {
 
         // MARK: 通用
         case .appName:
-            return e("微信客服助手", "WeChat Support Assistant", "Assistant de support WeChat", "Assistente di supporto WeChat", "Asystent obsługi WeChat")
+            return e("Wbot", "Wbot", "Wbot", "Wbot", "Wbot")
         case .quitApp:
-            return e("退出微信客服助手", "Quit WeChat Support Assistant", "Quitter l'Assistant de support WeChat", "Esci da Assistente di supporto WeChat", "Zakończ Asystenta obsługi WeChat")
+            return e("退出Wbot", "Quit Wbot", "Quitter l'Wbot", "Esci da Wbot", "Zakończ Asystenta obsługi WeChat")
+        case .menuShowWindow:
+            return e("显示主窗口", "Show Main Window", "Afficher la fenêtre principale", "Mostra finestra principale", "Pokaż okno główne")
+        case .menuHideWindow:
+            return e("隐藏主窗口", "Hide Main Window", "Masquer la fenêtre principale", "Nascondi finestra principale", "Ukryj okno główne")
+        case .menuDockToWechatRight:
+            return e("吸附到微信窗口右侧", "Dock to the right of WeChat", "Ancrer à droite de WeChat", "Aggancia a destra di WeChat", "Przyczep do prawej strony WeChat")
+        case .menuAutoMode:
+            return e("全自动模式", "Autonomous mode", "Mode automatique", "Modalità automatica", "Tryb automatyczny")
+        case .menuCopilotMode:
+            return e("销售助手模式", "Sales assistant mode", "Mode assistant commercial", "Modalità assistente vendite", "Tryb asystenta sprzedaży")
         case .cancel:
             return e("取消", "Cancel", "Annuler", "Annulla", "Anuluj")
         case .loading:
@@ -2063,8 +2150,444 @@ public enum L10n {
             return e("暂无数据", "No data yet", "Pas encore de données", "Nessun dato", "Brak danych")
 
         // MARK: 关键用语
+        case .mcpToggleHint:
+            return e("切换后自动保存并重启服务", "Changes save immediately and restart the service", "Enregistre et redémarre le service", "Salva e riavvia il servizio", "Zapisuje zmiany i uruchamia usługę ponownie")
+        case .docIdentity:
+            return e("身份", "Identity", "Identité", "Identità", "Tożsamość")
+        case .docSoul:
+            return e("性格", "Personality", "Personnalité", "Carattere", "Osobowość")
+        case .docMemory:
+            return e("记忆", "Memory", "Mémoire", "Memoria", "Pamięć")
+        case .docWorkflow:
+            return e("工作流程", "Workflow", "Processus", "Procedura", "Przebieg pracy")
+        case .docCheck:
+            return e("回复自检", "Reply check", "Vérification", "Verifica", "Kontrola odpowiedzi")
+        case .docTools:
+            return e("工具权限", "Tools", "Outils", "Strumenti", "Narzędzia")
+        case .docUser:
+            return e("用户信息", "User", "Utilisateur", "Utente", "Użytkownik")
+        case .docPolicies:
+            return e("规范", "Guidelines", "Consignes", "Regole", "Wytyczne")
+        case .docReadOnly:
+            return e("只读", "Read only", "Lecture seule", "Sola lettura", "Tylko odczyt")
+        case .docReset:
+            return e("将「%@」恢复为默认内容？", "Restore defaults for %@?", "Rétablir les paramètres par défaut de %@ ?", "Ripristinare le impostazioni di %@?", "Przywrócić domyślną treść „%@”?")
+        case .docLimit:
+            return e("内容超出 %d 个字符，请精简后保存。", "Shorten by %d characters to save.", "Retirez %d caractères pour enregistrer.", "Riduci di %d caratteri per salvare.", "Skróć o %d znaków, aby zapisać.")
+        case .docMigrationNotice:
+            return e("语气、目标和规则已并入对应文档：性格、身份和工作流程。工作流程可编辑；文档不改变已授权的工具和操作。", "Tone, goals and business rules now live in the matching documents: Personality, Identity and Workflow. Workflow is editable; documents never grant tools or actions.", "Le ton, les objectifs et les règles métier sont désormais dans les documents correspondants : Personnalité, Identité et Processus. Le processus est modifiable ; les documents n'accordent aucun outil.", "Tono, obiettivi e regole di business ora si trovano nei documenti corrispondenti: Carattere, Identità e Procedura. La procedura è modificabile; i documenti non concedono strumenti.", "Ton, cele i reguły biznesowe są teraz w odpowiednich dokumentach: Osobowość, Tożsamość i Przebieg pracy. Przebieg pracy można edytować; dokumenty nie nadają uprawnień.")
+        case .memoryCountFmt:
+            return e("%d 条记忆", "Memories: %d", "Souvenirs : %d", "Ricordi: %d", "Wspomnienia: %d")
+        case .memorySharedTitle:
+            return e("共享记忆", "Shared memory", "Shared memory · MEMORY.md", "Shared memory · MEMORY.md", "Shared memory · MEMORY.md")
+        case .memorySharedDesc:
+            return e("对所有好友生效，手动编辑后随智能体版本发布。", "Applies to all friends. Edit manually and publish with the agent.", "Long-term shared rules for every friend; edited manually and published with the agent.", "Long-term shared rules for every friend; edited manually and published with the agent.", "Long-term shared rules for every friend; edited manually and published with the agent.")
+        case .memorySharedEdit:
+            return e("编辑共享记忆", "Edit shared memory", "Edit shared memory", "Edit shared memory", "Edit shared memory")
+        case .memorySharedNote:
+            return e("回滚智能体版本不会改变好友记忆。", "Rolling back the agent keeps friend memories intact.", "Shared memory is saved and published with the agent revision; friend memory is runtime data and does not roll back with the agent.", "Shared memory is saved and published with the agent revision; friend memory is runtime data and does not roll back with the agent.", "Shared memory is saved and published with the agent revision; friend memory is runtime data and does not roll back with the agent.")
+        case .memoryAutoToggle:
+            return e("自动总结", "Auto-summarize", "Auto-summarize friend memory", "Auto-summarize friend memory", "Auto-summarize friend memory")
+        case .memoryFriendsTitle:
+            return e("好友记忆", "Friend memory", "Mémoire des amis", "Memoria amici", "Pamięć znajomych")
+        case .memoryFriendsDesc:
+            return e("每位好友单独记录，自动总结不会修改共享记忆。", "Summaries update individual friends only.", "Isolated per friend; automatic summaries only update this friend and never rewrite shared memory.", "Isolated per friend; automatic summaries only update this friend and never rewrite shared memory.", "Isolated per friend; automatic summaries only update this friend and never rewrite shared memory.")
+        case .memoryIsolationNote:
+            return e("只用于这位好友的单聊。其他好友、群聊和其他智能体不会读取。", "Used only for this friend's private chat. Other friends, group chats and other agents cannot read it.", "Used only for this friend's private chat. Other friends, group chats and other agents cannot read it.", "Used only for this friend's private chat. Other friends, group chats and other agents cannot read it.", "Used only for this friend's private chat. Other friends, group chats and other agents cannot read it.")
+        case .memorySearchPlaceholder:
+            return e("搜索好友", "Search friends", "Rechercher", "Cerca", "Szukaj")
+        case .memoryEmptyFriends:
+            return e("没有匹配的好友", "No matching friends", "Aucun ami correspondant", "Nessun amico corrispondente", "Brak pasujących znajomych")
+        case .memoryEmptyTitle:
+            return e("暂无好友记忆", "No memories yet", "Aucune mémoire pour cet ami", "Nessuna memoria per questo amico", "Brak pamięci dla tego znajomego")
+        case .memoryEmptyDesc:
+            return e("可以手动添加偏好和约定，或开启自动总结。", "Add preferences manually or enable automatic summaries.", "Automatic summaries collect stable preferences and agreements from private chats; you can also add entries manually.", "Automatic summaries collect stable preferences and agreements from private chats; you can also add entries manually.", "Automatic summaries collect stable preferences and agreements from private chats; you can also add entries manually.")
+        case .memoryAdd:
+            return e("添加记忆", "Add memory", "Ajouter", "Aggiungi", "Dodaj")
+        case .memoryEdit:
+            return e("编辑", "Edit", "Modifier", "Modifica", "Edytuj")
+        case .memoryDelete:
+            return e("删除", "Delete", "Supprimer", "Elimina", "Usuń")
+        case .memorySave:
+            return e("保存", "Save", "Enregistrer", "Salva", "Zapisz")
+        case .memoryCancel:
+            return e("取消", "Cancel", "Annuler", "Annulla", "Anuluj")
+        case .memoryPause:
+            return e("暂停更新", "Pause updates", "Suspendre", "Sospendi", "Wstrzymaj")
+        case .memoryResume:
+            return e("恢复更新", "Resume updates", "Reprendre", "Riprendi", "Wznów")
+        case .memorySummarize:
+            return e("立即总结", "Summarize now", "Résumer", "Riepiloga", "Podsumuj")
+        case .memorySummarizing:
+            return e("正在总结…", "Summarizing…", "Résumé…", "Riepilogo…", "Podsumowywanie…")
+        case .memoryClear:
+            return e("清空记忆", "Clear memory", "Effacer", "Svuota", "Wyczyść")
+        case .memoryPreview:
+            return e("预览回复上下文", "Preview reply context", "Aperçu du contexte", "Anteprima contesto", "Podgląd kontekstu")
+        case .memoryFromAuto:
+            return e("自动总结", "Auto summary", "Résumé auto", "Riepilogo auto", "Auto-podsumowanie")
+        case .memoryFromManual:
+            return e("手动添加", "Manual", "Manuel", "Manuale", "Ręcznie")
+        case .memoryLockedNotice:
+            return e("已手动修改 · 自动更新不会覆盖", "Edited manually · auto updates will not overwrite", "Modifié manuellement", "Modificato manualmente", "Edytowane ręcznie")
+        case .memoryStatusSynced:
+            return e("已同步", "Synced.", "Synchronisé.", "Sincronizzato.", "Zsynchronizowano.")
+        case .memoryStatusPendingFmt:
+            return e("%d 条新消息待总结", "%d new messages waiting to be summarized.", "%d nouveaux messages en attente.", "%d nuovi messaggi in attesa.", "%d nowych wiadomości oczekuje.")
+        case .memoryStatusPaused:
+            return e("已暂停这位好友的自动更新，已有记忆仍会使用。", "Auto updates are paused for this friend; existing memory is still used.", "Mises à jour en pause ; la mémoire existante reste utilisée.", "Aggiornamenti in pausa; la memoria esistente viene ancora usata.", "Automatyczne aktualizacje wstrzymane; istniejąca pamięć nadal działa.")
+        case .memoryStatusAutoOff:
+            return e("自动总结已关闭", "Auto-summarize is off; summarize manually or add memory.", "Résumé auto désactivé.", "Riepilogo automatico disattivato.", "Auto-podsumowanie wyłączone.")
+        case .memoryStatusFailedFmt:
+            return e("上次自动总结失败：%@", "Last summary failed: %@", "Dernier échec : %@", "Ultimo errore: %@", "Ostatni błąd: %@")
+        case .memoryStatusSummarizing:
+            return e("正在总结新消息…", "Summarizing new messages…", "Résumé des nouveaux messages…", "Riepilogo dei nuovi messaggi…", "Podsumowywanie nowych wiadomości…")
+        case .memoryStatusCleared:
+            return e("已清空，不会从旧聊天重新整理；之后的私聊可重新开始总结。", "Cleared. Old chats will not be re-summarized; future messages may be learned.", "Effacé.", "Svuotato.", "Wyczyszczono.")
+        case .memoryDeleteTitle:
+            return e("删除这条记忆？", "Delete this memory?", "Supprimer ce souvenir ?", "Eliminare questa memoria?", "Usunąć tę pamięć?")
+        case .memoryDeleteBodyFmt:
+            return e("删除后，「%@」的后续回复不再使用它。旧聊天也不会重新写入这条内容。", "After deletion, future replies to %@ will not use it and old chats will not recreate it.", "Après suppression, les réponses à %@ ne l'utiliseront plus.", "Dopo l'eliminazione, le risposte a %@ non la useranno più.", "Po usunięciu odpowiedzi dla %@ nie będą jej używać.")
+        case .memoryClearTitleFmt:
+            return e("清空「%@」的全部记忆？", "Clear all memory for %@?", "Effacer toute la mémoire de %@ ?", "Svuotare tutta la memoria di %@?", "Wyczyścić całą pamięć dla %@?")
+        case .memoryClearBodyFmt:
+            return e("将删除 %d 条记忆，并跳过已有聊天；之后的新对话仍可能被自动总结。不会影响其他好友、其他智能体或共享记忆。", "This deletes %d memories and skips existing chats; future messages may still be summarized. Other friends, agents and shared memory are unaffected.", "Supprime %d souvenirs et ignore les chats existants.", "Elimina %d memorie e ignora le chat esistenti.", "Usuwa %d wspomnień i pomija istniejące czaty.")
+        case .memoryAddTitle:
+            return e("添加记忆", "Add memory", "Ajouter une mémoire", "Aggiungi memoria", "Dodaj pamięć")
+        case .memoryEditTitle:
+            return e("编辑记忆", "Edit memory", "Modifier la mémoire", "Modifica memoria", "Edytuj pamięć")
+        case .memoryCategoryLabel:
+            return e("分类", "Category", "Catégorie", "Categoria", "Kategoria")
+        case .memoryContentLabel:
+            return e("内容", "Content", "Contenu", "Contenuto", "Treść")
+        case .memoryContentPlaceholder:
+            return e("例如：偏好工作日傍晚收货。", "e.g. Prefers weekday evening delivery.", "Ex. livraison en soirée.", "Es. consegna serale.", "Np. dostawa wieczorem.")
+        case .memorySensitiveNotice:
+            return e("不要填写密码、验证码、完整地址或订单号等敏感信息。", "Do not store passwords, verification codes, full addresses or order numbers.", "N'enregistrez pas de données sensibles.", "Non inserire dati sensibili.", "Nie zapisuj danych wrażliwych.")
+        case .memoryPreviewTitle:
+            return e("回复上下文预览", "Reply context preview", "Aperçu du contexte", "Anteprima contesto", "Podgląd kontekstu")
+        case .memoryPreviewEmpty:
+            return e("这位好友暂无记忆，回复时不会注入好友背景。", "No memory for this friend; no background is injected.", "Aucune mémoire pour cet ami.", "Nessuna memoria per questo amico.", "Brak pamięci dla tego znajomego.")
+        case .memoryErrorSensitive:
+            return e("这段内容可能包含敏感信息，未写入记忆。请改为不含账号、密码或完整地址的描述。", "This looks sensitive and was not saved. Remove passwords, account numbers or full addresses.", "Contenu sensible non enregistré.", "Contenuto sensibile non salvato.", "Wrażliwa treść nie została zapisana.")
+        case .memoryErrorInvalid:
+            return e("请填写 4 到 320 个字。", "Enter 4 to 320 characters.", "Saisissez 4 à 320 caractères.", "Inserisci da 4 a 320 caratteri.", "Wpisz od 4 do 320 znaków.")
+        case .memoryErrorStale:
+            return e("这条记忆已在其他窗口更新，请刷新后重试。", "This memory changed in another window; refresh and retry.", "Cette mémoire a changé ; actualisez.", "Questa memoria è cambiata; aggiorna.", "Ta pamięć została zmieniona; odśwież.")
+        case .memoryErrorDuplicate:
+            return e("已有相同内容的记忆。", "A memory with the same content already exists.", "Une mémoire identique existe déjà.", "Esiste già una memoria identica.", "Taka pamięć już istnieje.")
+        case .memoryErrorCapacity:
+            return e("记忆已达到 30 条上限，请先删除或合并已有条目。", "Memory reached the 30-entry limit; remove or merge entries first.", "Limite de 30 entrées atteinte.", "Limite di 30 voci raggiunto.", "Osiągnięto limit 30 wpisów.")
+        case .memoryErrorFailed:
+            return e("操作失败，请稍后重试。", "Operation failed; try again later.", "Échec de l'opération.", "Operazione non riuscita.", "Operacja nie powiodła się.")
+        case .memoryActionQueued:
+            return e("已加入总结队列，稍后自动更新。", "Queued for summarization.", "Résumé en file d'attente.", "Riepilogo in coda.", "Dodano do kolejki podsumowania.")
+        case .memoryActionUpToDate:
+            return e("已是最新，没有新的内容需要总结。", "Already up to date.", "Déjà à jour.", "Già aggiornato.", "Już aktualne.")
+        case .memoryPausedConfirmTitle:
+            return e("仍要立即总结？", "Summarize anyway?", "Résumer quand même ?", "Riepilogare comunque?", "Podsumować mimo to?")
+        case .memoryPausedConfirmBody:
+            return e("已暂停这位好友的自动更新。立即总结只会根据新消息更新这一位好友的记忆。", "Auto updates are paused. Summarizing now only updates this friend's memory from new messages.", "Mises à jour en pause ; le résumé manuel reste limité à cet ami.", "Aggiornamenti in pausa; il riepilogo manuale riguarda solo questo amico.", "Automatyczne aktualizacje są wstrzymane; ręczne podsumowanie dotyczy tylko tego znajomego.")
+        case .memoryActionContinue:
+            return e("继续总结", "Summarize", "Résumer", "Riepiloga", "Podsumuj")
+        case .memoryCategoryPreference:
+            return e("偏好", "Preference", "Préférence", "Preferenza", "Preferencja")
+        case .memoryCategoryFact:
+            return e("事实", "Fact", "Fait", "Fatto", "Fakt")
+        case .memoryCategoryAgreement:
+            return e("约定", "Agreement", "Accord", "Accordo", "Ustalenie")
+        case .memoryCategoryCommunication:
+            return e("沟通", "Communication", "Communication", "Comunicazione", "Komunikacja")
+        case .memoryCategoryFollowUp:
+            return e("跟进", "Follow-up", "Suivi", "Follow-up", "Follow-up")
+        case .memoryPausedTag:
+            return e("已暂停", "Paused", "En pause", "In pausa", "Wstrzymane")
+        case .memoryPendingTag:
+            return e("待更新", "Pending", "En attente", "In attesa", "Oczekuje")
+        case .memoryDetailScopeFmt:
+            return e("仅用于「%@」与这位好友的单聊。", "Only for private chats between %@ and this friend.", "Uniquement pour %@ et cet ami.", "Solo per %@ e questo amico.", "Tylko dla %@ i tego znajomego.")
+        case .memoryActionClear:
+            return e("清空记忆", "Clear memory", "Effacer", "Svuota", "Wyczyść")
+        case .memoryActionDelete:
+            return e("删除", "Delete", "Supprimer", "Elimina", "Usuń")
+        case .providerAdd:
+            return e("添加", "Add", "Ajouter", "Aggiungi", "Dodaj")
+        case .providerNew:
+            return e("添加服务商", "Add provider", "Ajouter un fournisseur", "Aggiungi provider", "Dodaj dostawcę")
+        case .providerEdit:
+            return e("编辑", "Edit", "Modifier", "Modifica", "Edytuj")
+        case .providerEditing:
+            return e("编辑服务商", "Edit provider", "Modifier le fournisseur", "Modifica provider", "Edytuj dostawcę")
+        case .providerMore:
+            return e("高级设置", "Advanced", "Options avancées", "Avanzate", "Zaawansowane")
+        case .providerUsed:
+            return e("「%@」正在使用此服务商，请先更换模型。", "Change the model for “%@” first.", "Modifiez d’abord le modèle de « %@ ».", "Cambia prima il modello di «%@».", "Najpierw zmień model dla „%@”.")
+        case .providerDuplicate:
+            return e("已添加此服务商，请在列表中编辑。", "Already added. Edit it in the list.", "Déjà ajouté. Modifiez-le dans la liste.", "Già presente. Modificalo nella lista.", "Dostawca już istnieje. Edytuj go na liście.")
+        case .providerCheckFailed:
+            return e("未能检查智能体引用，请稍后重试。", "Could not check agent usage. Try again.", "Impossible de vérifier les agents. Réessayez.", "Verifica degli agenti non riuscita. Riprova.", "Nie można sprawdzić agentów. Spróbuj ponownie.")
+        case .providerRemove:
+            return e("删除「%@」？", "Delete “%@”?", "Supprimer « %@ » ?", "Eliminare «%@»?", "Usunąć „%@”?")
+        case .providerRemoveBody:
+            return e("将移除配置，保留本机密钥文件供备份恢复。", "Remove the configuration and keep local key files for backup recovery.", "La configuration sera supprimée. Les fichiers de clés seront conservés pour la restauration.", "La configurazione verrà rimossa. I file delle chiavi resteranno per il ripristino.", "Konfiguracja zostanie usunięta. Pliki kluczy pozostaną do przywrócenia kopii.")
+        case .providerChangeFirst:
+            return e("请先将其他服务商或本机 Codex 设为默认。", "Set another provider or local Codex as default first.", "Choisissez d’abord un autre fournisseur ou Codex local par défaut.", "Scegli prima un altro provider o Codex locale come predefinito.", "Najpierw ustaw innego dostawcę lub lokalny Codex jako domyślny.")
+        case .providerSwitch:
+            return e("将「%@」设为默认？", "Set “%@” as default?", "Définir « %@ » par défaut ?", "Impostare «%@» come predefinito?", "Ustawić „%@” jako domyślny?")
+        case .providerRestart:
+            return e("自动回复将短暂重启。", "Auto-reply will restart briefly.", "Les réponses automatiques redémarreront.", "Le risposte automatiche verranno riavviate.", "Automatyczne odpowiedzi zostaną uruchomione ponownie.")
+        case .providerBuiltin:
+            return e("内置", "Built-in", "Intégré", "Integrato", "Wbudowany")
+        case .providerChecking:
+            return e("正在检查智能体…", "Checking agents…", "Vérification des agents…", "Verifica agenti…", "Sprawdzanie agentów…")
+        case .providerEmpty:
+            return e("添加服务商后，可在智能体中选择模型。", "Add a provider to choose its models in your agents.", "Ajoutez un fournisseur pour choisir ses modèles dans vos agents.", "Aggiungi un provider per scegliere i modelli negli agenti.", "Dodaj dostawcę, aby wybierać jego modele w agentach.")
+        case .modelProvider:
+            return e("服务商", "Provider", "Fournisseur", "Fornitore", "Dostawca")
+        case .modelCustom:
+            return e("自定义", "Custom", "Personnalisé", "Personalizzato", "Własny")
+        case .modelDirect:
+            return e("直接输入", "Enter key", "Saisir la clé", "Inserisci chiave", "Wpisz klucz")
+        case .modelEnterKey:
+            return e("粘贴 API 密钥", "Paste API key", "Coller la clé API", "Incolla la chiave API", "Wklej klucz API")
+        case .modelReplaceKey:
+            return e("已保存，输入新密钥可替换", "Saved. Enter a new key to replace it.", "Clé enregistrée. Saisissez une nouvelle clé pour la remplacer.", "Salvata. Inserisci una nuova chiave per sostituirla.", "Zapisano. Wpisz nowy klucz, aby go zastąpić.")
+        case .modelInvalidKey:
+            return e("请检查密钥格式", "Check the key format", "Vérifiez le format de la clé", "Verifica il formato della chiave", "Sprawdź format klucza")
+        case .modelRefresh:
+            return e("获取模型列表", "Fetch models", "Charger les modèles", "Carica modelli", "Pobierz modele")
+        case .modelUnsaved:
+            return e("未保存", "Unsaved", "Non enregistré", "Non salvato", "Niezapisane")
+        case .modelLocalReady:
+            return e("已找到 Codex", "Codex found", "Codex détecté", "Codex trovato", "Znaleziono Codex")
+        case .modelLocalCheck:
+            return e("检查本机 Codex", "Check local Codex", "Vérifiez Codex en local", "Verifica Codex locale", "Sprawdź lokalny Codex")
+        case .modelFetching:
+            return e("正在获取模型…", "Fetching models…", "Chargement…", "Caricamento…", "Pobieranie…")
+        case .modelCount:
+            return e("已获取 %@ 个模型", "%@ models found", "%@ modèles disponibles", "%@ modelli trovati", "Liczba modeli — %@")
+        case .modelManual:
+            return e("无法获取列表，可手动填写模型名", "List unavailable. Enter the model name manually.", "Liste indisponible. Saisissez le modèle.", "Elenco non disponibile. Inserisci il modello.", "Lista niedostępna. Wpisz nazwę modelu.")
+        case .modelTesting:
+            return e("测试中…", "Testing…", "Test…", "Verifica…", "Testowanie…")
+        case .workspaceGeneral:
+            return e("通用", "General", "Général", "Generali", "Ogólne")
+        case .workspaceReply:
+            return e("回复与接口", "Replies & API", "Réponses et API", "Risposte e API", "Odpowiedzi i API")
+        case .workspaceTools:
+            return e("连接与工具", "Connections & tools", "Connexions et outils", "Connessioni e strumenti", "Połączenia i narzędzia")
+        case .agentRefCount:
+            return e("%d 条", "%d items", "%d éléments", "%d elementi", "%d pozycji")
+        case .agentMore:
+            return e("更多", "More", "Plus", "Altro", "Więcej")
+        case .agentDraft:
+            return e("草稿", "Draft", "Brouillon", "Bozza", "Szkic")
+        case .agentContext:
+            return e("上下文", "Context", "Contexte", "Contesto", "Kontekst")
+        case .agentRun:
+            return e("运行", "Run", "Exécuter", "Esegui", "Uruchom")
+        case .agentStoreHint:
+            return e("需核验订单归属", "Own orders only", "Ses commandes uniquement", "Solo ordini propri", "Tylko własne zamówienia")
+        case .agentBrowser:
+            return e("网页读取", "Read page", "Lire une page", "Leggi pagina", "Czytaj stronę")
+        case .agentSearch:
+            return e("网络搜索", "Web search", "Recherche web", "Cerca sul web", "Wyszukiwanie w sieci")
+        case .agentBrowserHint:
+            return e("发送「读取网页 网址」· 仅公开 HTTPS 网页", "读取网页 URL · Public HTTPS pages", "读取网页 URL · Pages HTTPS publiques", "读取网页 URL · Pagine HTTPS pubbliche", "读取网页 URL · Publiczne strony HTTPS")
+        case .agentSearchHint:
+            return e("发送「搜索 关键词」· 关键词将发给 Bing", "搜索 query · Sent to Bing", "搜索 mots · Envoyés à Bing", "搜索 parole · Inviate a Bing", "搜索 słowa · Wysyłane do Bing")
+        case .kbEnable:
+            return e("自动检索", "Auto lookup", "Recherche auto", "Ricerca automatica", "Wyszukiwanie")
+        case .kbLocal:
+            return e("仅本机", "Local only", "Local uniquement", "Solo locale", "Tylko lokalnie")
+        case .kbPrivate:
+            return e("允许私聊", "Private chats", "Messages privés", "Chat private", "Czaty prywatne")
+        case .kbContacts:
+            return e("指定范围", "Selected chats", "Sélection", "Chat scelte", "Wybrane czaty")
+        case .kbScope:
+            return e("使用权限", "Access", "Accès", "Accesso", "Dostęp")
+        case .kbInherit:
+            return e("跟随上级", "Inherit", "Hériter", "Eredita", "Dziedzicz")
+        case .kbSync:
+            return e("重新索引", "Reindex", "Réindexer", "Reindicizza", "Indeksuj ponownie")
+        case .kbReady:
+            return e("就绪", "Ready", "Prêt", "Pronto", "Gotowe")
+        case .kbPending:
+            return e("索引中", "Indexing", "Indexation", "Indicizzazione", "Indeksowanie")
+        case .kbFailed:
+            return e("解析失败", "Unreadable", "Illisible", "Illeggibile", "Błąd odczytu")
+        case .kbReset:
+            return e("清除所有授权", "Clear access", "Révoquer les accès", "Revoca accessi", "Usuń uprawnienia")
+        case .kbNotice:
+            return e("授权资料的相关片段可能发给模型服务商，并用于微信回复。文件夹授权包含以后新增的文件。", "Relevant excerpts may go to the model provider and WeChat replies. Folder access includes future files.", "Extraits envoyés au modèle et utilisés dans WeChat. Y compris les futurs fichiers.", "Estratti inviati al modello e usati in WeChat. Sono inclusi i nuovi file.", "Fragmenty mogą trafić do modelu i WeChat. Dotyczy też nowych plików.")
+        case .wsUpload:
+            return e("上传文件", "Upload file", "Importer un fichier", "Carica file", "Dodaj plik")
+        case .wsEmpty:
+            return e("暂无资料", "No files yet", "Aucun fichier", "Nessun file", "Brak plików")
+        case .wsExists:
+            return e("已有同名文件，原文件已保留", "File already exists. Kept the original.", "Fichier existant conservé", "File esistente conservato", "Zachowano istniejący plik")
+        case .wsBack:
+            return e("返回", "Back", "Retour", "Indietro", "Wstecz")
+        case .wsPrevious:
+            return e("上一页", "Previous", "Précédent", "Precedente", "Wstecz")
+        case .wsNext:
+            return e("下一页", "Next", "Suivant", "Avanti", "Dalej")
+        case .wsFiles:
+            return e("本地文件", "Local files", "Fichiers locaux", "File locali", "Pliki lokalne")
+        case .wsDefault:
+            return e("默认", "Default", "Par défaut", "Predefinita", "Domyślny")
+        case .wsRestore:
+            return e("恢复默认", "Restore default", "Rétablir par défaut", "Ripristina predefinita", "Przywróć domyślny")
+        case .wsOpen:
+            return e("打开文件夹", "Open folder", "Ouvrir le dossier", "Apri cartella", "Otwórz folder")
+        case .wsLocalKnowledge:
+            return e("本地知识库", "Local knowledge", "Base locale", "Conoscenze locali", "Lokalna baza wiedzy")
+        case .wsVersion:
+            return e("工作目录不可用，请同步更新 Wbot 和核心", "Update Wbot and its core together", "Mettez à jour Wbot et son moteur", "Aggiorna Wbot e il motore", "Zaktualizuj Wbot i silnik")
+        case .wsPickFolder:
+            return e("选择文件夹", "Choose folder", "Choisir le dossier", "Scegli cartella", "Wybierz folder")
+        case .wsTab:
+            return e("工作目录", "Workspace", "Dossiers", "Cartelle", "Foldery")
+        case .wsLocal:
+            return e("仅本机可用 · 自动保存", "Local only. Unavailable to WeChat messages.", "Local uniquement, inaccessible depuis WeChat.", "Solo in locale, non accessibile da WeChat.", "Tylko lokalnie, bez dostępu z WeChat.")
+        case .wsSaveFirst:
+            return e("请先保存智能体", "Save the agent first", "Enregistrez d’abord l’agent", "Salva prima l’agente", "Najpierw zapisz agenta")
+        case .wsSources:
+            return e("本地知识库 · 只读", "Local knowledge · Read only", "Base locale · Lecture seule", "Conoscenze locali · Sola lettura", "Lokalna baza wiedzy · Tylko odczyt")
+        case .wsTemplates:
+            return e("PI / 报价单模板 · 只读", "PI / quote templates · Read only", "Modèles de devis · Lecture seule", "Modelli di preventivo · Sola lettura", "Szablony ofert · Tylko odczyt")
+        case .wsOutput:
+            return e("生成文件保存到", "Save generated files to", "Enregistrer les fichiers dans", "Salva i file in", "Zapisuj pliki w")
+        case .wsAdd:
+            return e("添加", "Add", "Ajouter", "Aggiungi", "Dodaj")
+        case .wsChoose:
+            return e("选择", "Choose", "Choisir", "Scegli", "Wybierz")
+        case .wsRemove:
+            return e("移除", "Remove", "Retirer", "Rimuovi", "Usuń")
+        case .wsPreview:
+            return e("预览", "Preview", "Aperçu", "Anteprima", "Podgląd")
+        case .wsUse:
+            return e("套用", "Fill", "Remplir", "Compila", "Wypełnij")
+        case .wsOrder:
+            return e("新建订单", "New order", "Nouvelle commande", "Nuovo ordine", "Nowe zamówienie")
+        case .wsGenerate:
+            return e("生成", "Generate", "Générer", "Genera", "Generuj")
+        case .wsHint:
+            return e("从表格粘贴，首行为表头。也可用逗号分列。", "Paste a table with headers or enter comma-separated rows.", "Collez un tableau avec en-têtes ou des lignes CSV.", "Incolla una tabella con intestazioni o righe CSV.", "Wklej tabelę z nagłówkami lub wiersze CSV.")
+        case .wsPlaceholder:
+            return e("占位符示例  {{客户名称}}", "Example  {{Customer}}", "Exemple  {{Client}}", "Esempio  {{Cliente}}", "Przykład  {{Klient}}")
+        case .wsReveal:
+            return e("在访达中显示", "Show in Finder", "Afficher dans le Finder", "Mostra nel Finder", "Pokaż w Finderze")
+        case .wsError:
+            return e("无法访问，请检查目录和权限", "Check the folder and its permissions", "Vérifiez le dossier et ses droits", "Controlla cartella e permessi", "Sprawdź folder i uprawnienia")
+        case .wsOverlap:
+            return e("输出目录须与只读目录分开", "Choose a separate output folder", "Choisissez un dossier de sortie distinct", "Scegli una cartella di output separata", "Wybierz osobny folder wyników")
+        case .wsFormat:
+            return e("不支持此文件或含外部引用", "Unsupported file or external references", "Fichier non pris en charge ou références externes", "File non supportato o riferimenti esterni", "Nieobsługiwany plik lub odwołania zewnętrzne")
+        case .wsFields:
+            return e("请检查占位符并填写全部字段", "Check placeholders and fill all fields", "Vérifiez les champs et complétez-les", "Controlla i segnaposto e compila tutti i campi", "Sprawdź pola i uzupełnij wszystkie wartości")
+        case .wsTable:
+            return e("至少两列，表头和数据列数须一致", "Use at least two columns and match the header width", "Au moins deux colonnes, comme dans l’en-tête", "Usa almeno due colonne come in intestazione", "Co najmniej dwie kolumny zgodne z nagłówkiem")
+        case .wsStale:
+            return e("目录或模板已变化，请刷新后重新选择", "Folder or template changed. Refresh and reselect.", "Dossier ou modèle modifié. Actualisez et resélectionnez.", "Cartella o modello modificato. Aggiorna e riseleziona.", "Zmieniono folder lub szablon. Odśwież i wybierz ponownie.")
+        case .wsLimit:
+            return e("文件或内容超出限制", "File or content too large", "Fichier ou contenu trop volumineux", "File o contenuto troppo grande", "Za duży plik lub zawartość")
+        case .wsNeedOutput:
+            return e("请先选择输出目录", "Select an output folder first", "Choisissez le dossier de sortie", "Scegli la cartella di output", "Wybierz folder wyników")
+        case .agentSkills:
+            return e("技能", "Skills", "Compétences", "Abilità", "Umiejętności")
+        case .agentLinks:
+            return e("连接器", "Connectors", "Connecteurs", "Connettori", "Łączniki")
+        case .agentShop:
+            return e("订单与物流", "Orders and shipping", "Commandes et suivi", "Ordini e spedizioni", "Zamówienia i przesyłki")
+        case .agentOrder:
+            return e("订单查询", "Order status", "Suivi de commande", "Stato ordine", "Stan zamówienia")
+        case .agentShip:
+            return e("物流追踪", "Track shipment", "Suivi du colis", "Traccia pacco", "Śledź przesyłkę")
+        case .agentReturns:
+            return e("退换货指引", "Returns guide", "Retours", "Resi e cambi", "Zwroty i wymiany")
+        case .agentKB:
+            return e("按知识库说明退换流程", "Uses linked knowledge", "Utilise les documents liés", "Usa la conoscenza collegata", "Używa powiązanej wiedzy")
+        case .agentOnly:
+            return e("只读 · 已核验私聊", "Read only · Verified private chats", "Lecture seule · Privé vérifié", "Sola lettura · Chat verificate", "Odczyt · Zweryfikowane czaty")
+        case .agentExternal:
+            return e("外部回复 · 技能仅供调试", "External replies · Local skills are preview only", "Réponse externe · Aperçu local", "Risposta esterna · Solo anteprima", "Odpowiedzi zewnętrzne · Tylko podgląd")
+        case .agentImport:
+            return e("导入", "Import skill", "Importer", "Importa", "Importuj")
+        case .agentImportHint:
+            return e("选择纯文本 SKILL.md，不支持脚本或工具声明。", "Choose a text-only SKILL.md without scripts or tools.", "SKILL.md texte sans script ni outil.", "SKILL.md senza script o strumenti.", "SKILL.md bez skryptów i narzędzi.")
+        case .agentInvalid:
+            return e("请检查技能格式、版本和触发词", "Check skill format, version and triggers", "Vérifiez le format et la version", "Verifica formato e versione", "Sprawdź format i wersję")
+        case .agentManage:
+            return e("管理", "Manage skills", "Gérer", "Gestisci", "Zarządzaj")
+        case .agentAdd:
+            return e("添加", "Add connector", "Ajouter", "Aggiungi", "Dodaj")
+        case .agentHost:
+            return e("服务地址", "Service URL", "Adresse du service", "URL servizio", "Adres usługi")
+        case .agentMerchant:
+            return e("商户标识", "Merchant ID", "ID marchand", "ID negozio", "ID sklepu")
+        case .agentCheck:
+            return e("测试连接", "Test connection", "Tester", "Verifica", "Sprawdź")
+        case .agentOff:
+            return e("停用", "Disable globally", "Désactiver", "Disattiva", "Wyłącz")
+        case .agentOn:
+            return e("启用", "Restore", "Réactiver", "Riattiva", "Wznów")
+        case .agentDrop:
+            return e("断开连接", "Disconnect", "Déconnecter", "Disconnetti", "Rozłącz")
+        case .agentImpact:
+            return e("此操作影响当前微信账号下的所有智能体。", "This affects all agents on this WeChat account.", "Tous les agents du compte seront affectés.", "Riguarda tutti gli agenti del profilo.", "Wpłynie na wszystkich agentów konta.")
+        case .agentNone:
+            return e("尚未连接服务", "No service connected", "Aucun service connecté", "Nessun servizio collegato", "Brak połączonej usługi")
+        case .agentUnbound:
+            return e("连接服务后可为智能体授权", "Connect a service to grant access.", "Connectez et autorisez un service.", "Collega e autorizza un servizio.", "Połącz usługę i przyznaj dostęp.")
+        case .agentGrant:
+            return e("授权", "Grant store access", "Autoriser", "Autorizza", "Zezwól")
+        case .agentGranted:
+            return e("已授权", "Selected store", "Boutique sélectionnée", "Negozio selezionato", "Wybrany sklep")
+        case .agentKey:
+            return e("钥匙串密码", "Keychain password", "Mot de passe du trousseau", "Password portachiavi", "Hasło pęku kluczy")
+        case .agentKeyHelp:
+            return e("在「钥匙串访问」中新建密码项目。名称填 Wbot.ReadOnly，账户填下方 ID，密码填服务令牌。", "In Keychain Access add a password called Wbot.ReadOnly with the ID below as account and the token as password.", "Créez un mot de passe Wbot.ReadOnly dans le trousseau avec cet ID et le jeton.", "Crea Wbot.ReadOnly nel Portachiavi con questo ID e il token.", "Dodaj Wbot.ReadOnly do pęku kluczy z tym ID i tokenem.")
+        case .agentLocal:
+            return e("本机测试接口 · 请勿接入真实客户数据", "Local test endpoint · No real customer data", "Test local · Données fictives", "Test locale · Dati fittizi", "Test lokalny · Dane fikcyjne")
+        case .agentVerified:
+            return e("服务与商户匹配", "Service and merchant verified", "Service et marchand vérifiés", "Servizio verificato", "Zweryfikowano usługę")
+        case .agentDone:
+            return e("已更新", "Updated", "Mis à jour", "Aggiornato", "Zaktualizowano")
+        case .agentFail:
+            return e("操作失败，请检查配置", "Check configuration", "Vérifiez la configuration", "Verifica la configurazione", "Sprawdź ustawienia")
+        case .agentProbe:
+            return e("模拟调试", "Simulate", "Simuler", "Simula", "Symuluj")
+        case .agentSample:
+            return e("订单 10286 到哪了？", "Tracking 10286", "Tracking 10286", "Tracking 10286", "Tracking 10286")
+        case .agentNoSend:
+            return e("仅模拟，不查询或发送", "Offline preview. No real orders or messages.", "Simulation hors ligne, aucun envoi.", "Simulazione locale, nessun invio.", "Podgląd offline, bez wysyłania.")
+        case .agentNoMatch:
+            return e("未命中技能，使用普通回复流程", "No match · Normal reply", "Réponse normale", "Risposta normale", "Zwykła odpowiedź")
+        case .agentMissing:
+            return e("技能未启用或已停用", "Skill disabled", "Compétence désactivée", "Abilità disattivata", "Wyłączono umiejętność")
+        case .agentUnverified:
+            return e("归属未核验，已拦截", "Ownership unverified · Blocked", "Titulaire non vérifié", "Identità non verificata", "Niezweryfikowana tożsamość")
+        case .agentManual:
+            return e("转人工处理", "Human handoff", "Transfert humain", "Passa a operatore", "Przekaż operatorowi")
+        case .agentNeedKB:
+            return e("请先关联并保存知识库", "Link and save knowledge first", "Liez les documents", "Collega i documenti", "Połącz dokumenty")
+        case .agentFound:
+            return e("已匹配，实际回复由内置模型生成", "Matched · Built-in model generates the reply", "Sélectionné · Modèle intégré", "Selezionato · Modello integrato", "Dopasowano · Model wbudowany")
+        case .agentPins:
+            return e("已启用 %d 项", "%d enabled", "%d activées", "%d attive", "Włączono %d")
+        case .agentGroup:
+            return e("仅限私聊", "Private only", "Privé uniquement", "Solo privato", "Tylko prywatnie")
+        case .agentEmpty:
+            return e("请先选择智能体", "Select an agent", "Sélectionnez un agent", "Seleziona agente", "Wybierz agenta")
+        case .agentReady:
+            return e("启用后请保存草稿并发布", "Save and publish to apply", "Enregistrez et publiez", "Salva e pubblica", "Zapisz i opublikuj")
+        case .agentConfirm:
+            return e("确认", "Confirm", "Confirmer", "Conferma", "Potwierdź")
+        case .agentEndpointHelp:
+            return e("使用受信任的 HTTPS 地址。本机测试仅支持 127.0.0.1 和指定端口。", "Use trusted HTTPS or 127.0.0.1 with a test port.", "HTTPS ou 127.0.0.1 avec port de test.", "HTTPS o 127.0.0.1 con porta di test.", "HTTPS lub 127.0.0.1 z portem testowym.")
         case .termPersona:
-            return e("客服角色", "Support persona", "Persona du support", "Persona dell'assistenza", "Persona obsługi klienta")
+            return e("智能体", "Agents", "Agents", "Agenti", "Agenci")
         case .replyModeBuiltin:
             return e("内置回复", "Built-in reply", "Réponse intégrée", "Risposta integrata", "Odpowiedź wbudowana")
         case .replyModeExternal:
@@ -2097,6 +2620,10 @@ public enum L10n {
             return e("应用更新", "App updates", "Mises à jour de l'application", "Aggiornamenti dell'app", "Aktualizacje aplikacji")
         case .navLogs:
             return e("日志", "Logs", "Journaux", "Registri", "Dzienniki")
+        case .navCollapseSidebar:
+            return e("收起菜单", "Collapse menu", "Réduire le menu", "Comprimi menu", "Zwiń menu")
+        case .navExpandSidebar:
+            return e("展开菜单", "Expand menu", "Développer le menu", "Espandi menu", "Rozwiń menu")
 
         // MARK: 状态标签
         case .tagNormal:
@@ -2180,7 +2707,7 @@ public enum L10n {
         case .needsActionNone:
             return e("没有需要处理的事项。", "Nothing needs your attention.", "Rien à traiter.", "Niente da gestire.", "Nic nie wymaga działania.")
         case .checksBox:
-            return e("系统检查与诊断", "System checks", "Vérifications du système", "Controlli di sistema", "Kontrole systemu")
+            return e("系统检查", "System checks", "Vérifications du système", "Controlli di sistema", "Kontrole systemu")
         case .suggestionSuffix:
             return e("（建议: %@）", " (Suggestion: %@)", " (Conseil : %@)", " (Suggerimento: %@)", " (Sugestia: %@)")
         case .itemPermissions:
@@ -2264,11 +2791,11 @@ public enum L10n {
         case .provenanceBox:
             return e("对话轮次追溯", "Turn provenance", "Traçabilité des tours", "Tracciabilità dei turni", "Śledzenie tur")
         case .turnPlaceholder:
-            return e("输入 turn_id 查询详细追溯", "Enter a turn_id to look up its provenance", "Saisissez un turn_id pour consulter sa traçabilité", "Inserisci un turn_id per consultarne la tracciabilità", "Wpisz turn_id, aby sprawdzić jego pochodzenie")
+            return e("输入轮次 ID", "Enter a turn_id to look up its provenance", "Saisissez un turn_id pour consulter sa traçabilité", "Inserisci un turn_id per consultarne la tracciabilità", "Wpisz turn_id, aby sprawdzić jego pochodzenie")
         case .actionQueryTurn:
-            return e("查询轮次", "Look up turn", "Rechercher le tour", "Cerca turno", "Wyszukaj turę")
+            return e("查询", "Look up turn", "Rechercher le tour", "Cerca turno", "Wyszukaj turę")
         case .provenanceHint:
-            return e("暂无选中轮次。请在上方输入框手动输入有效 turn_id 并点击查询，以查看详细快照、角色修订与发送状态。", "No turn selected. Enter a valid turn_id above and look it up to see its snapshot, persona revision and send status.", "Aucun tour sélectionné. Saisissez un turn_id valide ci-dessus puis lancez la recherche pour voir l'instantané, la révision du persona et l'état d'envoi.", "Nessun turno selezionato. Inserisci sopra un turn_id valido e avvia la ricerca per vedere l'istantanea, la revisione della persona e lo stato di invio.", "Nie wybrano tury. Wpisz powyżej prawidłowy turn_id i wyszukaj, aby zobaczyć migawkę, wersję persony i stan wysyłki.")
+            return e("输入轮次 ID，查看角色版本、回复决策和发送状态。", "No turn selected. Enter a valid turn_id above and look it up to see its snapshot, persona revision and send status.", "Aucun tour sélectionné. Saisissez un turn_id valide ci-dessus puis lancez la recherche pour voir l'instantané, la révision du persona et l'état d'envoi.", "Nessun turno selezionato. Inserisci sopra un turn_id valido e avvia la ricerca per vedere l'istantanea, la revisione della persona e lo stato di invio.", "Nie wybrano tury. Wpisz powyżej prawidłowy turn_id i wyszukaj, aby zobaczyć migawkę, wersję persony i stan wysyłki.")
         case .turnQuerying:
             return e("正在查询轮次 [%@] 的追溯详情...", "Looking up provenance for turn [%@]...", "Recherche de la traçabilité du tour [%@]...", "Ricerca della tracciabilità del turno [%@]...", "Wyszukiwanie pochodzenia tury [%@]...")
         case .turnNotFound:
@@ -2326,19 +2853,19 @@ public enum L10n {
         case .languageLabel:
             return e("界面语言:", "Interface language:", "Langue de l'interface :", "Lingua dell'interfaccia:", "Język interfejsu:")
         case .languageNote:
-            return e("切换后立即生效，下次打开仍使用这个语言。", "Applies immediately and is remembered next time.", "S'applique immédiatement et sera conservée à la prochaine ouverture.", "Si applica subito e viene ricordata alla prossima apertura.", "Działa od razu i zostanie zapamiętany przy następnym uruchomieniu.")
+            return e("切换后自动保存", "Applies immediately and is remembered next time.", "S'applique immédiatement et sera conservée à la prochaine ouverture.", "Si applica subito e viene ricordata alla prossima apertura.", "Działa od razu i zostanie zapamiętany przy następnym uruchomieniu.")
         case .settingsAccountBox:
             return e("账号与模型", "Account & model", "Compte et modèle", "Account e modello", "Konto i model")
         case .labelAccount:
-            return e("微信账号:", "WeChat account:", "Compte WeChat :", "Account WeChat:", "Konto WeChat:")
+            return e("微信账号", "WeChat account:", "Compte WeChat :", "Account WeChat:", "Konto WeChat:")
         case .labelBackend:
-            return e("模型接口:", "Model backend:", "Backend du modèle :", "Backend del modello:", "Backend modelu:")
+            return e("模型接口", "Model backend:", "Backend du modèle :", "Backend del modello:", "Backend modelu:")
         case .labelModelName:
-            return e("模型名称:", "Model name:", "Nom du modèle :", "Nome del modello:", "Nazwa modelu:")
+            return e("模型名称", "Model name:", "Nom du modèle :", "Nome del modello:", "Nazwa modelu:")
         case .labelApiKey:
-            return e("API 密钥:", "API key:", "Clé API :", "Chiave API:", "Klucz API:")
+            return e("API 密钥", "API key:", "Clé API :", "Chiave API:", "Klucz API:")
         case .modelGlobalNote:
-            return e("模型是全局设置，在「模型」页修改。", "The model is a global setting. Change it on the Model page.", "Le modèle est un réglage global. Modifiez-le sur la page Modèle.", "Il modello è un'impostazione globale. Modificalo nella pagina Modello.", "Model jest ustawieniem globalnym. Zmień go na stronie Model.")
+            return e("可为智能体单独选择模型。", "Each agent can use a different model.", "Chaque agent peut utiliser un modèle différent.", "Ogni agente può usare un modello diverso.", "Każdy agent może używać innego modelu.")
         case .paceBox:
             return e("回复节奏与运行参数", "Reply pacing & runtime", "Rythme des réponses et exécution", "Ritmo delle risposte ed esecuzione", "Tempo odpowiedzi i działanie")
         case .fieldCooldown:
@@ -2362,21 +2889,21 @@ public enum L10n {
         case .unitMB:
             return e("MB", "MB", "Mo", "MB", "MB")
         case .manageWindow:
-            return e("自动管理微信主窗口 (调整至 880x640)", "Manage the WeChat main window automatically (resize to 880x640)", "Gérer automatiquement la fenêtre principale de WeChat (redimensionner en 880x640)", "Gestisci automaticamente la finestra principale di WeChat (ridimensiona a 880x640)", "Automatycznie zarządzaj głównym oknem WeChat (rozmiar 880x640)")
+            return e("自动调整微信窗口至 880 × 640", "Manage the WeChat main window automatically (resize to 880x640)", "Gérer automatiquement la fenêtre principale de WeChat (redimensionner en 880x640)", "Gestisci automaticamente la finestra principale di WeChat (ridimensiona a 880x640)", "Automatycznie zarządzaj głównym oknem WeChat (rozmiar 880x640)")
         case .settingsMovedNote:
             return e("注：允许名单与忽略名单在「联系人」页设置；回复方式（%@）在「MCP 接入」页设置。", "Note: the allowlist and ignore list are on the Contacts page; the reply mode (%@) is on the MCP access page.", "Remarque : la liste autorisée et la liste ignorée se trouvent sur la page Contacts ; le mode de réponse (%@) se règle sur la page Accès MCP.", "Nota: la lista consentiti e la lista ignorati sono nella pagina Contatti; la modalità di risposta (%@) si imposta nella pagina Accesso MCP.", "Uwaga: lista dozwolonych i lista ignorowanych są na stronie Kontakty; tryb odpowiedzi (%@) ustawia się na stronie Dostęp MCP.")
         case .updateBox:
             return e("应用版本与更新", "App version & updates", "Version et mises à jour", "Versione e aggiornamenti", "Wersja i aktualizacje")
         case .hostVersion:
-            return e("当前宿主版本:", "Current host version:", "Version actuelle de l'hôte :", "Versione attuale dell'host:", "Bieżąca wersja hosta:")
+            return e("当前版本", "Current host version:", "Version actuelle de l'hôte :", "Versione attuale dell'host:", "Bieżąca wersja hosta:")
         case .updateIntro:
-            return e("应用版本更新（含微信 Bot 核心与辅助服务）已集中在「应用更新」页面管理，支持发布者验签、排空延期与本机重签名。", "App updates (including the WeChat bot core and helper services) are managed on the App updates page, with publisher signature checks, drain-and-defer and local re-signing.", "Les mises à jour (y compris le cœur du bot WeChat et les services auxiliaires) se gèrent sur la page Mises à jour de l'application : vérification de la signature de l'éditeur, report après vidage et re-signature locale.", "Gli aggiornamenti (inclusi il core del bot WeChat e i servizi ausiliari) si gestiscono nella pagina Aggiornamenti dell'app: verifica della firma dell'editore, rinvio dopo lo svuotamento e nuova firma locale.", "Aktualizacje (w tym rdzeń bota WeChat i usługi pomocnicze) są obsługiwane na stronie Aktualizacje aplikacji: weryfikacja podpisu wydawcy, odroczenie po opróżnieniu kolejki i lokalne ponowne podpisanie.")
+            return e("前往「应用更新」管理主程序和辅助服务。", "App updates (including the WeChat bot core and helper services) are managed on the App updates page, with publisher signature checks, drain-and-defer and local re-signing.", "Les mises à jour (y compris le cœur du bot WeChat et les services auxiliaires) se gèrent sur la page Mises à jour de l'application : vérification de la signature de l'éditeur, report après vidage et re-signature locale.", "Gli aggiornamenti (inclusi il core del bot WeChat e i servizi ausiliari) si gestiscono nella pagina Aggiornamenti dell'app: verifica della firma dell'editore, rinvio dopo lo svuotamento e nuova firma locale.", "Aktualizacje (w tym rdzeń bota WeChat i usługi pomocnicze) są obsługiwane na stronie Aktualizacje aplikacji: weryfikacja podpisu wydawcy, odroczenie po opróżnieniu kolejki i lokalne ponowne podpisanie.")
         case .actionGotoUpdate:
-            return e("前往应用更新页...", "Go to App updates...", "Ouvrir les mises à jour...", "Vai agli aggiornamenti...", "Przejdź do aktualizacji...")
+            return e("查看更新", "Go to App updates...", "Ouvrir les mises à jour...", "Vai agli aggiornamenti...", "Przejdź do aktualizacji...")
         case .actionSaveConfig:
-            return e("保存配置", "Save settings", "Enregistrer les réglages", "Salva impostazioni", "Zapisz ustawienia")
+            return e("保存", "Save settings", "Enregistrer les réglages", "Salva impostazioni", "Zapisz ustawienia")
         case .actionRestoreDefaults:
-            return e("恢复默认值", "Restore defaults", "Rétablir les valeurs par défaut", "Ripristina predefiniti", "Przywróć domyślne")
+            return e("恢复默认", "Restore defaults", "Rétablir les valeurs par défaut", "Ripristina predefiniti", "Przywróć domyślne")
         case .savedNeedsRestart:
             return e("已保存到配置文件。重启核心服务后生效。", "Saved to the configuration file. It takes effect after the core service restarts.", "Enregistré dans le fichier de configuration. Prise d'effet après le redémarrage du service principal.", "Salvato nel file di configurazione. Ha effetto dopo il riavvio del servizio principale.", "Zapisano w pliku konfiguracji. Zacznie działać po ponownym uruchomieniu usługi głównej.")
         case .saveFailed:
@@ -2414,7 +2941,7 @@ public enum L10n {
         case .evFolderBlocked:
             return e("附件保存所在文件夹未授权（%@），图片和文件无法保存", "The attachment folder is not authorized (%@); images and files cannot be saved", "Le dossier des pièces jointes n'est pas autorisé (%@) ; images et fichiers ne peuvent pas être enregistrés", "La cartella degli allegati non è autorizzata (%@); immagini e file non possono essere salvati", "Brak dostępu do folderu załączników (%@); obrazy i pliki nie mogą zostać zapisane")
         case .evFolderFix:
-            return e("请在「系统设置 → 隐私与安全性 → 文件和文件夹」中为 微信客服助手 打开 桌面、文稿、下载 文件夹的访问", "In System Settings → Privacy & Security → Files and Folders, allow WeChat Support Assistant to access Desktop, Documents and Downloads", "Dans Réglages Système → Confidentialité et sécurité → Fichiers et dossiers, autorisez l'Assistant de support WeChat à accéder à Bureau, Documents et Téléchargements", "In Impostazioni di Sistema → Privacy e sicurezza → File e cartelle, consenti ad Assistente di supporto WeChat l'accesso a Scrivania, Documenti e Download", "W Ustawienia systemowe → Prywatność i ochrona → Pliki i foldery zezwól Asystentowi obsługi WeChat na dostęp do folderów Biurko, Dokumenty i Pobrane")
+            return e("请在「系统设置 → 隐私与安全性 → 文件和文件夹」中为 Wbot 打开 桌面、文稿、下载 文件夹的访问", "In System Settings → Privacy & Security → Files and Folders, allow Wbot to access Desktop, Documents and Downloads", "Dans Réglages Système → Confidentialité et sécurité → Fichiers et dossiers, autorisez l'Wbot à accéder à Bureau, Documents et Téléchargements", "In Impostazioni di Sistema → Privacy e sicurezza → File e cartelle, consenti ad Wbot l'accesso a Scrivania, Documenti e Download", "W Ustawienia systemowe → Prywatność i ochrona → Pliki i foldery zezwól Wbot na dostęp do folderów Biurko, Dokumenty i Pobrane")
         case .evDesktopRunning:
             return e("桌面服务运行中%@", "Desktop service is running%@", "Service de bureau en cours d'exécution%@", "Servizio desktop in esecuzione%@", "Usługa pulpitu działa%@")
         case .evDesktopIdle:
@@ -2472,7 +2999,7 @@ public enum L10n {
         case .evBotCoreRunning:
             return e("Rust 核心运行中%1$@ (%2$@)", "The Rust core is running%1$@ (%2$@)", "Le cœur Rust est en cours d'exécution%1$@ (%2$@)", "Il core Rust è in esecuzione%1$@ (%2$@)", "Rdzeń Rust działa%1$@ (%2$@)")
         case .evBotPythonNotLoaded:
-            return e("Python 模式：机器人服务未加载 (launchd 缺失)", "Python mode: the bot service is not loaded (launchd job missing)", "Mode Python : le service du bot n'est pas chargé (tâche launchd absente)", "Modalità Python: il servizio del bot non è caricato (job launchd assente)", "Tryb Python: usługa bota nie jest załadowana (brak zadania launchd)")
+            return e("Python 模式 · 服务未加载", "Python mode: the bot service is not loaded (launchd job missing)", "Mode Python : le service du bot n'est pas chargé (tâche launchd absente)", "Modalità Python: il servizio del bot non è caricato (job launchd assente)", "Tryb Python: usługa bota nie jest załadowana (brak zadania launchd)")
         case .evBotPythonNotLoadedFix:
             return e("检查并加载 local.wechat-rpa.bot", "Check and load local.wechat-rpa.bot", "Vérifiez et chargez local.wechat-rpa.bot", "Controlla e carica local.wechat-rpa.bot", "Sprawdź i załaduj local.wechat-rpa.bot")
         case .evBotPythonRunning:
@@ -2534,7 +3061,7 @@ public enum L10n {
 
         // MARK: 诊断报告
         case .diagTitle:
-            return e("=== 微信客服助手 诊断报告 ===", "=== WeChat Support Assistant diagnostics ===", "=== Diagnostic de l'Assistant de support WeChat ===", "=== Diagnostica di Assistente di supporto WeChat ===", "=== Diagnostyka Asystenta obsługi WeChat ===")
+            return e("=== Wbot 诊断报告 ===", "=== Wbot diagnostics ===", "=== Diagnostic de l'Wbot ===", "=== Diagnostica di Wbot ===", "=== Diagnostyka Asystenta obsługi WeChat ===")
         case .diagVersion:
             return e("版本", "Version", "Version", "Versione", "Wersja")
         case .diagHost:
@@ -2559,35 +3086,35 @@ public enum L10n {
         case .actionResume:
             return e("继续", "Resume", "Reprendre", "Riprendi", "Wznów")
         case .brainActionActivateConfig:
-            return e("启用配置", "Activate configuration", "Activer la configuration", "Attiva configurazione", "Aktywuj konfigurację")
+            return e("发布", "Activate configuration", "Activer la configuration", "Attiva configurazione", "Aktywuj konfigurację")
         case .brainActionArchiveRole:
             return e("归档角色", "Archive role", "Archiver le rôle", "Archivia ruolo", "Archiwizuj rolę")
         case .brainActionCopyRole:
-            return e("复制角色", "Copy role", "Copier le rôle", "Copia ruolo", "Kopiuj rolę")
+            return e("复制", "Copy", "Copier", "Copia", "Kopiuj")
         case .brainActionExitCodeFmt:
             return e("%1$@失败 (exit %2$d)", "%1$@ failed (exit %2$d)", "%1$@ échoué (sortie %2$d)", "%1$@ fallito (uscita %2$d)", "%1$@ nieudane (wyjście %2$d)")
         case .brainActionInitRole:
-            return e("初始化客服角色", "Initialize customer service role", "Initialiser le rôle de service client", "Inizializza ruolo servizio clienti", "Inicjalizuj rolę obsługi klienta")
+            return e("初始化智能体", "Initialize customer service role", "Initialiser le rôle de service client", "Inizializza ruolo servizio clienti", "Inicjalizuj rolę obsługi klienta")
         case .brainActionInvalidGenerationFmt:
             return e("%@返回无效数据，无法获取 generation", "%@ returned invalid data; unable to get generation", "%@ a renvoyé des données invalides ; génération introuvable", "%@ ha restituito dati non validi; generazione introvabile", "%@ zwróciło nieprawidłowe dane; nie można pobrać generacji")
         case .brainActionRollbackConfig:
             return e("回退配置", "Rollback configuration", "Rétablir la configuration", "Ripristina configurazione", "Wycofaj konfigurację")
         case .brainActionSaveBindings:
-            return e("保存绑定", "Save bindings", "Enregistrer les liaisons", "Salva associazioni", "Zapisz powiązania")
+            return e("保存", "Save", "Enregistrer", "Salva", "Zapisz")
         case .brainActionSaveRole:
             return e("保存角色", "Save role", "Enregistrer le rôle", "Salva ruolo", "Zapisz rolę")
         case .brainActivateRoleConfirmTitleFmt:
-            return e("启用角色「%@」？", "Activate role \"%@\"?", "Activer le rôle « %@ » ?", "Attivare il ruolo \"%@\"?", "Aktywować rolę „%@”?")
+            return e("发布「%@」？", "Activate role \"%@\"?", "Activer le rôle « %@ » ?", "Attivare il ruolo \"%@\"?", "Aktywować rolę „%@”?")
         case .brainActivateRoleDialogBodyDefault:
-            return e("将把该角色设为账号默认角色，并启用整份会话配置。白名单内没有专属角色的会话将使用它；已有专属角色保持不变。仅影响新轮次。", "Will set this role as default and activate configuration. Whitelisted sessions without dedicated role will use it. Affects new turns only.", "Définit ce rôle par défaut et active la configuration pour les sessions sans rôle dédié. N'affecte que les nouveaux tours.", "Imposterà questo ruolo come predefinito e attiverà la configurazione. Ha effetto solo sui nuovi turni.", "Ustawi tę rolę jako domyślną i aktywuje konfigurację dla sesji bez dedykowanej roli. Dotyczy tylko nowych tur.")
+            return e("将设为默认智能体，并发布全部会话设置。已单独指定的会话不变，仅对新消息生效。", "Will set this role as default and activate configuration. Whitelisted sessions without dedicated role will use it. Affects new turns only.", "Définit ce rôle par défaut et active la configuration pour les sessions sans rôle dédié. N'affecte que les nouveaux tours.", "Imposterà questo ruolo come predefinito e attiverà la configurazione. Ha effetto solo sui nuovi turni.", "Ustawi tę rolę jako domyślną i aktywuje konfigurację dla sesji bez dedykowanej roli. Dotyczy tylko nowych tur.")
         case .brainActivateRoleDialogBodyExisting:
-            return e("将更新该角色已有的默认或专属绑定到当前已保存版本，并启用整份会话配置。其他角色绑定保持原样。仅影响新轮次。", "Updates existing default or override bindings to the saved version and activates the configuration. Affects new turns only.", "Met à jour les liaisons par défaut ou dédiées vers la version enregistrée et active la configuration. Affecte uniquement les nouveaux tours.", "Aggiorna le associazioni predefinite o dedicate alla versione salvata e attiva la configurazione. Ha effetto solo sui nuovi turni.", "Aktualizuje przypisania domyślne lub dedykowane do zapisanej wersji i aktywuje konfigurację. Wpływa tylko na nowe tury.")
+            return e("将发布全部会话设置，已有分配不变。新消息使用已保存的版本。", "Updates existing default or override bindings to the saved version and activates the configuration. Affects new turns only.", "Met à jour les liaisons par défaut ou dédiées vers la version enregistrée et active la configuration. Affecte uniquement les nouveaux tours.", "Aggiorna le associazioni predefinite o dedicate alla versione salvata e attiva la configurazione. Ha effetto solo sui nuovi turni.", "Aktualizuje przypisania domyślne lub dedykowane do zapisanej wersji i aktywuje konfigurację. Wpływa tylko na nowe tury.")
         case .brainActivateRoleDialogBodyNewDefault:
-            return e("将把该角色设为账号默认角色，并启用整份会话配置。白名单内没有专属角色的会话将使用它；已有专属角色保持不变。仅影响新轮次。", "Sets this role as account default and activates configuration. Chats without overrides will use it. Affects new turns only.", "Définit ce rôle par défaut et active la configuration. Utilisé pour les chats sans dérogation. Nouveaux tours uniquement.", "Imposta come predefinito per l'account e attiva la configurazione. Usato per chat senza eccezioni. Solo nuovi turni.", "Ustawia tę rolę jako domyślną i aktywuje konfigurację. Używana dla czatów bez wyjątków. Tylko nowe tury.")
+            return e("将把该智能体设为账号默认角色，并启用整份会话配置。白名单内没有专属角色的会话将使用它；已有专属角色保持不变。仅影响新轮次。", "Sets this role as account default and activates configuration. Chats without overrides will use it. Affects new turns only.", "Définit ce rôle par défaut et active la configuration. Utilisé pour les chats sans dérogation. Nouveaux tours uniquement.", "Imposta come predefinito per l'account e attiva la configurazione. Usato per chat senza eccezioni. Solo nuovi turni.", "Ustawia tę rolę jako domyślną i aktywuje konfigurację. Używana dla czatów bez wyjątków. Tylko nowe tury.")
         case .brainActivateRoleDialogTitleFmt:
             return e("启用角色「%@」？", "Activate role '%@'?", "Activer le rôle « %@ » ?", "Attivare il ruolo '%@'?", "Aktywować rolę „%@”?")
         case .brainActivatingRole:
-            return e("正在保存适用范围并启用角色...", "Saving scope and activating role...", "Enregistrement de la portée et activation du rôle...", "Salvataggio dell'ambito e attivazione del ruolo...", "Zapisywanie zakresu i aktywowanie roli...")
+            return e("正在发布…", "Saving scope and activating role...", "Enregistrement de la portée et activation du rôle...", "Salvataggio dell'ambito e attivazione del ruolo...", "Zapisywanie zakresu i aktywowanie roli...")
         case .brainActivationScopeMismatch:
             return e("启用结果与预期范围不一致，请重新读取配置确认。", "Activation scope mismatch; reload configuration to verify.", "Résultat d'activation discordant ; rechargez la configuration pour vérifier.", "Ambito di attivazione discordante; ricarica la configurazione per verificare.", "Niezgodność zakresu aktywacji; załaduj konfigurację ponownie, aby zweryfikować.")
         case .brainActivationScopeMismatchErr:
@@ -2595,7 +3122,7 @@ public enum L10n {
         case .brainActivationUnconfirmedFmt:
             return e("启用未确认：%1$@。请重新读取配置核对；已保存的绑定草稿会保留。", "Activation unconfirmed: %1$@. Reload configuration to check; saved draft bindings remain.", "Activation non confirmée : %1$@. Rechargez pour vérifier ; les liaisons enregistrées sont conservées.", "Attivazione non confermata: %1$@. Ricarica per verificare; le bozze salvate restano.", "Aktywacja niepotwierdzona: %1$@. Załaduj ponownie, aby sprawdzić; zapisany szkic pozostaje.")
         case .brainAddOverride:
-            return e("添加覆盖", "Add override", "Ajouter une dérogation", "Aggiungi eccezione", "Dodaj wyjątek")
+            return e("添加", "Add override", "Ajouter une dérogation", "Aggiungi eccezione", "Dodaj wyjątek")
         case .brainAddOverrideErrContact:
             return e("添加失败：请先选择合法的白名单联系人", "Add failed: Please select a valid allowlist contact first", "Échec de l'ajout : Veuillez d'abord sélectionner un contact valide", "Aggiunta non riuscita: Seleziona prima un contatto valido della whitelist", "Dodawanie nie powiodło się: Wybierz najpierw prawidłowy kontakt z białej listy")
         case .brainAddOverrideErrExistsFmt:
@@ -2613,17 +3140,17 @@ public enum L10n {
         case .brainAddOverrideSelectRole:
             return e("添加失败：请选择有效的角色", "Add failed: select a valid role", "Échec de l'ajout : sélectionnez un rôle valide", "Aggiunta fallita: seleziona un ruolo valido", "Dodawanie nieudane: wybierz prawidłową rolę")
         case .brainAllowlistContactLabel:
-            return e("白名单联系人:", "Allowlist Contact:", "Contact liste blanche :", "Contatto whitelist:", "Kontakt z białej listy:")
+            return e("联系人", "Allowlist Contact:", "Contact liste blanche :", "Contatto whitelist:", "Kontakt z białej listy:")
         case .brainAllowlistUnavailableFmt:
             return e("白名单联系人来源不可用 [%@]，已禁用新增与编辑", "Allowlist contacts source unavailable [%@]; adding and editing disabled", "Source de contacts liste blanche indisponible [%@] ; ajout et modification désactivés", "Fonte contatti whitelist non disponibile [%@]; aggiunta e modifica disabilitate", "Źródło kontaktów białej listy niedostępne [%@]; dodawanie i edycja wyłączone")
         case .brainAssemblePreview:
-            return e("组装预览", "Assemble preview", "Aperçu d'assemblage", "Anteprima assemblaggio", "Podgląd złożenia")
+            return e("预览", "Assemble preview", "Aperçu d'assemblage", "Anteprima assemblaggio", "Podgląd złożenia")
         case .brainBindRoleLabel:
-            return e("绑定客服角色:", "Bind Customer Service Role:", "Lier au rôle de service :", "Associa ruolo assistenza:", "Powiąż rolę obsługi:")
+            return e("绑定智能体:", "Bind Customer Service Role:", "Lier au rôle de service :", "Associa ruolo assistenza:", "Powiąż rolę obsługi:")
         case .brainBindingsDraftSavedSuccess:
-            return e("绑定草稿保存成功！新配置将在启用后作用于新轮次。", "Bindings draft saved. Changes take effect on new turns after activation.", "Brouillon enregistré. Les modifications prendront effet après activation.", "Bozza salvata. Le modifiche avranno effetto dopo l'attivazione.", "Szkic przypisań zapisany. Zmiany zaczną działać po aktywacji w nowych turach.")
+            return e("已保存，发布后生效", "Bindings draft saved. Changes take effect on new turns after activation.", "Brouillon enregistré. Les modifications prendront effet après activation.", "Bozza salvata. Le modifiche avranno effetto dopo l'attivazione.", "Szkic przypisań zapisany. Zmiany zaczną działać po aktywacji w nowych turach.")
         case .brainBindingsIntro:
-            return e("这里只能选择已授权的联系人；修改先存为草稿，点『保存绑定草稿』后生效（下一轮对话起）。", "Only authorized contacts can be selected here. Changes are staged as draft and take effect next turn after clicking 'Save Bindings Draft'.", "Seuls les contacts autorisés peuvent être sélectionnés. Les modifications sont d'abord en brouillon et effectives au prochain tour après 'Enregistrer le brouillon'.", "Qui è possibile selezionare solo contatti autorizzati. Le modifiche sono in bozza ed efficaci dal turno successivo dopo 'Salva bozza'.", "Można tu wybrać tylko autoryzowane kontakty. Zmiany są w szkicu i wchodzą w życie od następnej tury po 'Zapisz szkic'.")
+            return e("仅限已授权联系人。保存绑定后，从下一轮对话生效。", "Only authorized contacts can be selected here. Changes are staged as draft and take effect next turn after clicking 'Save Bindings Draft'.", "Seuls les contacts autorisés peuvent être sélectionnés. Les modifications sont d'abord en brouillon et effectives au prochain tour après 'Enregistrer le brouillon'.", "Qui è possibile selezionare solo contatti autorizzati. Le modifiche sono in bozza ed efficaci dal turno successivo dopo 'Salva bozza'.", "Można tu wybrać tylko autoryzowane kontakty. Zmiany są w szkicu i wchodzą w życie od następnej tury po 'Zapisz szkic'.")
         case .brainBindingsSavedSuccess:
             return e("绑定草稿保存成功！新配置将在启用后作用于新轮次。", "Bindings draft saved successfully! New config takes effect on new turns after activation.", "Brouillon de liaisons enregistré avec succès ! Effectif lors des nouveaux tours après activation.", "Bozza associazioni salvata con successo! La nuova configurazione sarà attiva dai nuovi turni.", "Szkic powiązań zapisany pomyślnie! Nowa konfiguracja zacznie obowiązywać po włączeniu.")
         case .brainBindingsSectionDesc:
@@ -2631,43 +3158,43 @@ public enum L10n {
         case .brainBtnActivateConfig:
             return e("启用配置", "Activate Configuration", "Activer la configuration", "Attiva configurazione", "Aktywuj konfigurację")
         case .brainBtnAddOverride:
-            return e("添加覆盖", "Add Override", "Ajouter une dérogation", "Aggiungi eccezione", "Dodaj wyjątek")
+            return e("添加", "Add Override", "Ajouter une dérogation", "Aggiungi eccezione", "Dodaj wyjątek")
         case .brainBtnConfirmActivate:
-            return e("确认启用", "Confirm Activation", "Confirmer l'activation", "Conferma attivazione", "Potwierdź aktywację")
+            return e("确认发布", "Confirm Activation", "Confirmer l'activation", "Conferma attivazione", "Potwierdź aktywację")
         case .brainBtnCopyRole:
-            return e("复制角色", "Copy role", "Copier le rôle", "Copia ruolo", "Kopiuj rolę")
+            return e("复制", "Copy", "Copier", "Copia", "Kopiuj")
         case .brainBtnDeleteOverride:
-            return e("删除选定覆盖", "Delete Selected Override", "Supprimer la dérogation", "Elimina eccezione selezionata", "Usuń wybrany wyjątek")
+            return e("移除", "Delete Override", "Supprimer la dérogation", "Elimina eccezione", "Usuń wyjątek")
         case .brainBtnDeleteRole:
-            return e("删除角色", "Delete Role", "Supprimer le rôle", "Elimina ruolo", "Usuń rolę")
+            return e("删除", "Delete", "Supprimer", "Elimina", "Usuń")
         case .brainBtnDiff:
-            return e("对比差异", "Compare Diffs", "Comparer les versions", "Confronta differenze", "Porównaj różnice")
+            return e("对比", "Compare", "Comparer", "Confronta", "Porównaj")
         case .brainBtnImportKnowledge:
-            return e("导入并关联至角色", "Import & Attach to Role", "Importer et lier au rôle", "Importa e associa al ruolo", "Importuj i połącz z rolą")
+            return e("导入", "Import", "Importer", "Importa", "Importuj")
         case .brainBtnModelAndConn:
-            return e("模型与连接…", "Model & Connection…", "Modèle et connexion…", "Modello e connessione…", "Model i połączenie…")
+            return e("回复设置", "Model settings…", "Paramètres du modèle…", "Impostazioni modello…", "Ustawienia modelu…")
         case .brainBtnNewRole:
-            return e("新增角色", "New Role", "Nouveau rôle", "Nuovo ruolo", "Nowa rola")
+            return e("创建", "Add", "Ajouter", "Aggiungi", "Dodaj")
         case .brainBtnRollbackConfig:
-            return e("回退版本", "Rollback Version", "Rétablir la version", "Ripristina versione", "Wycofaj wersję")
+            return e("恢复上一版", "Rollback Version", "Rétablir la version", "Ripristina versione", "Wycofaj wersję")
         case .brainBtnRollbackSelected:
-            return e("回滚至选定版本…", "Restore selected version…", "Restaurer la version sélectionnée…", "Ripristina versione selezionata…", "Przywróć wybraną wersję…")
+            return e("恢复…", "Rollback…", "Rétablir…", "Ripristina…", "Przywróć…")
         case .brainBtnRollbackToSelectedVer:
-            return e("回滚至选定版本…", "Rollback to Selected Version…", "Rétablir la version sélectionnée…", "Ripristina alla versione selezionata…", "Wycofaj do wybranej wersji…")
+            return e("回滚…", "Rollback…", "Rétablir…", "Ripristina…", "Przywróć…")
         case .brainBtnRunPreview:
             return e("组装预览", "Assemble Preview", "Aperçu d'assemblage", "Anteprima assemblaggio", "Podgląd złożenia")
         case .brainBtnSaveBindingsDraft:
-            return e("保存绑定草稿", "Save Bindings Draft", "Enregistrer le brouillon de liaisons", "Salva bozza associazioni", "Zapisz szkic powiązań")
+            return e("保存", "Save", "Enregistrer", "Salva", "Zapisz")
         case .brainBtnSaveDraft:
-            return e("保存草稿", "Save Draft", "Enregistrer le brouillon", "Salva bozza", "Zapisz szkic")
+            return e("保存", "Save", "Enregistrer", "Salva", "Zapisz")
         case .brainBtnSetDefaultRole:
-            return e("设为默认角色…", "Set as Default Role…", "Définir comme rôle par défaut…", "Imposta come ruolo predefinito…", "Ustaw jako rolę domyślną…")
+            return e("设为默认", "Set Default", "Par défaut", "Predefinito", "Domyślna")
         case .brainBtnTryIt:
-            return e("试一试 (组装预览)", "Try it (assemble preview)", "Essayer (aperçu d'assemblage)", "Prova (anteprima)", "Wypróbuj (podgląd złożenia)")
+            return e("试一试", "Try It", "Essayer", "Prova", "Wypróbuj")
         case .brainBtnTryItPreview:
-            return e("试一试 (组装预览)", "Try It (Assemble Preview)", "Essayer (Aperçu d'assemblage)", "Prova (Anteprima assemblaggio)", "Wypróbuj (Podgląd złożenia)")
+            return e("试一试", "Try It", "Essayer", "Prova", "Wypróbuj")
         case .brainBtnUpdateOverride:
-            return e("更新选定覆盖", "Update Selected Override", "Mettre à jour la dérogation", "Aggiorna eccezione selezionata", "Zaktualizuj wybrany wyjątek")
+            return e("更新", "Update Override", "Mettre à jour", "Aggiorna eccezione", "Zaktualizuj wyjątek")
         case .brainCasBindingConflictFmt:
             return e("保存绑定冲突 [%1$d]：%2$@。已保留您当前未提交的绑定草稿与表单，请稍后重试。", "Binding conflict [%1$d]: %2$@. Uncommitted bindings and forms were preserved; try again later.", "Conflit de liaisons [%1$d] : %2$@. Les liaisons et formulaires non validés ont été conservés ; réessayez plus tard.", "Conflitto associazioni [%1$d]: %2$@. Le associazioni e i moduli non inviati sono stati mantenuti; riprova più tardi.", "Konflikt przypisań [%1$d]: %2$@. Niezatwierdzone przypisania i formularze zostały zachowane; spróbuj ponownie później.")
         case .brainCasBindingsConflictFmt:
@@ -2675,19 +3202,19 @@ public enum L10n {
         case .brainCasRoleConflictFmt:
             return e("并发修改冲突: %@。已保留您当前编辑的草稿，请核对最新版本后再次保存。", "Conflict: %@. Your unsaved draft was preserved; check the latest version and save again.", "Conflit : %@. Votre brouillon a été conservé ; vérifiez la version récente et enregistrez à nouveau.", "Conflitto: %@. La bozza non salvata è stata mantenuta; verifica la versione recente e salva di nuovo.", "Konflikt: %@. Twój niezapisany szkic został zachowany; sprawdź najnowszą wersję i zapisz ponownie.")
         case .brainChatKindGroupOption:
-            return e("群聊 (group)", "Group chat (group)", "Chat de groupe (group)", "Chat di gruppo (group)", "Czat grupowy (group)")
+            return e("群聊", "Group chat (group)", "Chat de groupe (group)", "Chat di gruppo (group)", "Czat grupowy (group)")
         case .brainChatKindPrivateOption:
-            return e("私聊 (private)", "Private chat (private)", "Chat privé (private)", "Chat privata (private)", "Czat prywatny (private)")
+            return e("私聊", "Private chat (private)", "Chat privé (private)", "Chat privata (private)", "Czat prywatny (private)")
         case .brainColBoundRole:
-            return e("绑定角色", "Bound Role", "Rôle associé", "Ruolo associato", "Powiązana rola")
+            return e("智能体", "Bound Role", "Rôle associé", "Ruolo associato", "Powiązana rola")
         case .brainColContactAllowlist:
-            return e("联系人/群 (白名单)", "Contact/Group (Allowlist)", "Contact/Groupe (Liste blanche)", "Contatto/Gruppo (Whitelist)", "Kontakt/Grupa (Biała lista)")
+            return e("联系人", "Contact/Group (Allowlist)", "Contact/Groupe (Liste blanche)", "Contatto/Gruppo (Whitelist)", "Kontakt/Grupa (Biała lista)")
         case .brainColCreatedAt:
             return e("生成时间", "Created at", "Généré le", "Data creazione", "Czas utworzenia")
         case .brainColDefaultRevId:
             return e("默认版本 ID", "Default Revision ID", "ID de révision par défaut", "ID revisione predefinito", "ID domyślnej wersji")
         case .brainColGen:
-            return e("代次", "Gen", "Gén", "Gen", "Gen")
+            return e("版本", "Gen", "Gén", "Gen", "Gen")
         case .brainColKind:
             return e("类型", "Type", "Type", "Tipo", "Typ")
         case .brainColRev:
@@ -2699,7 +3226,7 @@ public enum L10n {
         case .brainConfirmActivate:
             return e("确认启用", "Confirm activation", "Confirmer l'activation", "Conferma attivazione", "Potwierdź aktywację")
         case .brainConstraintsBoxNotice:
-            return e("不可虚构事实、语音转写以本轮转写为准、未识别项点名并依提示回复。本约束由代码自动拼接在角色人设之后，不可在界面删改。", "Do not hallucinate facts; voice transcription takes precedence; name unrecognised items and reply per guidance. Appended automatically by code, read-only.", "Ne pas inventer de faits ; la transcription vocale prévaut ; nommer les éléments non reconnus. Joint automatiquement par le code, en lecture seule.", "Non inventare fatti; la trascrizione vocale ha la precedenza; indicare elementi non riconosciuti. Aggiunto automaticamente dal codice, in sola lettura.", "Nie zmyślaj faktów; transkrypcja głosowa ma pierwszeństwo; wymieniaj nierozpoznane elementy. Dołączane automatycznie, tylko do odczytu.")
+            return e("固定规则：不编造事实，语音以本轮转写为准，未识别的内容按提示回复。", "Do not hallucinate facts; voice transcription takes precedence; name unrecognised items and reply per guidance. Appended automatically by code, read-only.", "Ne pas inventer de faits ; la transcription vocale prévaut ; nommer les éléments non reconnus. Joint automatiquement par le code, en lecture seule.", "Non inventare fatti; la trascrizione vocale ha la precedenza; indicare elementi non riconosciuti. Aggiunto automaticamente dal codice, in sola lettura.", "Nie zmyślaj faktów; transkrypcja głosowa ma pierwszeństwo; wymieniaj nierozpoznane elementy. Dołączane automatycznie, tylko do odczytu.")
         case .brainConstraintsBoxTitle:
             return e("系统能力约束 (只读)", "System Constraints (Read-only)", "Contraintes système (Lecture seule)", "Vincoli di sistema (Sola lettura)", "Ograniczenia systemowe (Tylko do odczytu)")
         case .brainCopySuffix:
@@ -2709,7 +3236,7 @@ public enum L10n {
         case .brainCostNoteUncalled:
             return e("未调用模型，仅组装预览", "Model not invoked; deterministic assembly preview only", "Modèle non invoqué ; aperçu d'assemblage déterministe uniquement", "Modello non invocato; solo anteprima di assemblaggio deterministica", "Model nie został wywołany; tylko deterministyczny podgląd złożenia")
         case .brainCurrentAccountFmt:
-            return e("配置账号: %@", "Configured account: %@", "Compte configuré : %@", "Account configurato: %@", "Skonfigurowane konto: %@")
+            return e("账号 %@", "Account %@", "Compte %@", "Account %@", "Konto %@")
         case .brainCurrentAccountNone:
             return e("配置账号: -", "Configured account: -", "Compte configuré : -", "Account configurato: -", "Skonfigurowane konto: -")
         case .brainDefaultDraftReady:
@@ -2717,15 +3244,15 @@ public enum L10n {
         case .brainDefaultRoleDraftReady:
             return e("默认角色草稿已准备好，可直接编辑并保存。", "Default role draft ready; edit directly and save.", "Brouillon de rôle par défaut prêt ; modifiez directement et enregistrez.", "Bozza ruolo predefinito pronta; modifica e salva.", "Szkic roli domyślnej jest gotowy; edytuj bezpośrednio i zapisz.")
         case .brainDefaultRoleDraftSelectedFmt:
-            return e("默认角色草稿已选择为「%@」，待点击「保存绑定草稿」", "Default role draft selected as \"%@\", pending 'Save Bindings Draft'", "Brouillon du rôle par défaut défini sur « %@ », en attente d'enregistrement", "Bozza ruolo predefinito impostata su \"%@\", in attesa di salvataggio", "Wybrano szkic roli domyślnej jako „%@”, oczekuje na zapisanie szkicu powiązań")
+            return e("默认改为「%@」，待保存", "Default role draft selected as \"%@\", pending 'Save Bindings Draft'", "Brouillon du rôle par défaut défini sur « %@ », en attente d'enregistrement", "Bozza ruolo predefinito impostata su \"%@\", in attesa di salvataggio", "Wybrano szkic roli domyślnej jako „%@”, oczekuje na zapisanie szkicu powiązań")
         case .brainDefaultRoleLabel:
-            return e("账号默认角色:", "Account Default Role:", "Rôle par défaut du compte :", "Ruolo predefinito dell'account:", "Domyślna rola konta:")
+            return e("默认智能体", "Account Default Role:", "Rôle par défaut du compte :", "Ruolo predefinito dell'account:", "Domyślna rola konta:")
         case .brainDefaultRolePriorityNotice:
             return e("默认角色用于白名单内未指定专属角色的会话；专属角色保持优先。", "Default role is used for allowlist sessions without dedicated role; dedicated roles take precedence.", "Le rôle par défaut est utilisé pour les sessions sans rôle dédié ; les rôles dédiés restent prioritaires.", "Il ruolo predefinito è usato per le sessioni senza ruolo dedicato; i ruoli dedicati hanno la priorità.", "Rola domyślna jest używana dla sesji bez dedykowanej roli; dedykowane role mają pierwszeństwo.")
         case .brainDefaultRoleScopeNotice:
             return e("默认角色用于白名单内未指定专属角色的会话；专属角色保持优先。", "Default role is used for allowlist conversations without an override; overrides take precedence.", "Le rôle par défaut s'applique aux conversations sans dérogation ; les rôles dédiés sont prioritaires.", "Il ruolo predefinito si applica alle conversazioni senza eccezioni; i ruoli dedicati hanno priorità.", "Rola domyślna jest używana dla rozmów bez wyjątku; role dedykowane mają pierwszeństwo.")
         case .brainDefaultRoleSelectedFmt:
-            return e("已选择「%@」为默认角色。请保存绑定草稿，再启用配置。", "Selected '%@' as default role. Save bindings draft before activating.", "« %@ » sélectionné par défaut. Enregistrez les liaisons avant d'activer.", "Selezionato '%@' come predefinito. Salva le associazioni prima di attivare.", "Wybrano „%@” jako rolę domyślną. Zapisz szkic przypisań przed aktywacją.")
+            return e("已选择「%@」，请保存后发布", "Selected '%@' as default role. Save bindings draft before activating.", "« %@ » sélectionné par défaut. Enregistrez les liaisons avant d'activer.", "Selezionato '%@' come predefinito. Salva le associazioni prima di attivare.", "Wybrano „%@” jako rolę domyślną. Zapisz szkic przypisań przed aktywacją.")
         case .brainDefaultTemplateMissing:
             return e("默认角色模板缺失，请重新安装完整应用。", "Default role template missing; please reinstall application.", "Modèle de rôle par défaut manquant ; veuillez réinstaller l'application.", "Modello di ruolo predefinito mancante; reinstalla l'applicazione.", "Brak szablonu roli domyślnej; zainstaluj ponownie aplikację.")
         case .brainDeleteDraftSuccess:
@@ -2735,17 +3262,17 @@ public enum L10n {
         case .brainDeleteOverrideSelectRule:
             return e("删除失败：请在表格中或下拉框中选择要删除的覆盖规则", "Delete failed: select an override to delete", "Échec de la suppression : sélectionnez une dérogation", "Eliminazione fallita: seleziona un'eccezione da eliminare", "Usuwanie nieudane: wybierz wyjątek do usunięcia")
         case .brainDeleteRoleActivePrompt:
-            return e("删除后将从角色列表移除，历史对话和版本记录会保留。", "It will be removed from the list; historical chats and version records will be kept.", "Il sera retiré de la liste ; les conversations et versions historiques seront conservées.", "Verrà rimosso dall'elenco; conversazioni e versioni storiche saranno mantenute.", "Zostanie usunięta z listy; historia rozmów i wersje zostaną zachowane.")
+            return e("删除后将从智能体列表移除，历史对话和版本记录会保留。", "It will be removed from the list; historical chats and version records will be kept.", "Il sera retiré de la liste ; les conversations et versions historiques seront conservées.", "Verrà rimosso dall'elenco; conversazioni e versioni storiche saranno mantenute.", "Zostanie usunięta z listy; historia rozmów i wersje zostaną zachowane.")
         case .brainDeleteRoleConfirmTitleFmt:
             return e("删除角色「%@」？", "Delete role \"%@\"?", "Supprimer le rôle « %@ » ?", "Eliminare il ruolo \"%@\"?", "Usunąć rolę „%@”?")
         case .brainDeleteRoleDialogInfoSaved:
-            return e("删除后将从角色列表移除，历史对话和版本记录会保留。", "After deletion, it is removed from the role list; history and version records are preserved.", "Après suppression, il est retiré de la liste ; l'historique et les versions sont conservés.", "Dopo l'eliminazione verrà rimosso dall'elenco; cronologia e versioni vengono conservate.", "Po usunięciu rola zniknie z listy; historia i wersje zostaną zachowane.")
+            return e("删除后将从智能体列表移除，历史对话和版本记录会保留。", "After deletion, it is removed from the role list; history and version records are preserved.", "Après suppression, il est retiré de la liste ; l'historique et les versions sont conservés.", "Dopo l'eliminazione verrà rimosso dall'elenco; cronologia e versioni vengono conservate.", "Po usunięciu rola zniknie z listy; historia i wersje zostaną zachowane.")
         case .brainDeleteRoleDialogInfoUnsaved:
-            return e("该角色尚未保存，删除后将丢弃这份草稿。", "This role has not been saved; deleting will discard this draft.", "Ce rôle n'a pas été enregistré ; la suppression supprimera ce brouillon.", "Questo ruolo non è stato salvato; l'eliminazione scarterà questa bozza.", "Ta rola nie została zapisana; usunięcie odrzuci ten szkic.")
+            return e("该智能体尚未保存，删除后将丢弃这份草稿。", "This role has not been saved; deleting will discard this draft.", "Ce rôle n'a pas été enregistré ; la suppression supprimera ce brouillon.", "Questo ruolo non è stato salvato; l'eliminazione scarterà questa bozza.", "Ta rola nie została zapisana; usunięcie odrzuci ten szkic.")
         case .brainDeleteRoleDialogTitleFmt:
             return e("删除角色「%@」？", "Delete role '%@'?", "Supprimer le rôle « %@ » ?", "Eliminare il ruolo '%@'?", "Usunąć rolę „%@”?")
         case .brainDeleteRoleDraftPrompt:
-            return e("该角色尚未保存，删除后将丢弃这份草稿。", "This role has not been saved; deleting will discard this draft.", "Ce rôle n'a pas été enregistré ; la suppression supprimera ce brouillon.", "Questo ruolo non è stato salvato; l'eliminazione scarterà questa bozza.", "Ta rola nie została zapisana; usunięcie odrzuci ten szkic.")
+            return e("该智能体尚未保存，删除后将丢弃这份草稿。", "This role has not been saved; deleting will discard this draft.", "Ce rôle n'a pas été enregistré ; la suppression supprimera ce brouillon.", "Questo ruolo non è stato salvato; l'eliminazione scarterà questa bozza.", "Ta rola nie została zapisana; usunięcie odrzuci ten szkic.")
         case .brainDeleteRoleFailedFmt:
             return e("删除失败：%1$@", "Deletion failed: %1$@", "Échec de la suppression : %1$@", "Eliminazione non riuscita: %1$@", "Usuwanie nieudane: %1$@")
         case .brainDeleteRoleSuccess:
@@ -2759,7 +3286,7 @@ public enum L10n {
         case .brainDeliveryUnknownValue:
             return e("未知 (unknown)", "Unknown (unknown)", "Inconnu (unknown)", "Sconosciuto (unknown)", "Nieznany (unknown)")
         case .brainDiffBoxTitle:
-            return e("两版本差异对比", "Two-Version Diff Comparison", "Comparaison des différences entre deux versions", "Confronto differenze tra due versioni", "Porównanie różnic między dwoma wersjami")
+            return e("版本对比", "Two-Version Diff Comparison", "Comparaison des différences entre deux versions", "Confronto differenze tra due versioni", "Porównanie różnic między dwoma wersjami")
         case .brainDiffBudgetChangeFmt:
             return e("• 上下文预算: %1$@ -> %2$@", "• Context budget: %1$@ -> %2$@", "• Budget de contexte : %1$@ -> %2$@", "• Budget di contesto: %1$@ -> %2$@", "• Budżet kontekstu: %1$@ -> %2$@")
         case .brainDiffBudgetChangedFmt:
@@ -2845,7 +3372,7 @@ public enum L10n {
         case .brainDraftRunningStatusPlaceholder:
             return e("草稿: - · 运行: -", "Draft: - · Running: -", "Brouillon : - · Actif : -", "Bozza: - · Attivo: -", "Szkic: - · Aktywny: -")
         case .brainDraftSavedNotice:
-            return e("草稿已保存。请在「适用会话」设置回复范围，再启用配置。", "Draft saved. Configure conversation scope in 'Conversations' before activating.", "Brouillon enregistré. Définissez le périmètre dans « Conversations » avant d'activer.", "Bozza salvata. Configura l'ambito in 'Conversazioni' prima di attivare.", "Szkic zapisany. Skonfiguruj zakres w „Rozmowach” przed aktywacją.")
+            return e("已保存，发布后生效", "Draft saved. Configure conversation scope in 'Conversations' before activating.", "Brouillon enregistré. Définissez le périmètre dans « Conversations » avant d'activer.", "Bozza salvata. Configura l'ambito in 'Conversazioni' prima di attivare.", "Szkic zapisany. Skonfiguruj zakres w „Rozmowach” przed aktywacją.")
         case .brainEnterMockMessagePrompt:
             return e("请输入模拟消息正文", "Enter a test message", "Saisissez un message de test", "Inserisci un messaggio di prova", "Wpisz wiadomość testową")
         case .brainErrActionFailedFmt:
@@ -2857,7 +3384,7 @@ public enum L10n {
         case .brainErrFetchRoleFailed:
             return e("获取角色失败", "Failed to fetch role", "Échec de récupération du rôle", "Recupero del ruolo non riuscito", "Nie udało się pobrać roli")
         case .brainErrFetchRolesFailed:
-            return e("获取客服角色配置失败", "Failed to fetch customer service roles configuration", "Échec de récupération de la configuration des rôles", "Recupero della configurazione dei ruoli non riuscito", "Nie udało się pobrać konfiguracji ról obsługi klienta")
+            return e("获取智能体配置失败", "Failed to fetch customer service roles configuration", "Échec de récupération de la configuration des rôles", "Recupero della configurazione dei ruoli non riuscito", "Nie udało się pobrać konfiguracji ról obsługi klienta")
         case .brainErrFetchTurnFailed:
             return e("获取轮次详情失败", "Failed to fetch turn details", "Échec de récupération des détails du tour", "Recupero dettagli turno non riuscito", "Nie udało się pobrać szczegółów tury")
         case .brainErrInvalidUtf8:
@@ -2871,7 +3398,7 @@ public enum L10n {
         case .brainErrorUnknown:
             return e("未知错误", "Unknown error", "Erreur inconnue", "Errore sconosciuto", "Nieznany błąd")
         case .brainFetchConfigFailed:
-            return e("获取客服角色配置失败", "Failed to fetch support persona configuration", "Échec de l'obtention de la configuration de la persona", "Recupero configurazione persona fallito", "Pobieranie konfiguracji persony nieudane")
+            return e("获取智能体配置失败", "Failed to fetch support persona configuration", "Échec de l'obtention de la configuration de la persona", "Recupero configurazione persona fallito", "Pobieranie konfiguracji persony nieudane")
         case .brainFetchHistoryFailed:
             return e("获取历史版本失败", "Failed to fetch version history", "Échec de récupération de l'historique", "Recupero cronologia versioni fallito", "Pobieranie historii wersji nieudane")
         case .brainFetchRoleFailed:
@@ -2897,15 +3424,15 @@ public enum L10n {
         case .brainGenItemTitleFmt:
             return e("第 %1$@ 代%2$@", "Gen %1$@%2$@", "Gén %1$@%2$@", "Gen %1$@%2$@", "Gen %1$@%2$@")
         case .brainGenOrdinalFmt:
-            return e("第 %@ 代", "Gen %@", "Gén %@", "Gen %@", "Gen %@")
+            return e("第 %@ 版", "Gen %@", "Gén %@", "Gen %@", "Gen %@")
         case .brainGenSavedDraft:
             return e("已存草稿", "Saved draft", "Brouillon enregistré", "Bozza salvata", "Zapisany szkic")
         case .brainGenerationFmt:
             return e("第 %llu 代", "Generation %llu", "Génération %llu", "Generazione %llu", "Generacja %llu")
         case .brainGoalsFieldHelper:
-            return e("用逗号分隔多个目标", "Separate multiple goals with commas", "Séparez les objectifs par des virgules", "Separa gli obiettivi con virgole", "Rozdziel wiele celów przecinkami")
+            return e("多个目标用逗号分隔", "Separate multiple goals with commas", "Séparez les objectifs par des virgules", "Separa gli obiettivi con virgole", "Rozdziel wiele celów przecinkami")
         case .brainGoalsFieldLabel:
-            return e("核心目标:", "Key Goals:", "Objectifs clés :", "Obiettivi principali:", "Główne cele:")
+            return e("目标", "Goals", "Objectifs", "Obiettivi", "Cele")
         case .brainGoalsPlaceholder:
             return e("用逗号分隔多个目标", "Separate multiple goals with commas", "Séparez les objectifs par des virgules", "Separa gli obiettivi con virgole", "Oddziel cele przecinkami")
         case .brainHistoryIntro:
@@ -2917,33 +3444,33 @@ public enum L10n {
         case .brainHistorySectionIntro:
             return e("历史版本管理：可查看历次保存与启用的版本、对比任意两版本差异，并支持安全回滚至稳定代次。", "Version history: view past versions, compare diffs, and safely roll back to a stable generation.", "Historique des versions : affichez les versions, comparez et restaurez en sécurité.", "Cronologia versioni: visualizza le versioni, confronta le differenze e ripristina in sicurezza.", "Historia wersji: przeglądaj wersje, porównuj różnice i bezpiecznie przywracaj.")
         case .brainHistoryTableBoxTitle:
-            return e("版本与代次历史", "Generations and version history", "Historique des versions et générations", "Cronologia versioni e generazioni", "Historia wersji i generacji")
+            return e("版本记录", "Generations and version history", "Historique des versions et générations", "Cronologia versioni e generazioni", "Historia wersji i generacji")
         case .brainImportAndBindKnowledge:
             return e("导入并关联至角色", "Import and associate with role", "Importer et associer au rôle", "Importa e associa al ruolo", "Importuj i przypisz do roli")
         case .brainImportKnowledgeEmptyErr:
             return e("导入知识失败：标题与正文不能为空", "Import failed: Title and content cannot be empty", "Échec de l'importation : Le titre et le contenu ne peuvent pas être vides", "Importazione non riuscita: Titolo e contenuto non possono essere vuoti", "Importowanie nie powiodło się: Tytuł i treść nie mogą być puste")
         case .brainImportNewKnowledgeBtn:
-            return e("导入/新建知识", "Import / New knowledge", "Importer / Créer une connaissance", "Importa / Crea conoscenza", "Importuj / Nowa wiedza")
+            return e("新增知识", "Add Knowledge", "Ajouter une connaissance", "Aggiungi conoscenza", "Dodaj wiedzę")
         case .brainInitDefaultRole:
-            return e("初始化客服角色", "Initialize support persona", "Initialiser la persona du support", "Inizializza persona di assistenza", "Zainicjuj personę obsługi")
+            return e("初始化智能体", "Initialize support persona", "Initialiser la persona du support", "Inizializza persona di assistenza", "Zainicjuj personę obsługi")
         case .brainKnowledgeAddBoxTitle:
-            return e("导入/新建知识", "Import / Create Knowledge", "Importer / Créer des connaissances", "Importa / Crea conoscenza", "Importuj / Utwórz wiedzę")
+            return e("新增知识", "Add Knowledge", "Ajouter une connaissance", "Aggiungi conoscenza", "Dodaj wiedzę")
         case .brainKnowledgeContentField:
-            return e("知识正文 (Markdown):", "Content (Markdown):", "Contenu (Markdown) :", "Contenuto (Markdown):", "Treść (Markdown):")
+            return e("正文", "Content", "Contenu", "Contenuto", "Treść")
         case .brainKnowledgeContentLabel:
             return e("知识正文 (Markdown):", "Knowledge Content (Markdown):", "Contenu de la connaissance (Markdown) :", "Contenuto conoscenza (Markdown):", "Treść wiedzy (Markdown):")
         case .brainKnowledgeIntro:
-            return e("业务知识（Markdown 或纯文本）。保存后会生成一个固定版本并关联到当前草稿，点「启用配置」后才对客户生效。", "Business knowledge (Markdown or plain text). Saving creates a fixed version linked to the current draft; it reaches customers only after you click Activate Configuration.", "Connaissances métier (Markdown ou texte brut). L’enregistrement crée une version figée liée au brouillon actuel ; elles ne s’appliquent aux clients qu’après avoir cliqué sur Activer la configuration.", "Conoscenza aziendale (Markdown o testo semplice). Il salvataggio crea una versione fissa collegata alla bozza attuale; diventa effettiva per i clienti solo dopo aver fatto clic su Attiva configurazione.", "Wiedza biznesowa (Markdown lub zwykły tekst). Zapis tworzy stałą wersję powiązaną z bieżącym szkicem; klienci zobaczą ją dopiero po kliknięciu Aktywuj konfigurację.")
+            return e("支持 Markdown 和纯文本。保存后生成新版本，启用后用于新对话。", "Markdown or plain text. Saving creates a fixed version; activate the configuration to use it in new chats.", "Markdown ou texte brut. L’enregistrement crée une version figée, appliquée aux nouvelles conversations après activation.", "Markdown o testo semplice. Il salvataggio crea una versione fissa, attiva nelle nuove conversazioni dopo l’abilitazione.", "Markdown lub zwykły tekst. Zapis tworzy stałą wersję, która działa w nowych rozmowach po aktywacji.")
         case .brainKnowledgeNone:
-            return e("当前角色未引用任何知识", "Current role references no knowledge", "Aucune connaissance référencée pour ce rôle", "Nessuna conoscenza associata a questo ruolo", "Bieżąca rola nie odwołuje się do żadnej wiedzy")
+            return e("暂未关联", "Current role references no knowledge", "Aucune connaissance référencée pour ce rôle", "Nessuna conoscenza associata a questo ruolo", "Bieżąca rola nie odwołuje się do żadnej wiedzy")
         case .brainKnowledgeRefListLabel:
-            return e("当前角色引用的知识列表:", "Knowledge referenced by current role:", "Connaissances référencées par le rôle :", "Conoscenze associate al ruolo corrente:", "Wiedza powiązana z bieżącą rolą:")
+            return e("关联知识", "Referenced Knowledge", "Connaissances associées", "Conoscenze associate", "Powiązana wiedza")
         case .brainKnowledgeSavedSuccess:
-            return e("知识已成功保存至核心并关联到当前草稿！", "Knowledge saved to core and linked to current draft!", "Connaissances enregistrées et liées au brouillon actuel !", "Conoscenze salvate e collegate alla bozza attuale!", "Wiedza zapisana w rdzeniu i powiązana z bieżącym szkicem!")
+            return e("已关联，请保存", "Knowledge saved to core and linked to current draft!", "Connaissances enregistrées et liées au brouillon actuel !", "Conoscenze salvate e collegate alla bozza attuale!", "Wiedza zapisana w rdzeniu i powiązana z bieżącym szkicem!")
         case .brainKnowledgeSectionDesc:
             return e("业务知识（Markdown 或纯文本）。保存后会生成一个固定版本并关联到当前草稿，点「启用配置」后才对客户生效。", "Business knowledge (Markdown or plain text). Saving creates a fixed version linked to the current draft; it reaches customers only after you click Activate Configuration.", "Connaissances métier (Markdown ou texte brut). L’enregistrement crée une version figée liée au brouillon actuel ; elles ne s’appliquent aux clients qu’après avoir cliqué sur Activer la configuration.", "Conoscenza aziendale (Markdown o testo semplice). Il salvataggio crea una versione fissa collegata alla bozza attuale; diventa effettiva per i clienti solo dopo aver fatto clic su Attiva configurazione.", "Wiedza biznesowa (Markdown lub zwykły tekst). Zapis tworzy stałą wersję powiązaną z bieżącym szkicem; klienci zobaczą ją dopiero po kliknięciu Aktywuj konfigurację.")
         case .brainKnowledgeSourceField:
-            return e("来源标识:", "Source:", "Source :", "Origine:", "Źródło:")
+            return e("来源", "Source", "Source", "Origine", "Źródło")
         case .brainKnowledgeSourceLabel:
             return e("来源标识:", "Source Identifier:", "Identifiant de la source :", "Identificatore sorgente:", "Identyfikator źródła:")
         case .brainKnowledgeSourcePlaceholder:
@@ -2951,17 +3478,17 @@ public enum L10n {
         case .brainKnowledgeTitleContentRequired:
             return e("导入知识失败：标题与正文不能为空", "Import knowledge failed: title and content cannot be empty", "Échec : le titre et le contenu ne peuvent pas être vides", "Importazione fallita: titolo e contenuto non possono essere vuoti", "Importowanie nieudane: tytuł i treść nie mogą być puste")
         case .brainKnowledgeTitleField:
-            return e("知识标题:", "Title:", "Titre :", "Titolo:", "Tytuł:")
+            return e("标题", "Title", "Titre", "Titolo", "Tytuł")
         case .brainLabelAllowlistContact:
             return e("白名单联系人:", "Allowlist contact:", "Contact autorisé :", "Contatto consentito:", "Kontakt z białej listy:")
         case .brainLabelBindPersona:
-            return e("绑定客服角色:", "Bind support persona:", "Associer la persona :", "Associa persona:", "Przypisz personę obsługi:")
+            return e("绑定智能体:", "Bind support persona:", "Associer la persona :", "Associa persona:", "Przypisz personę obsługi:")
         case .brainLoadConfigFailedFmt:
-            return e("加载客服角色配置失败: %@", "Failed to load support persona configuration: %@", "Échec du chargement de la configuration : %@", "Caricamento configurazione persona fallito: %@", "Ładowanie konfiguracji persony nieudane: %@")
+            return e("加载智能体配置失败: %@", "Failed to load support persona configuration: %@", "Échec du chargement de la configuration : %@", "Caricamento configurazione persona fallito: %@", "Ładowanie konfiguracji persony nieudane: %@")
         case .brainLoadRoleDraftFailedFmt:
             return e("读取角色草稿失败: %@", "Failed to load role draft: %@", "Échec de lecture du brouillon de rôle : %@", "Lettura bozza ruolo fallita: %@", "Odczyt szkicu roli nieudany: %@")
         case .brainLoadRolesFailedFmt:
-            return e("加载客服角色配置失败: %@", "Failed to load customer service roles configuration: %@", "Échec du chargement de la configuration des rôles : %@", "Caricamento configurazione ruoli non riuscito: %@", "Nie udało się załadować konfiguracji ról obsługi: %@")
+            return e("加载智能体配置失败: %@", "Failed to load customer service roles configuration: %@", "Échec du chargement de la configuration des rôles : %@", "Caricamento configurazione ruoli non riuscito: %@", "Nie udało się załadować konfiguracji ról obsługi: %@")
         case .brainMigratedFromLegacy:
             return e("从旧版迁移", "Migrated from legacy", "Migré depuis l'ancienne version", "Migrato dalla versione precedente", "Zmigrowano ze starszej wersji")
         case .brainModelAndConnection:
@@ -2975,19 +3502,19 @@ public enum L10n {
         case .brainNewAssistantDefaultName:
             return e("新助手", "New Assistant", "Nouvel Assistant", "Nuovo Assistente", "Nowy Asystent")
         case .brainNewAssistantDefaultPersona:
-            return e("您是一位专业友善的客服助手。", "You are a professional and friendly customer support assistant.", "Vous êtes un assistant de support client professionnel et amical.", "Sei un assistente di supporto clienti professionale e cordiale.", "Jesteś profesjonalnym i przyjaznym asystentem obsługi klienta.")
+            return e("你是一位专业、友善的微信助手。", "You are a friendly, professional WeChat assistant.", "Vous êtes un assistant WeChat professionnel et amical.", "Sei un assistente WeChat professionale e cordiale.", "Jesteś profesjonalnym i przyjaznym asystentem WeChat.")
         case .brainNewAssistantDefaultTone:
             return e("温和自然", "Warm and natural", "Chaleureux et naturel", "Caloroso e naturale", "Ciepły i naturalny")
         case .brainNewRoleDefaultName:
             return e("新助手", "New Assistant", "Nouvel assistant", "Nuovo assistente", "Nowy asystent")
         case .brainNewRoleDefaultPersona:
-            return e("您是一位专业友善的客服助手。", "You are a professional and friendly customer service assistant.", "Vous êtes un assistant de service client professionnel et aimable.", "Sei un assistente del servizio clienti professionale e cordiale.", "Jesteś profesjonalnym i życzliwym asystentem obsługi klienta.")
+            return e("你是一位专业、友善的微信助手。", "You are a friendly, professional WeChat assistant.", "Vous êtes un assistant WeChat professionnel et amical.", "Sei un assistente WeChat professionale e cordiale.", "Jesteś profesjonalnym i przyjaznym asystentem WeChat.")
         case .brainNewRoleDefaultTone:
             return e("温和自然", "Warm and natural", "Chaleureux et naturel", "Caloroso e naturale", "Ciepły i naturalny")
         case .brainNo:
             return e("否", "No", "Non", "No", "Nie")
         case .brainNoAllowlistContactsNotice:
-            return e("当前白名单无可用联系人，新增覆盖前请先确认白名单配置与通讯录同步", "No allowlist contacts available; verify allowlist configuration and contact sync before adding overrides", "Aucun contact autorisé ; vérifiez la configuration et la synchronisation avant d'ajouter une dérogation", "Nessun contatto consentito; verifica la configurazione e la sincronizzazione prima di aggiungere eccezioni", "Brak kontaktów na białej liście; sprawdź konfigurację i synchronizację przed dodaniem wyjątków")
+            return e("暂无可选联系人，请先设置白名单。", "No allowlist contacts available; verify allowlist configuration and contact sync before adding overrides", "Aucun contact autorisé ; vérifiez la configuration et la synchronisation avant d'ajouter une dérogation", "Nessun contatto consentito; verifica la configurazione e la sincronizzazione prima di aggiungere eccezioni", "Brak kontaktów na białej liście; sprawdź konfigurację i synchronizację przed dodaniem wyjątków")
         case .brainNoKnowledgeReferenced:
             return e("当前角色未引用任何知识", "No knowledge referenced by this role", "Aucune connaissance référencée par ce rôle", "Nessuna conoscenza associata a questo ruolo", "Ta rola nie odwołuje się do żadnej wiedzy")
         case .brainNoOverrides:
@@ -3001,13 +3528,13 @@ public enum L10n {
         case .brainOverrideAlreadyExistsFmt:
             return e("添加失败：联系人「%@」已存在覆盖规则，可直接编辑", "Add failed: override already exists for '%@'; edit it directly", "Échec : la dérogation existe déjà pour « %@ » ; modifiez-la directement", "Aggiunta fallita: esiste già un'eccezione per '%@'; modificala direttamente", "Dodawanie nieudane: wyjątek dla „%@” już istnieje; edytuj go bezpośrednio")
         case .brainOverrideDeletedDraftFmt:
-            return e("已从草稿中删除覆盖规则 [%@]，待点击「保存绑定草稿」", "Override rule [%@] deleted from draft, pending 'Save Bindings Draft'", "Dérogation [%@] supprimée du brouillon, en attente d'enregistrement", "Regola [%@] eliminata dalla bozza, in attesa di salvataggio", "Usunięto regułę wyjątku [%@] ze szkicu, oczekuje na zapisanie szkicu")
+            return e("已移除「%@」，待保存", "Override rule [%@] deleted from draft, pending 'Save Bindings Draft'", "Dérogation [%@] supprimée du brouillon, en attente d'enregistrement", "Regola [%@] eliminata dalla bozza, in attesa di salvataggio", "Usunięto regułę wyjątku [%@] ze szkicu, oczekuje na zapisanie szkicu")
         case .brainOverrideDeletedFromDraftFmt:
-            return e("已从草稿中删除覆盖规则 [%@]，待点击「保存绑定草稿」", "Removed override [%@] from draft; click 'Save bindings draft' to commit", "Dérogation [%@] retirée du brouillon ; enregistrez pour valider", "Rimossa eccezione [%@] dalla bozza; salva per confermare", "Usunięto wyjątek [%@] ze szkicu; kliknij „Zapisz szkic przypisań”")
+            return e("已移除「%@」，待保存", "Removed override [%@] from draft; click 'Save bindings draft' to commit", "Dérogation [%@] retirée du brouillon ; enregistrez pour valider", "Rimossa eccezione [%@] dalla bozza; salva per confermare", "Usunięto wyjątek [%@] ze szkicu; kliknij „Zapisz szkic przypisań”")
         case .brainOverrideDraftAddedFmt:
-            return e("已添加针对「%@」的覆盖规则草稿，待保存", "Added override draft for '%@'; save to commit", "Dérogation ajoutée pour « %@ » ; enregistrez pour valider", "Aggiunta bozza di eccezione per '%@'; salva per confermare", "Dodano szkic wyjątku dla „%@”; zapisz, aby zatwierdzić")
+            return e("已添加「%@」，待保存", "Added override draft for '%@'; save to commit", "Dérogation ajoutée pour « %@ » ; enregistrez pour valider", "Aggiunta bozza di eccezione per '%@'; salva per confermare", "Dodano szkic wyjątku dla „%@”; zapisz, aby zatwierdzić")
         case .brainOverrideDraftUpdatedFmt:
-            return e("已更新针对「%@」的覆盖规则草稿，待保存", "Updated override draft for '%@'; save to commit", "Dérogation mise à jour pour « %@ » ; enregistrez pour valider", "Aggiornata bozza di eccezione per '%@'; salva per confermare", "Zaktualizowano szkic wyjątku dla „%@”; zapisz, aby zatwierdzić")
+            return e("已更新「%@」，待保存", "Updated override draft for '%@'; save to commit", "Dérogation mise à jour pour « %@ » ; enregistrez pour valider", "Aggiornata bozza di eccezione per '%@'; salva per confermare", "Zaktualizowano szkic wyjątku dla „%@”; zapisz, aby zatwierdzić")
         case .brainOverrideItemLineFmt:
             return e("• 联系人: %1$@ [%2$@] ➔ %3$@ (%4$@) [版本: %5$@]", "• Contact: %1$@ [%2$@] ➔ %3$@ (%4$@) [Revision: %5$@]", "• Contact : %1$@ [%2$@] ➔ %3$@ (%4$@) [Révision : %5$@]", "• Contatto: %1$@ [%2$@] ➔ %3$@ (%4$@) [Revisione: %5$@]", "• Kontakt: %1$@ [%2$@] ➔ %3$@ (%4$@) [Wersja: %5$@]")
         case .brainOverrideLineFmt:
@@ -3017,9 +3544,9 @@ public enum L10n {
         case .brainOverrideNotFoundForUpdate:
             return e("更新失败：未找到对应的覆盖规则，请先点击「添加覆盖」", "Update failed: override not found; click 'Add override' first", "Échec : dérogation introuvable ; cliquez d'abord sur « Ajouter une dérogation »", "Aggiornamento fallito: eccezione non trovata; clicca prima su 'Aggiungi eccezione'", "Aktualizacja nieudana: nie znaleziono wyjątku; najpierw kliknij „Dodaj wyjątek”")
         case .brainOverridesBoxTitle:
-            return e("特定联系人 / 群覆盖规则", "Specific Contact / Group Overrides", "Dérogations pour contacts / groupes spécifiques", "Eccezioni contatti / gruppi specifici", "Wyjątki dla kontaktów / grup")
+            return e("单独指定", "Specific Contact / Group Overrides", "Dérogations pour contacts / groupes spécifiques", "Eccezioni contatti / gruppi specifici", "Wyjątki dla kontaktów / grup")
         case .brainPersonaFieldLabel:
-            return e("身份与业务范围：", "Persona & scope:", "Identité et périmètre :", "Identità e ambito:", "Tożsamość i zakres:")
+            return e("工作指令", "Persona & scope", "Identité et périmètre", "Identità e ambito", "Tożsamość i zakres")
         case .brainPersonaSectionLabel:
             return e("身份与业务范围：", "Identity & Business Scope:", "Identité et portée métier :", "Identità e ambito aziendale:", "Tożsamość i zakres biznesowy:")
         case .brainPhaseEchoObserved:
@@ -3083,7 +3610,7 @@ public enum L10n {
         case .brainRoleActivatedSuccessFmt:
             return e("角色「%1$@」已启用（%2$@），适用范围已核对。", "Role \"%1$@\" activated (%2$@); scope verified.", "Rôle « %1$@ » activé (%2$@) ; portée vérifiée.", "Ruolo \"%1$@\" attivato (%2$@); ambito verificato.", "Rola „%1$@” aktywowana (%2$@); zakres zweryfikowany.")
         case .brainRoleCannotDeleteBound:
-            return e("无法删除：该角色仍被会话配置引用，请先解除默认或专属角色绑定。", "Cannot delete: role is referenced in conversation settings; unbind it first.", "Suppression impossible : le rôle est référencé dans les conversations ; détachez-le d'abord.", "Impossibile eliminare: il ruolo è associato a conversazioni; scollega prima l'associazione.", "Nie można usunąć: rola jest powiązana z rozmowami; najpierw odepnij powiązanie.")
+            return e("无法删除：该智能体仍被会话配置引用，请先解除默认或专属角色绑定。", "Cannot delete: role is referenced in conversation settings; unbind it first.", "Suppression impossible : le rôle est référencé dans les conversations ; détachez-le d'abord.", "Impossibile eliminare: il ruolo è associato a conversazioni; scollega prima l'associazione.", "Nie można usunąć: rola jest powiązana z rozmowami; najpierw odepnij powiązanie.")
         case .brainRoleColTitle:
             return e("角色", "Role", "Rôle", "Ruolo", "Rola")
         case .brainRoleCopiedNotice:
@@ -3095,9 +3622,9 @@ public enum L10n {
         case .brainRoleDraftSavedPrompt:
             return e("草稿已保存。请在「适用会话」设置回复范围，再启用配置。", "Draft saved. Please configure reply scope under 'Applicable Sessions', then activate.", "Brouillon enregistré. Définissez la portée sous « Sessions concernées » avant d'activer.", "Bozza salvata. Configura l'ambito in 'Sessioni applicabili', poi attiva.", "Szkic zapisany. Skonfiguruj zakres w „Odpowiednie sesje”, a następnie włącz konfigurację.")
         case .brainRoleListTitle:
-            return e("角色列表", "Role List", "Liste des rôles", "Elenco ruoli", "Lista ról")
+            return e("切换智能体", "Role List", "Liste des rôles", "Elenco ruoli", "Lista ról")
         case .brainRoleNameFieldLabel:
-            return e("角色名称:", "Role name:", "Nom du rôle :", "Nome ruolo:", "Nazwa roli:")
+            return e("名称", "Name", "Nom", "Nome", "Nazwa")
         case .brainRoleNotEnabled:
             return e("未启用", "Not enabled", "Non activé", "Non abilitato", "Nie włączono")
         case .brainRoleStateActiveFmt:
@@ -3109,11 +3636,11 @@ public enum L10n {
         case .brainRoleStateSavedNotActive:
             return e("已保存 · 未启用", "Saved · Inactive", "Enregistré · Inactif", "Salvato · Non attivo", "Zapisano · Nieaktywne")
         case .brainRoleStateUnsavedDraft:
-            return e("未保存草稿", "Unsaved draft", "Brouillon non enregistré", "Bozza non salvata", "Niezapisany szkic")
+            return e("未保存", "Unsaved draft", "Brouillon non enregistré", "Bozza non salvata", "Niezapisany szkic")
         case .brainRoleTableTooltip:
             return e("双击角色名编辑", "Double click role name to edit", "Double-cliquez sur le rôle pour modifier", "Doppio clic sul nome per modificare", "Kliknij dwukrotnie nazwę roli, aby edytować")
         case .brainRoleUnsavedModifiedNotice:
-            return e("角色有未保存的修改 · ⌘S 保存草稿", "Role has unsaved changes · ⌘S to save draft", "Modifications non enregistrées · ⌘S pour enregistrer", "Modifiche non salvate · ⌘S per salvare", "Niezapisane zmiany w roli · ⌘S aby zapisać szkic")
+            return e("未保存", "Unsaved", "Non enregistré", "Non salvato", "Niezapisane")
         case .brainRollbackAlreadyCurrent:
             return e("选定代次已是当前代次，无需回滚", "Selected generation is already current; rollback not needed", "La génération sélectionnée est déjà la génération actuelle ; rétablissement inutile", "La generazione selezionata è già quella corrente; ripristino non necessario", "Wybrana generacja jest już bieżącą; wycofywanie nie jest potrzebne")
         case .brainRollbackBoxTitle:
@@ -3131,7 +3658,7 @@ public enum L10n {
         case .brainRollbackDialogRunConfigFmt:
             return e("\n• 运行配置: 默认角色=%1$@, 版本=%2$@, 覆盖规则=%3$@条", "\n• Active config: Default role=%1$@, Revision=%2$@, Overrides=%3$@", "\n• Config active : Rôle par défaut=%1$@, Révision=%2$@, Dérogations=%3$@", "\n• Config attiva: Ruolo predefinito=%1$@, Revisione=%2$@, Eccezioni=%3$@", "\n• Aktywna konfiguracja: Rola domyślna=%1$@, Wersja=%2$@, Wyjątki=%3$@")
         case .brainRollbackDialogTitleFmt:
-            return e("回滚客服角色配置到第 %llu 代？", "Restore persona configuration to generation %llu?", "Restaurer la configuration à la génération %llu ?", "Ripristinare la configurazione alla generazione %llu?", "Przywrócić konfigurację do generacji %llu?")
+            return e("回滚智能体配置到第 %llu 代？", "Restore persona configuration to generation %llu?", "Restaurer la configuration à la génération %llu ?", "Ripristinare la configurazione alla generazione %llu?", "Przywrócić konfigurację do generacji %llu?")
         case .brainRollbackDraftIncomplete:
             return e("此版本未保存完整草稿，仅显示已保存的内容 ([缺失])", "Incomplete draft; only saved content is shown ([Missing])", "Brouillon incomplet ; seul le contenu enregistré est affiché ([Manquant])", "Bozza incompleta; si mostra solo il contenuto salvato ([Mancante])", "Niepełny szkic; pokazano tylko zapisaną treść ([Brak])")
         case .brainRollbackDraftSavedFull:
@@ -3145,7 +3672,7 @@ public enum L10n {
         case .brainRollbackSuccessFmt:
             return e("已回退至代次 %1$@%2$@", "Rolled back to generation %1$@%2$@", "Rétablissement effectué vers la génération %1$@%2$@", "Ripristinato alla generazione %1$@%2$@", "Wycofano do generacji %1$@%2$@")
         case .brainRollbackTargetGenLabel:
-            return e("目标代次:", "Target generation:", "Génération cible :", "Generazione di destinazione:", "Docelowa generacja:")
+            return e("恢复到", "Target generation:", "Génération cible :", "Generazione di destinazione:", "Docelowa generacja:")
         case .brainRollbackVersion:
             return e("回退版本", "Restore version", "Restaurer la version", "Ripristina versione", "Przywróć wersję")
         case .brainRollbackingGenFmt:
@@ -3155,9 +3682,9 @@ public enum L10n {
         case .brainRollingBackToGenFmt:
             return e("正在执行版本回退到第 %@ 代...", "Rolling back to generation %@...", "Rétablissement vers la génération %@ en cours...", "Ripristino alla generazione %@ in corso...", "Wycofywanie do generacji %@...")
         case .brainRulesFieldHelper:
-            return e("用逗号分隔业务规则", "Separate business rules with commas", "Séparez les règles par des virgules", "Separa le regole con virgole", "Rozdziel reguły przecinkami")
+            return e("多条规则用逗号分隔", "Separate business rules with commas", "Séparez les règles par des virgules", "Separa le regole con virgole", "Rozdziel reguły przecinkami")
         case .brainRulesFieldLabel:
-            return e("业务规则:", "Business Rules:", "Règles métier :", "Regole aziendali:", "Reguły biznesowe:")
+            return e("规则", "Rules", "Règles", "Regole", "Reguły")
         case .brainRulesPlaceholder:
             return e("用逗号分隔业务规则", "Separate business rules with commas", "Séparez les règles par des virgules", "Separa le regole con virgole", "Oddziel reguły przecinkami")
         case .brainRunningAssemblePreview:
@@ -3167,11 +3694,11 @@ public enum L10n {
         case .brainSaveCurrentBeforeDefault:
             return e("请先保存当前角色，再添加默认角色。", "Please save current role before adding default role.", "Veuillez enregistrer le rôle actuel avant d'ajouter le rôle par défaut.", "Salva il ruolo corrente prima di aggiungere il ruolo predefinito.", "Zapisz bieżącą rolę przed dodaniem roli domyślnej.")
         case .brainSaveCurrentBeforeNew:
-            return e("请先保存当前角色，再新建角色。", "Please save current role before creating a new role.", "Veuillez enregistrer le rôle actuel avant d'en créer un nouveau.", "Salva il ruolo corrente prima di crearne uno nuovo.", "Zapisz bieżącą rolę przed utworzeniem nowej roli.")
+            return e("请先保存当前修改", "Please save current role before creating a new role.", "Veuillez enregistrer le rôle actuel avant d'en créer un nouveau.", "Salva il ruolo corrente prima di crearne uno nuovo.", "Zapisz bieżącą rolę przed utworzeniem nowej roli.")
         case .brainSaveDraft:
             return e("保存草稿", "Save draft", "Enregistrer le brouillon", "Salva bozza", "Zapisz szkic")
         case .brainSaveDraftBeforeSetDefault:
-            return e("请先保存角色草稿，再设为默认角色。", "Save role draft before setting as default role.", "Enregistrez le brouillon avant de le définir par défaut.", "Salva la bozza del ruolo prima di impostarlo come predefinito.", "Zapisz szkic roli przed ustawieniem jej jako domyślnej.")
+            return e("请先保存，再设为默认", "Save role draft before setting as default role.", "Enregistrez le brouillon avant de le définir par défaut.", "Salva la bozza del ruolo prima di impostarlo come predefinito.", "Zapisz szkic roli przed ustawieniem jej jako domyślnej.")
         case .brainSaveKnowledgeFailed:
             return e("保存知识失败", "Failed to save knowledge", "Échec de l'enregistrement des connaissances", "Salvataggio conoscenza fallito", "Zapisywanie wiedzy nieudane")
         case .brainSaveKnowledgeFailedFmt:
@@ -3179,7 +3706,7 @@ public enum L10n {
         case .brainSaveKnowledgeInvalidResp:
             return e("保存知识返回无效响应", "Invalid response when saving knowledge", "Réponse invalide lors de l'enregistrement des connaissances", "Risposta non valida durante il salvataggio della conoscenza", "Nieprawidłowa odpowiedź podczas zapisywania wiedzy")
         case .brainSavingBindingsDraft:
-            return e("正在保存绑定草稿至核心...", "Saving bindings draft to core...", "Enregistrement du brouillon de liaisons dans le noyau...", "Salvataggio bozza associazioni nel core...", "Zapisywanie szkicu powiązań w rdzeniu...")
+            return e("正在保存…", "Saving bindings draft to core...", "Enregistrement du brouillon de liaisons dans le noyau...", "Salvataggio bozza associazioni nel core...", "Zapisywanie szkicu powiązań w rdzeniu...")
         case .brainSavingDraft:
             return e("正在保存草稿...", "Saving draft…", "Enregistrement du brouillon…", "Salvataggio bozza in corso…", "Zapisywanie szkicu…")
         case .brainSavingKnowledge:
@@ -3215,7 +3742,7 @@ public enum L10n {
         case .brainSystemConstraintsTitle:
             return e("系统能力约束 (只读)", "System capability constraints (read-only)", "Contraintes système (lecture seule)", "Vincoli di sistema (sola lettura)", "Ograniczenia systemowe (tylko odczyt)")
         case .brainTableHistoryBoxTitle:
-            return e("版本与代次历史", "Revisions and Generations History", "Historique des révisions et générations", "Cronologia revisioni e generazioni", "Historia wersji i generacji")
+            return e("版本记录", "Revisions and Generations History", "Historique des révisions et générations", "Cronologia revisioni e generazioni", "Historia wersji i generacji")
         case .brainTargetGenAlreadyCurrent:
             return e("选定代次已是当前代次，无需回滚", "Selected generation is already current; no rollback needed", "La génération sélectionnée est déjà active ; aucun retour requis", "La generazione selezionata è già corrente; nessun ripristino necessario", "Wybrana generacja jest już bieżąca; przywracanie niepotrzebne")
         case .brainTargetGenLabel:
@@ -3237,11 +3764,11 @@ public enum L10n {
         case .brainTemplateUnsupportedLabel:
             return e("格式不支持 (unsupported_type):", "Unsupported type (unsupported_type):", "Type non pris en charge (unsupported_type) :", "Tipo non supportato (unsupported_type):", "Nieobsługiwany typ (unsupported_type):")
         case .brainTemplatesIntro:
-            return e("通用话术模板 (留空表示无自定义文案，进入待处理或人工接管):", "General reply templates (leave blank to use defaults or human takeover):", "Modèles de réponse généraux (laisser vide pour les défauts ou relais humain) :", "Modelli di risposta generali (lascia vuoto per impostazioni predefinite o operatore umano):", "Ogólne szablony odpowiedzi (pozostaw puste dla domyślnych lub przejęcia przez człowieka):")
+            return e("留空时转为待处理或由人工接管。", "General reply templates (leave blank to use defaults or human takeover):", "Modèles de réponse généraux (laisser vide pour les défauts ou relais humain) :", "Modelli di risposta generali (lascia vuoto per impostazioni predefinite o operatore umano):", "Ogólne szablony odpowiedzi (pozostaw puste dla domyślnych lub przejęcia przez człowieka):")
         case .brainTemplatesSectionDesc:
             return e("通用话术模板 (留空表示无自定义文案，进入待处理或人工接管):", "Fallback reply templates (leave blank to fall back to pending/handoff):", "Modèles de réponse de secours (laisser vide pour passer en attente/transfert) :", "Modelli di risposta di ripiego (lascia vuoto per passare in attesa/operatore):", "Szablony odpowiedzi awaryjnych (zostaw puste, aby przekazać do obsługi):")
         case .brainToneFieldLabel:
-            return e("语气风格:", "Tone & Style:", "Ton et style :", "Tono e stile:", "Ton i styl:")
+            return e("语气", "Tone", "Ton", "Tono", "Ton")
         case .brainTryItBudgetFmt:
             return e("字节预算: 原始=%1$@, 纳入=%2$@, 是否截断=%3$@\n", "Byte budget: Original=%1$@, Included=%2$@, Truncated=%3$@\n", "Budget d'octets : Original=%1$@, Inclus=%2$@, Tronqué=%3$@\n", "Budget byte: Originale=%1$@, Incluso=%2$@, Troncato=%3$@\n", "Budżet bajtów: Oryginał=%1$@, Dołączono=%2$@, Obcięto=%3$@\n")
         case .brainTryItConstraintsFmt:
@@ -3263,7 +3790,7 @@ public enum L10n {
         case .brainTurnNotFound:
             return e("轮次不存在", "Turn not found", "Tour introuvable", "Turno non trovato", "Tura nie istnieje")
         case .brainUnsavedBeforeActivatePrompt:
-            return e("尚有未保存的修改，请先保存角色草稿及会话绑定，再启用。", "Unsaved changes exist. Please save role draft and bindings before activating.", "Modifications non enregistrées. Enregistrez le rôle et les liaisons avant d'activer.", "Ci sono modifiche non salvate. Salva la bozza del ruolo e le associazioni prima di attivare.", "Istnieją niezapisane zmiany. Zapisz szkic roli i powiązania przed aktywacją.")
+            return e("尚有未保存的修改，请先保存再发布。", "Unsaved changes exist. Please save role draft and bindings before activating.", "Modifications non enregistrées. Enregistrez le rôle et les liaisons avant d'activer.", "Ci sono modifiche non salvate. Salva la bozza del ruolo e le associazioni prima di attivare.", "Istnieją niezapisane zmiany. Zapisz szkic roli i powiązania przed aktywacją.")
         case .brainUnsavedChangesBlockActivation:
             return e("尚有未保存的修改，请先保存角色草稿及会话绑定，再启用。", "Unsaved changes exist; save role draft and conversation bindings before activating.", "Modifications non enregistrées ; enregistrez le brouillon et les liaisons avant d'activer.", "Ci sono modifiche non salvate; salva la bozza e le associazioni prima di attivare.", "Istnieją niezapisane zmiany; zapisz szkic roli i przypisania przed aktywacją.")
         case .brainUnsavedChangesNotice:
@@ -3327,37 +3854,51 @@ public enum L10n {
         case .contactsColMsgs:
             return e("消息数", "Messages", "Messages", "Messaggi", "Wiadomości")
         case .contactsColName:
-            return e("名字 / 备注", "Name / Remark", "Nom / Remarque", "Nome / Nota", "Nazwa / Uwaga")
+            return e("联系人", "Name / Remark", "Nom / Remarque", "Nome / Nota", "Nazwa / Uwaga")
         case .contactsColWechat:
             return e("微信号", "WeChat ID", "ID WeChat", "ID WeChat", "ID WeChat")
         case .contactsDetailAddedOn:
-            return e("添加时间:", "Added on:", "Ajouté le :", "Data aggiunta:", "Data dodania:")
+            return e("添加时间", "Added on:", "Ajouté le :", "Data aggiunta:", "Data dodania:")
         case .contactsDetailBoxTitle:
             return e("联系人详情", "Contact details", "Détails du contact", "Dettagli contatto", "Szczegóły kontaktu")
         case .contactsDetailEnterprise:
-            return e("企业/实名:", "Company / Real name:", "Entreprise / Nom réel :", "Azienda / Nome reale:", "Firma / Imię i nazwisko:")
+            return e("企业/实名", "Company / Real name:", "Entreprise / Nom réel :", "Azienda / Nome reale:", "Firma / Imię i nazwisko:")
         case .contactsDetailHandling:
-            return e("处理方式:", "Handling:", "Traitement :", "Gestione:", "Obsługa:")
+            return e("处理方式", "Handling:", "Traitement :", "Gestione:", "Obsługa:")
         case .contactsDetailRegion:
-            return e("地区:", "Region:", "Région :", "Regione:", "Region:")
+            return e("地区", "Region:", "Région :", "Regione:", "Region:")
         case .contactsDetailRemark:
-            return e("备注名:", "Remark:", "Remarque :", "Nota:", "Uwaga:")
+            return e("备注名", "Remark:", "Remarque :", "Nota:", "Uwaga:")
         case .contactsDetailSource:
-            return e("来源:", "Source:", "Source :", "Origine:", "Źródło:")
+            return e("来源", "Source:", "Source :", "Origine:", "Źródło:")
         case .contactsDetailTags:
-            return e("标签:", "Tags:", "Étiquettes :", "Tag:", "Tagi:")
+            return e("标签", "Tags:", "Étiquettes :", "Tag:", "Tagi:")
         case .contactsDetailWechat:
-            return e("微信号:", "WeChat ID:", "ID WeChat :", "ID WeChat:", "ID WeChat:")
+            return e("微信号", "WeChat ID:", "ID WeChat :", "ID WeChat:", "ID WeChat:")
         case .contactsErrorOfficialNoAutoReply:
             return e("公众号、服务号不可加入自动回复", "Official accounts cannot be added to auto-reply", "Les comptes officiels ne peuvent pas être ajoutés à la réponse automatique", "Gli account ufficiali non possono essere aggiunti alla risposta automatica", "Oficjalne konta nie mogą zostać dodane do auto-odpowiedzi")
         case .contactsHandlingIgnored:
             return e("已忽略", "Ignored", "Ignoré", "Ignorato", "Ignorowany")
         case .contactsHandlingNeverReply:
             return e("永不回复", "Never reply", "Ne jamais répondre", "Non rispondere mai", "Nigdy nie odpowiadaj")
+        case .groupMemberName:
+            return e("群内昵称", "Group nickname", "Pseudo du groupe", "Nome nel gruppo", "Pseudonim w grupie")
+        case .groupMemberSet:
+            return e("设置群内昵称", "Set group nickname", "Définir mon pseudo", "Imposta nome nel gruppo", "Ustaw pseudonim")
+        case .groupMemberMissing:
+            return e("待设置群内昵称", "Nickname required", "Pseudo requis", "Nome richiesto", "Wymagany pseudonim")
+        case .groupMentionOnly:
+            return e("@ 我时回复", "Mentions only", "Mentions uniquement", "Solo menzioni", "Tylko wzmianki")
+        case .groupMemberTitle:
+            return e("我在本群的昵称", "My nickname in this group", "Mon pseudo dans ce groupe", "Il mio nome in questo gruppo", "Mój pseudonim w tej grupie")
+        case .groupMentionHint:
+            return e("仅当新消息正文 @ 这个昵称时回复。", "Reply only when a new message mentions this nickname with @.", "Répondre uniquement aux nouveaux messages qui mentionnent ce pseudo avec @.", "Rispondi solo ai nuovi messaggi che menzionano questo nome con @.", "Odpowiadaj tylko na nowe wiadomości ze wzmianką @ i tym pseudonimem.")
+        case .groupMemberInvalid:
+            return e("请输入群内昵称，无需加 @", "Enter your group nickname without @", "Saisissez votre pseudo sans @", "Inserisci il nome senza @", "Wpisz pseudonim bez @")
         case .contactsHandlingRecordOnly:
             return e("仅记录", "Record only", "Enregistrement seul", "Solo registrazione", "Tylko zapis")
         case .contactsInitSync:
-            return e("初始化通讯录", "Initialize address book", "Initialiser le carnet", "Inizializza rubrica", "Zainicjuj kontakty")
+            return e("初始化", "Initialize", "Initialiser", "Inizializza", "Zainicjuj")
         case .contactsInitSyncDialogConfirm:
             return e("开始初始化", "Start initialization", "Démarrer l'initialisation", "Inizia inizializzazione", "Rozpocznij inicjalizację")
         case .contactsInitSyncDialogMsg:
@@ -3369,13 +3910,13 @@ public enum L10n {
         case .contactsOffline:
             return e("控制命令不可用 (离线状态)", "Control command unavailable (offline)", "Commande de contrôle indisponible (hors ligne)", "Comando di controllo non disponibile (offline)", "Polecenie sterujące niedostępne (tryb offline)")
         case .contactsQuickSync:
-            return e("立即同步", "Sync now", "Synchroniser maintenant", "Sincronizza ora", "Synchronizuj teraz")
+            return e("同步", "Sync", "Synchroniser", "Sincronizza", "Synchronizuj")
         case .contactsReviewNoticeTitle:
             return e("待确认项", "Pending review", "À vérifier", "In attesa di verifica", "Do weryfikacji")
         case .contactsReviewPrompt:
-            return e("存在 %1$d 条重名待确认联系人（如：%2$@），请核对身份！", "Found %1$d duplicate contacts to review (e.g. %2$@); please verify identity!", "%1$d doublons de contacts à vérifier (ex. %2$@) ; vérifiez leur identité !", "Trovati %1$d contatti con lo stesso nome da verificare (es. %2$@); controlla l'identità!", "Znaleziono %1$d zduplikowanych kontaktów do weryfikacji (np. %2$@); sprawdź tożsamość!")
+            return e("有 %1$d 条重名联系人待确认，请核对身份。", "%1$d duplicate contacts need review. Please verify their identities.", "%1$d doublons de contacts à vérifier. Vérifiez leur identité.", "%1$d contatti duplicati da verificare. Controlla la loro identità.", "%1$d zduplikowanych kontaktów do weryfikacji. Sprawdź ich tożsamość.")
         case .contactsSyncCompleted:
-            return e("上次同步已完成", "Last sync completed", "Dernière synchronisation terminée", "Ultima sincronizzazione completata", "Ostatnia synchronizacja zakończona")
+            return e("已同步", "Last sync completed", "Dernière synchronisation terminée", "Ultima sincronizzazione completata", "Ostatnia synchronizacja zakończona")
         case .contactsSyncIncomplete:
             return e("同步未完整", "Sync incomplete", "Synchronisation incomplète", "Sincronizzazione incompleta", "Synchronizacja niekompletna")
         case .contactsSyncLoading:
@@ -3401,17 +3942,17 @@ public enum L10n {
         case .logsLevelAll:
             return e("全部", "All", "Tout", "Tutti", "Wszystko")
         case .logsLevelErrorOnly:
-            return e("只看错误", "Errors only", "Erreurs uniquement", "Solo errori", "Tylko błędy")
+            return e("错误", "Errors only", "Erreurs uniquement", "Solo errori", "Tylko błędy")
         case .logsLevelLabel:
             return e("级别:", "Level:", "Niveau :", "Livello:", "Poziom:")
         case .logsLevelWarnAndAbove:
             return e("警告及以上", "Warnings and above", "Avertissements et plus", "Avvisi e superiori", "Ostrzeżenia i wyższe")
         case .logsSearchPlaceholder:
-            return e("搜索日志...", "Search logs…", "Rechercher dans les journaux…", "Cerca nei registri…", "Szukaj w dziennikach…")
+            return e("搜索日志", "Search logs…", "Rechercher dans les journaux…", "Cerca nei registri…", "Szukaj w dziennikach…")
         case .logsSourceLabel:
             return e("来源:", "Source:", "Source :", "Origine:", "Źródło:")
         case .mcpBoxConfigExample:
-            return e("客户端接入配置示例", "Client configuration examples", "Exemples de configuration client", "Esempi di configurazione client", "Przykłady konfiguracji klienta")
+            return e("接入示例", "Client configuration examples", "Exemples de configuration client", "Esempi di configurazione client", "Przykłady konfiguracji klienta")
         case .mcpControlOffline:
             return e("控制命令不可用 (离线状态)", "Control command unavailable (offline)", "Commande de contrôle indisponible (hors ligne)", "Comando di controllo non disponibile (offline)", "Polecenie sterujące niedostępne (tryb offline)")
         case .mcpCopiedOpenApiConfig:
@@ -3421,9 +3962,9 @@ public enum L10n {
         case .mcpCopiedSshPlaceholder:
             return e("已复制运维 SSH 命令（未检测到非回环 IPv4，已使用 <本机地址> 占位，请自行替换）", "Ops SSH command copied (no non-loopback IPv4 detected; replaced with <local-address>)", "Commande SSH copiée (aucun IPv4 hors boucle détecté ; <adresse-locale> utilisée)", "Comando SSH copiato (nessun IPv4 non di loopback trovato; usato segnaposto)", "Skopiowano polecenie SSH (nie wykryto zewnętrznego IPv4; użyto adresu lokalnego)")
         case .mcpCopyOpenApiBtn:
-            return e("复制对外接口配置", "Copy API configuration", "Copier la configuration de l'API", "Copia configurazione API", "Kopiuj konfigurację API")
+            return e("复制接口配置", "Copy API configuration", "Copier la configuration de l'API", "Copia configurazione API", "Kopiuj konfigurację API")
         case .mcpCopyOpsSshBtn:
-            return e("复制运维 SSH 配置", "Copy ops SSH configuration", "Copier la configuration SSH d'exploitation", "Copia configurazione SSH operativa", "Kopiuj konfigurację SSH operacyjną")
+            return e("复制 SSH 配置", "Copy ops SSH configuration", "Copier la configuration SSH d'exploitation", "Copia configurazione SSH operativa", "Kopiuj konfigurację SSH operacyjną")
         case .mcpEndpointChatHistory:
             return e("聊天历史查询", "Chat history query", "Requête d'historique de clavardage", "Query cronologia chat", "Zapytanie o historię czatu")
         case .mcpEndpointExternalService:
@@ -3441,13 +3982,13 @@ public enum L10n {
         case .mcpFieldQueueMinutes:
             return e("最长排队 (queue_minutes):", "Maximum queue (queue_minutes):", "File d'attente max (queue_minutes) :", "Coda massima (queue_minutes):", "Maksymalna kolejka (queue_minutes):")
         case .mcpFieldQueueMinutesHelper:
-            return e("1–1440 分钟 (默认 30)", "1–1440 minutes (default 30)", "1–1440 minutes (défaut 30)", "1–1440 minuti (predefinito 30)", "1–1440 minut (domyślnie 30)")
+            return e("1–1440 分钟", "1–1440 minutes (default 30)", "1–1440 minutes (défaut 30)", "1–1440 minuti (predefinito 30)", "1–1440 minut (domyślnie 30)")
         case .mcpFieldTimeoutAction:
             return e("超时后动作 (timeout_action):", "Timeout action (timeout_action):", "Action à expiration (timeout_action) :", "Azione al timeout (timeout_action):", "Działanie po przekroczeniu czasu (timeout_action):")
         case .mcpFieldTimeoutActionHelper:
             return e("skip=跳过, handoff=转人工, builtin=改用内置", "skip=skip, handoff=hand off, builtin=fallback to built-in", "skip=ignorer, handoff=transférer, builtin=passer à l'intégré", "skip=salta, handoff=passa a operatore, builtin=passa a integrato", "skip=pomiń, handoff=przekaż, builtin=przełącz na wbudowany")
         case .mcpFieldTimeoutHelper:
-            return e("1–3600 秒 (默认 120)", "1–3600 seconds (default 120)", "1–3600 secondes (défaut 120)", "1–3600 secondi (predefinito 120)", "1–3600 sekund (domyślnie 120)")
+            return e("1–3600 秒", "1–3600 seconds (default 120)", "1–3600 secondes (défaut 120)", "1–3600 secondi (predefinito 120)", "1–3600 sekund (domyślnie 120)")
         case .mcpFieldTimeoutSeconds:
             return e("等待回复 (timeout_seconds):", "Response timeout (timeout_seconds):", "Délai de réponse (timeout_seconds) :", "Timeout risposta (timeout_seconds):", "Limit czasu odpowiedzi (timeout_seconds):")
         case .mcpGroupDesktop:
@@ -3485,11 +4026,11 @@ public enum L10n {
         case .mcpSaveFailed:
             return e("保存失败: %@", "Save failed: %@", "Échec de l'enregistrement : %@", "Salvataggio non riuscito: %@", "Zapis nieudany: %@")
         case .mcpSectionEndpoints:
-            return e("连接信息与入口", "Connection endpoints", "Points de connexion", "Punti di connessione", "Punkty połączeń")
+            return e("连接信息", "Connection endpoints", "Points de connexion", "Punti di connessione", "Punkty połączeń")
         case .mcpSectionOpenApi:
             return e("对外接口", "External API", "API externe", "API esterna", "Zewnętrzne API")
         case .mcpSectionTools:
-            return e("可用 MCP 工具", "Available MCP tools", "Outils MCP disponibles", "Strumenti MCP disponibili", "Dostępne narzędzia MCP")
+            return e("可用工具", "Available MCP tools", "Outils MCP disponibles", "Strumenti MCP disponibili", "Dostępne narzędzia MCP")
         case .mcpStatusClosed:
             return e("已关闭", "Closed", "Fermé", "Chiuso", "Zamknięte")
         case .mcpStatusNotStarted:
@@ -3545,7 +4086,7 @@ public enum L10n {
         case .updateCandidateNotCheckedYet:
             return e("尚未检查更新", "Update not checked yet", "Mise à jour non vérifiée", "Aggiornamento non ancora verificato", "Aktualizacja jeszcze niesprawdzona")
         case .updateCandidateSourceUnconfigured:
-            return e("更新源尚未配置", "Update source not configured", "Source de mise à jour non configurée", "Sorgente di aggiornamento non configurata", "Źródło aktualizacji nieskonfigurowane")
+            return e("未配置更新源", "Update source not configured", "Source de mise à jour non configurée", "Sorgente di aggiornamento non configurata", "Źródło aktualizacji nieskonfigurowane")
         case .updateCannotInstallOnHost:
             return e("该版本无法安装在当前目标专用机上。", "This version cannot be installed on the current target host.", "Cette version ne peut pas être installée sur la machine hôte cible.", "Questa versione non può essere installata sulla macchina di destinazione.", "Tej wersji nie można zainstalować na bieżącej maszynie docelowej.")
         case .updateCannotRollbackFmt:
@@ -3593,7 +4134,7 @@ public enum L10n {
         case .updateHighWatermarkNotice:
             return e("%llu (防降级高水位，非安装版本)", "%llu (downgrade-guard watermark, not installed version)", "%llu (niveau anti-dégradation, pas la version installée)", "%llu (livello anti-degradazione, non la versione installata)", "%llu (zabezpieczenie przed obniżeniem wersji, nie wersja zainstalowana)")
         case .updateIntroDesc:
-            return e("管理微信客服助手整套原生组件与核心服务更新，支持更新检查、候选验证、受控维护以及回滚至上一稳定版本。", "Manage updates for WeChat Support Assistant, including checks, candidate verification, maintenance and rollback.", "Gérez les mises à jour de l'Assistant WeChat : vérification, validation, maintenance et retour arrière.", "Gestisci gli aggiornamenti di WeChat Support Assistant: verifiche, convalide, manutenzione e ripristino.", "Zarządzaj aktualizacjami Asystenta WeChat: sprawdzanie, walidacja, konserwacja i przywracanie.")
+            return e("管理Wbot整套原生组件与核心服务更新，支持更新检查、候选验证、受控维护以及回滚至上一稳定版本。", "Manage updates for Wbot, including checks, candidate verification, maintenance and rollback.", "Gérez les mises à jour de l'Assistant WeChat : vérification, validation, maintenance et retour arrière.", "Gestisci gli aggiornamenti di Wbot: verifiche, convalide, manutenzione e ripristino.", "Zarządzaj aktualizacjami Asystenta WeChat: sprawdzanie, walidacja, konserwacja i przywracanie.")
         case .updateKeepOldRecord:
             return e("保持旧版本记录", "Keep previous version record", "Conserver l'enregistrement de version précédente", "Mantieni record versione precedente", "Zachowaj rekord poprzedniej wersji")
         case .updateKeychainLocked:
@@ -3641,7 +4182,7 @@ public enum L10n {
         case .updateOldDataSourceUntrusted:
             return e("未提供状态/来源 (旧数据源，不可信)", "Status/source omitted (legacy source, untrusted)", "État/source non fournis (ancienne source, non fiable)", "Stato/origine omessi (vecchia sorgente, non affidabile)", "Brak stanu/źródła (stare źródło, niezaufane)")
         case .updatePermissionsNotice:
-            return e("提示：专用机应用更新后将由本地自签名钥匙串重签名，若系统权限重置需在「设置」中重新授权。", "Note: Host apps are re-signed via local keychain; re-grant permissions in Settings if reset.", "Remarque : Réapplication de la signature locale ; réautorisez dans Réglages si réinitialisé.", "Nota: L'app viene rifirmata localmente; reimposta le autorizzazioni in Impostazioni se necessario.", "Uwaga: Aplikacja zostanie podpisana lokalnie; nadaj ponownie uprawnienia w Ustawieniach, jeśli zresetowano.")
+            return e("更新后会在本机重新签名。若权限重置，请在「设置」重新授权。", "Note: Host apps are re-signed via local keychain; re-grant permissions in Settings if reset.", "Remarque : Réapplication de la signature locale ; réautorisez dans Réglages si réinitialisé.", "Nota: L'app viene rifirmata localmente; reimposta le autorizzazioni in Impostazioni se necessario.", "Uwaga: Aplikacja zostanie podpisana lokalnie; nadaj ponownie uprawnienia w Ustawieniach, jeśli zresetowano.")
         case .updatePipelineSteps:
             return e("检查 → 下载 → 验证 → 本机签名 → 等待排空 → 备份 → 安装 → 自检", "Check → Download → Verify → Local Sign → Drain → Backup → Install → Health", "Vérifier → Télécharger → Valider → Signer → Purger → Sauvegarder → Installer → Santé", "Verifica → Download → Convalida → Firma locale → Svuota → Backup → Installa → Salute", "Sprawdź → Pobierz → Weryfikuj → Podpis lokalny → Opróżnij → Kopia → Instaluj → Stan")
         case .updatePublisherApplied:
@@ -3732,6 +4273,12 @@ public enum L10n {
             return e("执行回滚操作超时", "Rollback operation timed out", "Délai d'attente du retour arrière dépassé", "Operazione di ripristino scaduta", "Przekroczono limit czasu przywracania")
         case .updateRollbackingFmt:
             return e("正在换回上一个已安装的版本 (%@)...", "Restoring previous version (%@)…", "Restauration de la version précédente (%@)…", "Ripristino versione precedente (%@)…", "Przywracanie poprzedniej wersji (%@)…")
+        case .updateReadRetry:
+            return e("暂时无法读取更新信息，请稍后重试。", "Could not read update information. Try again later.", "Informations indisponibles. Réessayez plus tard.", "Dati non disponibili. Riprova più tardi.", "Nie można odczytać informacji. Spróbuj ponownie później.")
+        case .updatePackageVersion:
+            return e("发布包版本", "Release package", "Version du paquet", "Versione del pacchetto", "Wersja pakietu")
+        case .updateNoStableRelease:
+            return e("发布目录中暂无正式更新", "No stable update in the release folder", "Aucune mise à jour stable dans le dossier", "Nessun aggiornamento stabile nella cartella", "Brak stabilnej aktualizacji w folderze")
         case .updateSectionCandidate:
             return e("候选版本与发布说明", "Candidate release & notes", "Version candidate et notes", "Versione candidata e note", "Wersja kandydująca i uwagi")
         case .updateSectionCurrentEnv:
@@ -3785,19 +4332,683 @@ public enum L10n {
         case .updateUntrustedStatusSourceFmt:
             return e("%1$@ / %2$@ (不可信)", "%1$@ / %2$@ (untrusted)", "%1$@ / %2$@ (non fiable)", "%1$@ / %2$@ (non affidabile)", "%1$@ / %2$@ (niezaufane)")
         case .brainNoOverridesEmptyState:
-            return e("暂无特定联系人覆盖，所有联系人使用默认角色", "No specific contact overrides; all contacts use the default role", "Aucune dérogation spécifique ; tous les contacts utilisent le rôle par défaut", "Nessuna eccezione specifica; tutti i contatti usano il ruolo predefinito", "Brak określonych wyjątków; wszyscy kontakty używają roli domyślnej")
+            return e("所有联系人均使用默认角色", "No specific contact overrides; all contacts use the default role", "Aucune dérogation spécifique ; tous les contacts utilisent le rôle par défaut", "Nessuna eccezione specifica; tutti i contatti usano il ruolo predefinito", "Brak określonych wyjątków; wszyscy kontakty używają roli domyślnej")
         case .brainSelectDefaultRolePlaceholder:
-            return e("请选择默认角色", "Please select a default role", "Veuillez sélectionner un rôle par défaut", "Seleziona un ruolo predefinito", "Wybierz rolę domyślną")
+            return e("未设置", "Please select a default role", "Veuillez sélectionner un rôle par défaut", "Seleziona un ruolo predefinito", "Wybierz rolę domyślną")
         case .brainDefaultRoleUnsetNotice:
-            return e("未设置默认角色时，未配置特定覆盖的联系人将不会自动回复", "When no default role is set, contacts without specific overrides will not receive auto-replies", "Si aucun rôle par défaut n'est défini, les contacts sans dérogation ne recevront pas de réponse automatique", "Quando non è impostato alcun ruolo predefinito, i contatti senza eccezioni non riceveranno risposte automatiche", "Gdy nie ustawiono roli domyślnej, kontakty bez określonych wyjątków nie otrzymają automatycznych odpowiedzi")
+            return e("未指定智能体的会话将不回复", "When no default role is set, contacts without specific overrides will not receive auto-replies", "Si aucun rôle par défaut n'est défini, les contacts sans dérogation ne recevront pas de réponse automatique", "Quando non è impostato alcun ruolo predefinito, i contatti senza eccezioni non riceveranno risposte automatiche", "Gdy nie ustawiono roli domyślnej, kontakty bez określonych wyjątków nie otrzymają automatycznych odpowiedzi")
         case .brainStatusNotActive:
             return e("未启用", "Inactive", "Inactif", "Inattivo", "Nieaktywny")
         case .brainStatusActive:
-            return e("已启用", "Active", "Actif", "Attivo", "Aktywny")
+            return e("已发布", "Active", "Actif", "Attivo", "Aktywny")
         case .brainVersionDraftHumanFmt:
             return e("第 %@ 版草稿", "Draft v%@", "Brouillon v%@", "Bozza v%@", "Szkic v%@")
         case .brainVersionActiveHumanFmt:
             return e("第 %@ 版", "v%@", "v%@", "v%@", "v%@")
+        case .learningTab:
+            return e("学习", "Learning", "Learning", "Learning", "Learning")
+        case .learningTitle:
+            return e("销售学习", "Sales learning", "Sales learning", "Sales learning", "Sales learning")
+        case .learningRefresh:
+            return e("刷新", "Refresh", "Refresh", "Refresh", "Refresh")
+        case .learningLoading:
+            return e("正在加载学习状态…", "Loading learning status…", "Loading learning status…", "Loading learning status…", "Loading learning status…")
+        case .learningRetry:
+            return e("重试", "Retry", "Retry", "Retry", "Retry")
+        case .learningDefaultOperator:
+            return e("本人", "Me", "Me", "Me", "Me")
+        case .learningAnalyze:
+            return e("分析样本", "Analyze samples", "Analyze samples", "Analyze samples", "Analyze samples")
+        case .learningOverviewOperator:
+            return e("当前操作者", "Current operator", "Current operator", "Current operator", "Current operator")
+        case .learningOverviewConfirmed:
+            return e("操作者确认", "Operator confirmed", "Operator confirmed", "Operator confirmed", "Operator confirmed")
+        case .learningOverviewSwitch:
+            return e("学习开关", "Learning switch", "Learning switch", "Learning switch", "Learning switch")
+        case .learningOverviewStyle:
+            return e("风格注入", "Style injection", "Style injection", "Style injection", "Style injection")
+        case .learningOverviewVersion:
+            return e("当前画像版本", "Current profile version", "Current profile version", "Current profile version", "Current profile version")
+        case .learningOverviewPending:
+            return e("待确认候选", "Pending candidates", "Pending candidates", "Pending candidates", "Pending candidates")
+        case .learningOverviewLearned:
+            return e("已学会", "Learned", "Learned", "Learned", "Learned")
+        case .learningOverviewSamples:
+            return e("样本（总数/已确认）", "Samples (total/approved)", "Samples (total/approved)", "Samples (total/approved)", "Samples (total/approved)")
+        case .learningConfirmedYes:
+            return e("已确认", "Confirmed", "Confirmed", "Confirmed", "Confirmed")
+        case .learningConfirmedNo:
+            return e("未确认", "Not confirmed", "Not confirmed", "Not confirmed", "Not confirmed")
+        case .learningSwitchPaused:
+            return e("已暂停", "Paused", "Paused", "Paused", "Paused")
+        case .learningSwitchOn:
+            return e("观察中", "Observing", "Observing", "Observing", "Observing")
+        case .learningSwitchOff:
+            return e("未启用", "Disabled", "Disabled", "Disabled", "Disabled")
+        case .learningStyleOn:
+            return e("已启用", "Enabled", "Enabled", "Enabled", "Enabled")
+        case .learningStyleOff:
+            return e("已停用", "Disabled", "Disabled", "Disabled", "Disabled")
+        case .learningNoVersion:
+            return e("暂无", "None", "None", "None", "None")
+        case .learningContextFmt:
+            return e("智能体：%@ · 账号：%@ · 最近更新：%@", "Agent: %@ · Account: %@ · Updated: %@", "Agent: %@ · Account: %@ · Updated: %@", "Agent: %@ · Account: %@ · Updated: %@", "Agent: %@ · Account: %@ · Updated: %@")
+        case .learningSetupTitle:
+            return e("首次设置与学习范围", "Setup and learning scope", "Setup and learning scope", "Setup and learning scope", "Setup and learning scope")
+        case .learningOperatorLabel:
+            return e("操作者", "Operator", "Operator", "Operator", "Operator")
+        case .learningOperatorConfirm:
+            return e("确认由我使用", "Use as me", "Use as me", "Use as me", "Use as me")
+        case .learningOperatorHint:
+            return e("多人共用账号时请填写当班销售；无法确认身份时只使用手动示范。", "Shared accounts: enter the on-duty salesperson. If identity is unclear, only manual demos are used.", "Shared accounts: enter the on-duty salesperson. If identity is unclear, only manual demos are used.", "Shared accounts: enter the on-duty salesperson. If identity is unclear, only manual demos are used.", "Shared accounts: enter the on-duty salesperson. If identity is unclear, only manual demos are used.")
+        case .learningOperatorStateFmt:
+            return e("当前操作者：%@（%@）", "Current operator: %@ (%@)", "Current operator: %@ (%@)", "Current operator: %@ (%@)", "Current operator: %@ (%@)")
+        case .learningScopeTitle:
+            return e("学习范围", "Learning scope", "Learning scope", "Learning scope", "Learning scope")
+        case .learningScopeDesc:
+            return e("未勾选的联系人不参与观察，导入与示范不受影响。", "Unchecked contacts are not observed; imports and demos are unaffected.", "Unchecked contacts are not observed; imports and demos are unaffected.", "Unchecked contacts are not observed; imports and demos are unaffected.", "Unchecked contacts are not observed; imports and demos are unaffected.")
+        case .learningScopeSave:
+            return e("保存范围", "Save scope", "Save scope", "Save scope", "Save scope")
+        case .learningScopeSelectedFmt:
+            return e("已选 %d 个联系人", "%d contacts selected", "%d contacts selected", "%d contacts selected", "%d contacts selected")
+        case .learningScopeEmpty:
+            return e("暂无允许名单联系人；请先在「适用范围」中配置允许名单。", "No allowlist contacts yet. Configure the allowlist under Conversations first.", "No allowlist contacts yet. Configure the allowlist under Conversations first.", "No allowlist contacts yet. Configure the allowlist under Conversations first.", "No allowlist contacts yet. Configure the allowlist under Conversations first.")
+        case .learningScopeUnavailable:
+            return e("允许名单暂不可用，请稍后刷新再选择学习范围。", "Allowlist unavailable. Refresh later to choose the learning scope.", "Allowlist unavailable. Refresh later to choose the learning scope.", "Allowlist unavailable. Refresh later to choose the learning scope.", "Allowlist unavailable. Refresh later to choose the learning scope.")
+        case .learningPause:
+            return e("暂停学习", "Pause learning", "Pause learning", "Pause learning", "Pause learning")
+        case .learningResume:
+            return e("继续学习", "Resume learning", "Resume learning", "Resume learning", "Resume learning")
+        case .learningEnable:
+            return e("启用学习", "Enable learning", "Enable learning", "Enable learning", "Enable learning")
+        case .learningStyleDisable:
+            return e("停用风格", "Disable style", "Disable style", "Disable style", "Disable style")
+        case .learningStyleEnable:
+            return e("启用风格", "Enable style", "Enable style", "Enable style", "Enable style")
+        case .learningSwitchHint:
+            return e("暂停学习只停止采集与排队，已启用规则继续可用；停用风格立即移除运行时注入。", "Pausing stops collection and queuing; enabled rules stay active. Disabling style removes runtime injection immediately.", "Pausing stops collection and queuing; enabled rules stay active. Disabling style removes runtime injection immediately.", "Pausing stops collection and queuing; enabled rules stay active. Disabling style removes runtime injection immediately.", "Pausing stops collection and queuing; enabled rules stay active. Disabling style removes runtime injection immediately.")
+        case .learningCandidatesTitle:
+            return e("待确认候选", "Pending candidates", "Pending candidates", "Pending candidates", "Pending candidates")
+        case .learningCandidatesDesc:
+            return e("每条候选都需要你确认后才会生效；可查看依据、编辑或忽略。", "Each candidate takes effect only after you approve it. Review evidence, edit, or ignore.", "Each candidate takes effect only after you approve it. Review evidence, edit, or ignore.", "Each candidate takes effect only after you approve it. Review evidence, edit, or ignore.", "Each candidate takes effect only after you approve it. Review evidence, edit, or ignore.")
+        case .learningCandidateApprove:
+            return e("采用", "Approve", "Approve", "Approve", "Approve")
+        case .learningCandidateReject:
+            return e("忽略", "Ignore", "Ignore", "Ignore", "Ignore")
+        case .learningCandidateEdit:
+            return e("编辑", "Edit", "Edit", "Edit", "Edit")
+        case .learningCandidateDueFmt:
+            return e("支持 %d · 反对 %d · 好友 %d · 工作日 %d", "Support %d · Oppose %d · Friends %d · Active days %d", "Support %d · Oppose %d · Friends %d · Active days %d", "Support %d · Oppose %d · Friends %d · Active days %d", "Support %d · Oppose %d · Friends %d · Active days %d")
+        case .learningCandidateSceneFmt:
+            return e("场景：%@", "Scene: %@", "Scene: %@", "Scene: %@", "Scene: %@")
+        case .learningCandidateKindExpression:
+            return e("表达", "Expression", "Expression", "Expression", "Expression")
+        case .learningCandidateKindStrategy:
+            return e("策略", "Strategy", "Strategy", "Strategy", "Strategy")
+        case .learningCandidateKindTerminology:
+            return e("术语", "Terminology", "Terminology", "Terminology", "Terminology")
+        case .learningCandidateNeedsReview:
+            return e("需人工确认，请核对后再采用", "Needs manual review; check before approving", "Needs manual review; check before approving", "Needs manual review; check before approving", "Needs manual review; check before approving")
+        case .learningCandidateRiskFmt:
+            return e("风险提示：%@", "Risk: %@", "Risk: %@", "Risk: %@", "Risk: %@")
+        case .learningCandidateEvidenceFmt:
+            return e("依据：%@", "Evidence: %@", "Evidence: %@", "Evidence: %@", "Evidence: %@")
+        case .learningRuleWhen:
+            return e("适用条件", "When", "When", "When", "When")
+        case .learningRuleSteps:
+            return e("步骤", "Steps", "Steps", "Steps", "Steps")
+        case .learningRuleStop:
+            return e("停止条件", "Stop if", "Stop if", "Stop if", "Stop if")
+        case .learningRuleProhibit:
+            return e("禁止", "Prohibit", "Prohibit", "Prohibit", "Prohibit")
+        case .learningRuleScope:
+            return e("适用范围", "Scope", "Scope", "Scope", "Scope")
+        case .learningCandidateUpdatedFmt:
+            return e("更新于 %@", "Updated %@", "Updated %@", "Updated %@", "Updated %@")
+        case .learningCandidatesEmptyTitle:
+            return e("样本不足，继续导入或确认更多真实对话", "Not enough samples yet. Keep importing or confirming real conversations.", "Not enough samples yet. Keep importing or confirming real conversations.", "Not enough samples yet. Keep importing or confirming real conversations.", "Not enough samples yet. Keep importing or confirming real conversations.")
+        case .learningThresholdsFmt:
+            return e("形成候选门槛：至少 %d 个合格回合、%d 位好友、%d 个工作日，支持比例 ≥ %.0f%%", "Candidate threshold: at least %d valid turns, %d friends, %d active days, support ≥ %.0f%%", "Candidate threshold: at least %d valid turns, %d friends, %d active days, support ≥ %.0f%%", "Candidate threshold: at least %d valid turns, %d friends, %d active days, support ≥ %.0f%%", "Candidate threshold: at least %d valid turns, %d friends, %d active days, support ≥ %.0f%%")
+        case .learningSamplesStatsFmt:
+            return e("当前样本：总数 %d · 已确认 %d · 待确认 %d · 好友 %d · 工作日 %d", "Samples: total %d · approved %d · needs review %d · friends %d · active days %d", "Samples: total %d · approved %d · needs review %d · friends %d · active days %d", "Samples: total %d · approved %d · needs review %d · friends %d · active days %d", "Samples: total %d · approved %d · needs review %d · friends %d · active days %d")
+        case .learningAnalyzeHint:
+            return e("导入或确认足够样本后，点击「分析样本」生成候选。", "After importing or confirming enough samples, click Analyze samples to generate candidates.", "After importing or confirming enough samples, click Analyze samples to generate candidates.", "After importing or confirming enough samples, click Analyze samples to generate candidates.", "After importing or confirming enough samples, click Analyze samples to generate candidates.")
+        case .learningLearnedTitle:
+            return e("已学会", "Learned", "Learned", "Learned", "Learned")
+        case .learningLearnedDesc:
+            return e("已采用的习惯会进入当前画像版本；可随时停用单条。", "Approved habits enter the current profile version and can be disabled individually.", "Approved habits enter the current profile version and can be disabled individually.", "Approved habits enter the current profile version and can be disabled individually.", "Approved habits enter the current profile version and can be disabled individually.")
+        case .learningLearnedEmpty:
+            return e("还没有已学会的习惯。采用候选或导入样本后，会在这里显示。", "No learned habits yet. They appear here after you approve candidates or import samples.", "No learned habits yet. They appear here after you approve candidates or import samples.", "No learned habits yet. They appear here after you approve candidates or import samples.", "No learned habits yet. They appear here after you approve candidates or import samples.")
+        case .learningLearnedStatusApproved:
+            return e("已学会", "Learned", "Learned", "Learned", "Learned")
+        case .learningLearnedStatusDisabled:
+            return e("已停用", "Disabled", "Disabled", "Disabled", "Disabled")
+        case .learningDisable:
+            return e("停用", "Disable", "Disable", "Disable", "Disable")
+        case .learningProfileTitle:
+            return e("当前生效画像", "Active profile", "Active profile", "Active profile", "Active profile")
+        case .learningProfileFmt:
+            return e("v%d · %d 条 · 发布于 %@", "v%d · %d items · Published %@", "v%d · %d items · Published %@", "v%d · %d items · Published %@", "v%d · %d items · Published %@")
+        case .learningProfileEmpty:
+            return e("暂无生效画像；采用候选后会生成新版本。", "No active profile yet. Approving candidates creates a new version.", "No active profile yet. Approving candidates creates a new version.", "No active profile yet. Approving candidates creates a new version.", "No active profile yet. Approving candidates creates a new version.")
+        case .learningProfileSummaryEmpty:
+            return e("（无摘要）", "(No summary)", "(No summary)", "(No summary)", "(No summary)")
+        case .learningInstructionFmt:
+            return e("执行说明：%@", "Instruction: %@", "Instruction: %@", "Instruction: %@", "Instruction: %@")
+        case .learningVersionsTitle:
+            return e("版本", "Versions", "Versions", "Versions", "Versions")
+        case .learningVersionsDesc:
+            return e("回退会将当前画像切换到历史版本，可再次回退。", "Rollback switches the active profile to a historical version; you can roll back again.", "Rollback switches the active profile to a historical version; you can roll back again.", "Rollback switches the active profile to a historical version; you can roll back again.", "Rollback switches the active profile to a historical version; you can roll back again.")
+        case .learningVersionsEmpty:
+            return e("暂无版本记录。", "No versions yet.", "No versions yet.", "No versions yet.", "No versions yet.")
+        case .learningVersionTitleFmt:
+            return e("第 %d 版", "Version %d", "Version %d", "Version %d", "Version %d")
+        case .learningVersionActive:
+            return e("当前生效", "Active", "Active", "Active", "Active")
+        case .learningVersionMetaFmt:
+            return e("%d 条 · %@", "%d items · %@", "%d items · %@", "%d items · %@", "%d items · %@")
+        case .learningRollback:
+            return e("回退", "Roll back", "Roll back", "Roll back", "Roll back")
+        case .learningRollbackConfirmTitle:
+            return e("回退版本", "Roll back version", "Roll back version", "Roll back version", "Roll back version")
+        case .learningRollbackConfirmBodyFmt:
+            return e("确定回退到第 %d 版吗？当前画像会切换到该版本。", "Roll back to version %d? The active profile will switch to it.", "Roll back to version %d? The active profile will switch to it.", "Roll back to version %d? The active profile will switch to it.", "Roll back to version %d? The active profile will switch to it.")
+        case .learningRecordsTitle:
+            return e("学习记录", "Learning records", "Learning records", "Learning records", "Learning records")
+        case .learningRecordsDesc:
+            return e("导入批次、最近样本与清理入口。", "Import batches, recent samples, and cleanup.", "Import batches, recent samples, and cleanup.", "Import batches, recent samples, and cleanup.", "Import batches, recent samples, and cleanup.")
+        case .learningBatchesTitle:
+            return e("导入批次", "Import batches", "Import batches", "Import batches", "Import batches")
+        case .learningBatchesEmpty:
+            return e("暂无导入记录。", "No imports yet.", "No imports yet.", "No imports yet.", "No imports yet.")
+        case .learningBatchStatusImported:
+            return e("已导入", "Imported", "Imported", "Imported", "Imported")
+        case .learningBatchStatusUndone:
+            return e("已撤回", "Undone", "Undone", "Undone", "Undone")
+        case .learningBatchMetaFmt:
+            return e("共 %d 行 · 导入 %d 条 · 跳过 %d 条 · %@", "%d rows · %d imported · %d skipped · %@", "%d rows · %d imported · %d skipped · %@", "%d rows · %d imported · %d skipped · %@", "%d rows · %d imported · %d skipped · %@")
+        case .learningBatchIssuesFmt:
+            return e("问题：%@", "Issues: %@", "Issues: %@", "Issues: %@", "Issues: %@")
+        case .learningBatchUndo:
+            return e("撤回", "Undo", "Undo", "Undo", "Undo")
+        case .learningUndoConfirmTitle:
+            return e("撤回导入批次", "Undo import batch", "Undo import batch", "Undo import batch", "Undo import batch")
+        case .learningUndoConfirmBodyFmt:
+            return e("撤回「%@」导入的样本？该批次导入的样本会被移除。", "Undo samples imported from %@? Samples from this batch will be removed.", "Undo samples imported from %@? Samples from this batch will be removed.", "Undo samples imported from %@? Samples from this batch will be removed.", "Undo samples imported from %@? Samples from this batch will be removed.")
+        case .learningRecentTitle:
+            return e("最近样本", "Recent samples", "Recent samples", "Recent samples", "Recent samples")
+        case .learningRecentEmpty:
+            return e("暂无最近样本。", "No recent samples.", "No recent samples.", "No recent samples.", "No recent samples.")
+        case .learningSampleMetaFmt:
+            return e("场景：%@ · 来源：%@ · 状态：%@ · %@", "Scene: %@ · Source: %@ · Status: %@ · %@", "Scene: %@ · Source: %@ · Status: %@ · %@", "Scene: %@ · Source: %@ · Status: %@ · %@", "Scene: %@ · Source: %@ · Status: %@ · %@")
+        case .learningSampleCustomerFmt:
+            return e("客户：%@", "Customer: %@", "Customer: %@", "Customer: %@", "Customer: %@")
+        case .learningSampleSalesFmt:
+            return e("销售：%@", "Sales: %@", "Sales: %@", "Sales: %@", "Sales: %@")
+        case .learningSampleStatusApproved:
+            return e("已确认", "Approved", "Approved", "Approved", "Approved")
+        case .learningSampleStatusNeedsReview:
+            return e("待确认", "Needs review", "Needs review", "Needs review", "Needs review")
+        case .learningSampleStatusRejected:
+            return e("已忽略", "Rejected", "Rejected", "Rejected", "Rejected")
+        case .learningClear:
+            return e("清空学习数据", "Clear learning data", "Clear learning data", "Clear learning data", "Clear learning data")
+        case .learningClearConfirmTitle:
+            return e("清空学习数据", "Clear learning data", "Clear learning data", "Clear learning data", "Clear learning data")
+        case .learningClearConfirmBody:
+            return e("将删除全部学习样本、候选、已学会规则与版本，且无法恢复。业务历史与好友记忆不受影响。是否继续？", "This deletes all learning samples, candidates, learned rules and versions permanently. Business history and friend memory are unaffected. Continue?", "This deletes all learning samples, candidates, learned rules and versions permanently. Business history and friend memory are unaffected. Continue?", "This deletes all learning samples, candidates, learned rules and versions permanently. Business history and friend memory are unaffected. Continue?", "This deletes all learning samples, candidates, learned rules and versions permanently. Business history and friend memory are unaffected. Continue?")
+        case .learningClearConfirmAction:
+            return e("清空", "Clear", "Clear", "Clear", "Clear")
+        case .learningDraftsFmt:
+            return e("试写统计：共 %d · 生成 %d · 填入 %d · 发送 %d · 改写发送 %d · 直接采纳 %d · 放弃 %d", "Draft stats: total %d · generated %d · filled %d · sent %d · edited then sent %d · adopted as-is %d · abandoned %d", "Draft stats: total %d · generated %d · filled %d · sent %d · edited then sent %d · adopted as-is %d · abandoned %d", "Draft stats: total %d · generated %d · filled %d · sent %d · edited then sent %d · adopted as-is %d · abandoned %d", "Draft stats: total %d · generated %d · filled %d · sent %d · edited then sent %d · adopted as-is %d · abandoned %d")
+        case .learningImportTitle:
+            return e("导入学习样本", "Import learning samples", "Import learning samples", "Import learning samples", "Import learning samples")
+        case .learningImportDesc:
+            return e("支持 CSV / JSONL（需 speaker、text 列，销售说话人用「我 / 销售 / me / sales」）与 TXT（每行「我：…」/「客户：…」）。文件不超过 2MB，UTF-8 编码。", "Supports CSV/JSONL (speaker and text columns; sales speaker is 我 / 销售 / me / sales) and TXT (lines like 我：… / 客户：…). UTF-8, up to 2MB.", "Supports CSV/JSONL (speaker and text columns; sales speaker is 我 / 销售 / me / sales) and TXT (lines like 我：… / 客户：…). UTF-8, up to 2MB.", "Supports CSV/JSONL (speaker and text columns; sales speaker is 我 / 销售 / me / sales) and TXT (lines like 我：… / 客户：…). UTF-8, up to 2MB.", "Supports CSV/JSONL (speaker and text columns; sales speaker is 我 / 销售 / me / sales) and TXT (lines like 我：… / 客户：…). UTF-8, up to 2MB.")
+        case .learningImportPick:
+            return e("选择文件并预览", "Choose file and preview", "Choose file and preview", "Choose file and preview", "Choose file and preview")
+        case .learningImportConfirm:
+            return e("确认导入", "Confirm import", "Confirm import", "Confirm import", "Confirm import")
+        case .learningImportCancel:
+            return e("取消", "Cancel", "Cancel", "Cancel", "Cancel")
+        case .learningPreviewTitleFmt:
+            return e("导入预览：%@", "Import preview: %@", "Import preview: %@", "Import preview: %@", "Import preview: %@")
+        case .learningPreviewSummaryFmt:
+            return e("共 %d 行 · 可导入 %d 条 · 跳过 %d 条 · 需注意 %d 条 · 疑似重复 %d 条", "%d rows · %d importable · %d skipped · %d need attention · %d possible duplicates", "%d rows · %d importable · %d skipped · %d need attention · %d possible duplicates", "%d rows · %d importable · %d skipped · %d need attention · %d possible duplicates", "%d rows · %d importable · %d skipped · %d need attention · %d possible duplicates")
+        case .learningPreviewSamplesTitle:
+            return e("前几条样本", "First samples", "First samples", "First samples", "First samples")
+        case .learningPreviewEmpty:
+            return e("预览中没有可导入的样本。", "No importable samples in the preview.", "No importable samples in the preview.", "No importable samples in the preview.", "No importable samples in the preview.")
+        case .learningPreviewConfirmHint:
+            return e("确认后将整批入库；有问题的行会被跳过并记录在批次里。", "Confirming imports the whole batch; problematic rows are skipped and recorded in the batch.", "Confirming imports the whole batch; problematic rows are skipped and recorded in the batch.", "Confirming imports the whole batch; problematic rows are skipped and recorded in the batch.", "Confirming imports the whole batch; problematic rows are skipped and recorded in the batch.")
+        case .learningFileTooLarge:
+            return e("文件过大，请控制在 2MB 以内。", "File too large. Keep it under 2MB.", "File too large. Keep it under 2MB.", "File too large. Keep it under 2MB.", "File too large. Keep it under 2MB.")
+        case .learningFileUnreadable:
+            return e("读取失败：文件无法读取或不是有效的 UTF-8 文本。", "Read failed: file unreadable or not valid UTF-8 text.", "Read failed: file unreadable or not valid UTF-8 text.", "Read failed: file unreadable or not valid UTF-8 text.", "Read failed: file unreadable or not valid UTF-8 text.")
+        case .learningFileWrongType:
+            return e("请选择 .csv、.txt、.jsonl 或 .tsv 文件。", "Choose a .csv, .txt, .jsonl or .tsv file.", "Choose a .csv, .txt, .jsonl or .tsv file.", "Choose a .csv, .txt, .jsonl or .tsv file.", "Choose a .csv, .txt, .jsonl or .tsv file.")
+        case .learningDemoTitle:
+            return e("手工示范", "Manual demo", "Manual demo", "Manual demo", "Manual demo")
+        case .learningDemoDesc:
+            return e("示范可用于试写与统计；样本不足门槛时不会自动形成长期习惯。", "Demos can be used for try-outs and statistics; they do not form long-term habits until thresholds are met.", "Demos can be used for try-outs and statistics; they do not form long-term habits until thresholds are met.", "Demos can be used for try-outs and statistics; they do not form long-term habits until thresholds are met.", "Demos can be used for try-outs and statistics; they do not form long-term habits until thresholds are met.")
+        case .learningDemoCustomerLabel:
+            return e("客户问题", "Customer question", "Customer question", "Customer question", "Customer question")
+        case .learningDemoCustomerPlaceholder:
+            return e("例如：600 个多少钱？", "e.g. How much for 600 units?", "e.g. How much for 600 units?", "e.g. How much for 600 units?", "e.g. How much for 600 units?")
+        case .learningDemoReplyLabel:
+            return e("本人回复", "My reply", "My reply", "My reply", "My reply")
+        case .learningDemoReplyPlaceholder:
+            return e("例如：600 个按 500 个起的档位算，12.47 元一个。", "e.g. 600 units use the 500+ tier at 12.47 each.", "e.g. 600 units use the 500+ tier at 12.47 each.", "e.g. 600 units use the 500+ tier at 12.47 each.", "e.g. 600 units use the 500+ tier at 12.47 each.")
+        case .learningDemoSceneLabel:
+            return e("场景（可选）", "Scene (optional)", "Scene (optional)", "Scene (optional)", "Scene (optional)")
+        case .learningDemoScenePlaceholder:
+            return e("可选：first_inquiry / quantity_price / price_objection / order_followup / after_sales / general（留空自动判断）", "Optional: first_inquiry / quantity_price / price_objection / order_followup / after_sales / general (empty = auto)", "Optional: first_inquiry / quantity_price / price_objection / order_followup / after_sales / general (empty = auto)", "Optional: first_inquiry / quantity_price / price_objection / order_followup / after_sales / general (empty = auto)", "Optional: first_inquiry / quantity_price / price_objection / order_followup / after_sales / general (empty = auto)")
+        case .learningDemoAdd:
+            return e("添加示范", "Add demo", "Add demo", "Add demo", "Add demo")
+        case .learningDemoMissing:
+            return e("请填写客户问题和本人回复。", "Enter both the customer question and your reply.", "Enter both the customer question and your reply.", "Enter both the customer question and your reply.", "Enter both the customer question and your reply.")
+        case .learningErrorGeneric:
+            return e("操作失败，请稍后重试。", "Operation failed. Try again later.", "Operation failed. Try again later.", "Operation failed. Try again later.", "Operation failed. Try again later.")
+        case .learningErrorStale:
+            return e("候选已更新，请刷新后重试。", "Candidate changed. Refresh and try again.", "Candidate changed. Refresh and try again.", "Candidate changed. Refresh and try again.", "Candidate changed. Refresh and try again.")
+        case .learningErrorImportEmpty:
+            return e("文件里没有可导入的对话。", "No importable conversations in this file.", "No importable conversations in this file.", "No importable conversations in this file.", "No importable conversations in this file.")
+        case .learningErrorImportTooLarge:
+            return e("文件过大，请控制在 2MB 以内。", "File too large. Keep it under 2MB.", "File too large. Keep it under 2MB.", "File too large. Keep it under 2MB.", "File too large. Keep it under 2MB.")
+        case .learningErrorNoRole:
+            return e("请先选择并保存一个智能体，再开始学习。", "Select and save an agent before learning.", "Select and save an agent before learning.", "Select and save an agent before learning.", "Select and save an agent before learning.")
+        case .learningEmptyHint:
+            return e("暂无学习状态。请确认智能体已保存，然后重试。", "No learning state yet. Make sure the agent is saved, then retry.", "No learning state yet. Make sure the agent is saved, then retry.", "No learning state yet. Make sure the agent is saved, then retry.", "No learning state yet. Make sure the agent is saved, then retry.")
+        case .learningLoadErrorFmt:
+            return e("加载学习状态失败：%@", "Failed to load learning status: %@", "Failed to load learning status: %@", "Failed to load learning status: %@", "Failed to load learning status: %@")
+        case .learningOperatorUpdated:
+            return e("已确认为本人使用。", "Confirmed as me.", "Confirmed as me.", "Confirmed as me.", "Confirmed as me.")
+        case .learningPaused:
+            return e("已暂停学习。", "Learning paused.", "Learning paused.", "Learning paused.", "Learning paused.")
+        case .learningResumed:
+            return e("已继续学习。", "Learning resumed.", "Learning resumed.", "Learning resumed.", "Learning resumed.")
+        case .learningEnabled:
+            return e("已启用学习。", "Learning enabled.", "Learning enabled.", "Learning enabled.", "Learning enabled.")
+        case .learningStyleOffMsg:
+            return e("已停用风格注入。", "Style injection disabled.", "Style injection disabled.", "Style injection disabled.", "Style injection disabled.")
+        case .learningStyleOnMsg:
+            return e("已启用风格注入。", "Style injection enabled.", "Style injection enabled.", "Style injection enabled.", "Style injection enabled.")
+        case .learningScopeSaved:
+            return e("已保存学习范围。", "Learning scope saved.", "Learning scope saved.", "Learning scope saved.", "Learning scope saved.")
+        case .learningAnalyzed:
+            return e("已分析样本。", "Samples analyzed.", "Samples analyzed.", "Samples analyzed.", "Samples analyzed.")
+        case .learningApproved:
+            return e("已采用候选。", "Candidate approved.", "Candidate approved.", "Candidate approved.", "Candidate approved.")
+        case .learningRejected:
+            return e("已忽略候选。", "Candidate ignored.", "Candidate ignored.", "Candidate ignored.", "Candidate ignored.")
+        case .learningDisabled:
+            return e("已停用该习惯。", "Habit disabled.", "Habit disabled.", "Habit disabled.", "Habit disabled.")
+        case .learningUpdated:
+            return e("已更新候选。", "Candidate updated.", "Candidate updated.", "Candidate updated.", "Candidate updated.")
+        case .learningRolledBack:
+            return e("已回退版本。", "Version rolled back.", "Version rolled back.", "Version rolled back.", "Version rolled back.")
+        case .learningBatchUndone:
+            return e("已撤回该批次。", "Batch undone.", "Batch undone.", "Batch undone.", "Batch undone.")
+        case .learningCleared:
+            return e("已清空学习数据。", "Learning data cleared.", "Learning data cleared.", "Learning data cleared.", "Learning data cleared.")
+        case .learningDemoAdded:
+            return e("已添加示范。", "Demo added.", "Demo added.", "Demo added.", "Demo added.")
+        case .learningImportDone:
+            return e("导入成功，学习数据已更新。", "Import complete. Learning data updated.", "Import complete. Learning data updated.", "Import complete. Learning data updated.", "Import complete. Learning data updated.")
+        case .learningPreviewDone:
+            return e("预览完成，请确认导入。", "Preview ready. Confirm the import.", "Preview ready. Confirm the import.", "Preview ready. Confirm the import.", "Preview ready. Confirm the import.")
+        case .learningImportPreviewing:
+            return e("正在读取并生成预览…", "Reading file and building preview…", "Reading file and building preview…", "Reading file and building preview…", "Reading file and building preview…")
+        case .learningEditTitleLabel:
+            return e("标题", "Title", "Title", "Title", "Title")
+        case .learningEditDescriptionLabel:
+            return e("描述", "Description", "Description", "Description", "Description")
+        case .learningUntitled:
+            return e("（未命名）", "(Untitled)", "(Untitled)", "(Untitled)", "(Untitled)")
+        case .learningScopeGroupDisabled:
+            return e("群聊不参与学习", "Group chats do not participate in learning", "Group chats do not participate in learning", "Group chats do not participate in learning", "Group chats do not participate in learning")
+        case .learningPreviewTryTitle:
+            return e("试写参考", "Style preview", "Style preview", "Style preview", "Style preview")
+        case .learningPreviewTryDesc:
+            return e("输入一条客户问题，只读查看将参考的习惯条目；不会发送消息、写记忆或调用工具。", "Enter a customer question to preview which habits would be referenced. No message is sent, no memory is written, and no tools are called.", "Enter a customer question to preview which habits would be referenced. No message is sent, no memory is written, and no tools are called.", "Enter a customer question to preview which habits would be referenced. No message is sent, no memory is written, and no tools are called.", "Enter a customer question to preview which habits would be referenced. No message is sent, no memory is written, and no tools are called.")
+        case .learningPreviewTryPlaceholder:
+            return e("例如：600 个多少钱？", "e.g. How much for 600 units?", "e.g. How much for 600 units?", "e.g. How much for 600 units?", "e.g. How much for 600 units?")
+        case .learningPreviewTryButton:
+            return e("查看试写参考", "Preview references", "Preview references", "Preview references", "Preview references")
+        case .learningPreviewTryLoading:
+            return e("正在生成试写参考…", "Building style preview…", "Building style preview…", "Building style preview…", "Building style preview…")
+        case .learningPreviewTrySceneFmt:
+            return e("场景：%@ · 画像版本：v%d · %@", "Scene: %@ · Profile v%d · %@", "Scene: %@ · Profile v%d · %@", "Scene: %@ · Profile v%d · %@", "Scene: %@ · Profile v%d · %@")
+        case .learningPreviewTryActive:
+            return e("画像生效中", "Profile active", "Profile active", "Profile active", "Profile active")
+        case .learningPreviewTryInactive:
+            return e("画像未生效", "Profile inactive", "Profile inactive", "Profile inactive", "Profile inactive")
+        case .learningPreviewTryEmpty:
+            return e("当前没有会参考的习惯条目。", "No habits would be referenced right now.", "No habits would be referenced right now.", "No habits would be referenced right now.", "No habits would be referenced right now.")
+        case .learningPreviewTryInactiveHint:
+            return e("当前画像未生效（需确认操作者、启用学习并启用风格），不会参考任何习惯。", "The profile is not active (confirm operator, enable learning and style); no habits are referenced.", "The profile is not active (confirm operator, enable learning and style); no habits are referenced.", "The profile is not active (confirm operator, enable learning and style); no habits are referenced.", "The profile is not active (confirm operator, enable learning and style); no habits are referenced.")
+        case .learningPreviewTryMissing:
+            return e("请先输入客户问题。", "Enter a customer question first.", "Enter a customer question first.", "Enter a customer question first.", "Enter a customer question first.")
+        case .learningPreviewTryNoteFmt:
+            return e("说明：%@", "Note: %@", "Note: %@", "Note: %@", "Note: %@")
+        case .learningPreviewTryItemsFmt:
+            return e("将参考 %d 条习惯：", "%d habits referenced:", "%d habits referenced:", "%d habits referenced:", "%d habits referenced:")
+
+        case .connectorSubtitle:
+            return en("连接服务账号，按智能体授予只读操作权限", "Connect service accounts and grant read-only actions per agent")
+        case .connectorAdd:
+            return en("添加连接器", "Add connector")
+        case .connectorFilterAll:
+            return en("全部", "All")
+        case .connectorFilterConnected:
+            return en("已连接", "Connected")
+        case .connectorFilterPending:
+            return en("待配置", "Needs setup")
+        case .connectorFilterFailed:
+            return en("失败", "Failed")
+        case .connectorCountFmt:
+            return en("共 %d 个连接", "%d connectors")
+        case .connectorEmptyTitle:
+            return en("还没有连接器", "No connectors yet")
+        case .connectorEmptyDesc:
+            return en("连接服务账号后，可为智能体授予只读操作权限。支持内置只读网关（订单与物流）和远程 MCP 服务。", "Connect a service account to grant read-only actions to agents. Supports the built-in read-only gateway (orders and shipping) and remote MCP services.")
+        case .connectorEmptyFiltered:
+            return en("当前筛选下没有连接器", "No connectors match this filter")
+        case .connectorLoadFailed:
+            return en("加载连接器失败", "Failed to load connectors")
+        case .connectorKindGateway:
+            return en("内置只读网关", "Built-in read-only gateway")
+        case .connectorKindGatewayFull:
+            return en("内置只读网关（订单与物流）", "Built-in read-only gateway (orders & shipping)")
+        case .connectorKindGatewayBadge:
+            return en("内置只读网关", "Read-only gateway")
+        case .connectorKindMcp:
+            return en("远程 MCP 服务", "Remote MCP service")
+        case .connectorKindMcpBadge:
+            return en("远程 MCP", "Remote MCP")
+        case .connectorKindGatewayDesc:
+            return en("连接单商户只读网关，提供订单查询与物流追踪。所有请求只读，仅用于已核验的私聊。", "Connect a single-merchant read-only gateway for order status and shipment tracking. Read-only requests for verified private chats.")
+        case .connectorKindMcpDesc:
+            return en("连接受信任的远程 MCP 服务，读取工具目录，逐项审核只读工具后启用。不支持写入或启动本机进程。", "Connect a trusted remote MCP service, read its tool catalog and approve read-only tools individually. No writes or local processes.")
+        case .connectorStatusUnverified:
+            return en("未测试", "Not tested")
+        case .connectorStatusConnected:
+            return en("已连接", "Connected")
+        case .connectorStatusFailed:
+            return en("连接失败", "Connection failed")
+        case .connectorStatusNeedsAuth:
+            return en("需重新授权", "Reauthorization required")
+        case .connectorGatewayOps:
+            return en("订单查询、物流追踪", "Order status, shipment tracking")
+        case .connectorApprovedToolsFmt:
+            return en("已批准 %d 项只读工具", "%d read-only tools approved")
+        case .connectorToolsPendingFmt:
+            return en("待审核 %d 项工具", "%d tools pending review")
+        case .connectorNoToolsYet:
+            return en("尚未发现工具", "No tools discovered yet")
+        case .connectorNoApprovedTools:
+            return en("尚未批准只读工具", "No read-only tools approved")
+        case .connectorTesting:
+            return en("测试中…", "Testing…")
+        case .connectorManage:
+            return en("管理", "Manage")
+        case .connectorTestingSuccessFmt:
+            return en("连接正常：%@", "Connection OK: %@")
+        case .connectorTestingSuccess:
+            return en("连接正常", "Connection OK")
+        case .connectorDisconnectedFmt:
+            return en("已断开「%@」", "Disconnected “%@”")
+        case .connectorKeychainCleanupFailed:
+            return en("本机钥匙串条目删除失败，请在「钥匙串访问」中手动清理。", "Could not remove the Keychain item; remove it manually in Keychain Access.")
+        case .connectorConfirmDisconnectTitleFmt:
+            return en("断开连接「%@」？", "Disconnect “%@”?")
+        case .connectorConfirmDisconnectBody:
+            return en("断开后，当前微信账号下的所有智能体将无法调用此连接器的只读操作，依赖它的技能需重新连接并授权后才能使用；本机保存的访问令牌也会一并删除。\n\n影响范围：\n• 使用该连接器实例的智能体（如订单查询、物流追踪）\n• 已发布版本中的相关技能授权", "After disconnecting, all agents on this WeChat account can no longer call this connector's read-only actions. Skills that depend on it need to be reconnected and granted again. The locally stored access token is also removed.\n\nAffected:\n• Agents using this connector instance (e.g. order status, shipment tracking)\n• Related skill grants in published versions")
+        case .connectorCardGatewayMetaFmt:
+            return en("商户 %@ · %@", "Merchant %@ · %@")
+        case .connectorCardMcpMetaFmt:
+            return en("远程 MCP · %@", "Remote MCP · %@")
+        case .connectorNoAccount:
+            return en("尚未连接服务账号", "No service account connected")
+        case .connectorManageConnectors:
+            return en("管理连接器", "Manage connectors")
+        case .connectorSelectAccount:
+            return en("选择服务账号", "Select a service account")
+        case .connectorSelectAccountLabel:
+            return en("连接器", "Connector")
+        case .connectorSkillNeedsAccount:
+            return en("请先选择已连接的服务账号，再启用需要账号的技能。", "Select a connected service account before enabling skills that need one.")
+        case .connectorUsePage:
+            return en("请在「连接器」页面管理服务账号。", "Manage service accounts on the Connectors page.")
+        case .connectorWizardTitle:
+            return en("添加连接器", "Add connector")
+        case .connectorStepKind:
+            return en("接入方式", "Connection type")
+        case .connectorStepInfo:
+            return en("服务信息", "Service details")
+        case .connectorStepCredential:
+            return en("凭证与授权", "Credentials")
+        case .connectorStepReview:
+            return en("审核与测试", "Review & test")
+        case .connectorNext:
+            return en("下一步", "Next")
+        case .connectorBack:
+            return en("上一步", "Back")
+        case .connectorFinish:
+            return en("完成", "Done")
+        case .connectorKindIntro:
+            return en("选择接入方式。添加后可在智能体的「技能」中授予只读操作权限。", "Choose how to connect. After adding, grant read-only actions in the agent's Skills tab.")
+        case .connectorInfoNote:
+            return en("下一步会创建连接草稿；取消添加时会自动清理草稿连接和钥匙串条目。", "Next creates a draft connection; cancelling removes the draft and its Keychain item.")
+        case .connectorNameLabel:
+            return en("展示名", "Display name")
+        case .connectorNamePlaceholder:
+            return en("例如：华东店订单", "e.g. East store orders")
+        case .connectorNameHint:
+            return en("1–64 个字符，创建后仍可修改。", "1–64 characters; editable later.")
+        case .connectorMerchantLabel:
+            return en("商户标识", "Merchant ID")
+        case .connectorMerchantPlaceholder:
+            return en("例如：east", "e.g. east")
+        case .connectorMerchantHint:
+            return en("限 1–64 个 ASCII 字母、数字、下划线或连字符，创建后不可修改。", "1–64 ASCII letters, digits, underscores or hyphens. Cannot be changed later.")
+        case .connectorEndpointHintGateway:
+            return en("仅支持 HTTPS 源站地址（不带路径、查询或片段）；本机测试可用 http://127.0.0.1:端口。", "HTTPS origin only (no path, query or fragment); local tests may use http://127.0.0.1:port.")
+        case .connectorEndpointHintMcp:
+            return en("仅支持 HTTPS 服务地址（可带路径，如 /mcp）；本机测试可用 http://127.0.0.1:端口。", "HTTPS service URL (path allowed, e.g. /mcp); local tests may use http://127.0.0.1:port.")
+        case .connectorTokenLabel:
+            return en("访问令牌", "Access token")
+        case .connectorTokenPlaceholder:
+            return en("粘贴受限只读访问令牌", "Paste restricted read-only access token")
+        case .connectorTokenSave:
+            return en("保存到钥匙串", "Save to Keychain")
+        case .connectorTokenSaved:
+            return en("已保存到钥匙串", "Saved to Keychain")
+        case .connectorTokenEmpty:
+            return en("请输入访问令牌", "Enter an access token")
+        case .connectorTokenKeychainErrorFmt:
+            return en("无法写入钥匙串：%@。可在「钥匙串访问」中手动添加通用密码。", "Could not save to Keychain: %@. Add a generic password manually in Keychain Access.")
+        case .connectorKeychainHintFmt:
+            return en("令牌仅保存在本机登录钥匙串（服务名 %@，账户 %@），不写入配置、日志或模型请求。", "The token is stored only in the local login Keychain (service %@, account %@). It is never written to config, logs or model requests.")
+        case .connectorKeychainManualHintFmt:
+            return en("也可在「钥匙串访问」中手动添加通用密码：服务名 %@，账户 %@。", "You can also add a generic password in Keychain Access: service %@, account %@.")
+        case .connectorOpenKeychain:
+            return en("打开钥匙串访问", "Open Keychain Access")
+        case .connectorLocalNoToken:
+            return en("本机测试接口无需令牌，不会发送 Authorization 头。", "Local test endpoints need no token; no Authorization header is sent.")
+        case .connectorSaveAndTest:
+            return en("保存并测试连接", "Save and test")
+        case .connectorProbing:
+            return en("正在测试连接…", "Testing connection…")
+        case .connectorProbeRetry:
+            return en("重试测试", "Retry test")
+        case .connectorProbeDraftKept:
+            return en("草稿连接已保留；可重试测试、返回修改或取消（取消会删除草稿连接和钥匙串条目）。", "The draft connection is kept. Retry the test, go back to edit, or cancel (cancelling removes the draft and its Keychain item).")
+        case .connectorReviewTitle:
+            return en("审核只读工具", "Review read-only tools")
+        case .connectorReviewDesc:
+            return en("仅可勾选只读且无副作用的工具。工具定义变化后需重新审核；未批准的工具不会被调用。", "Only read-only, non-destructive tools can be selected. Changed tool definitions need re-approval; unapproved tools are never called.")
+        case .connectorSelectAllReadOnly:
+            return en("全选只读工具", "Select all read-only tools")
+        case .connectorClearSelection:
+            return en("清除选择", "Clear selection")
+        case .connectorToolsEmpty:
+            return en("该服务未返回任何工具。", "The service returned no tools.")
+        case .connectorToolApproved:
+            return en("已批准", "Approved")
+        case .connectorToolPending:
+            return en("待审核", "Pending review")
+        case .connectorToolRejected:
+            return en("已拒绝", "Rejected")
+        case .connectorToolUnavailable:
+            return en("不可用", "Unavailable")
+        case .connectorToolReadOnlyTag:
+            return en("只读", "Read-only")
+        case .connectorToolDestructiveTag:
+            return en("有副作用", "Destructive")
+        case .connectorToolWriteTag:
+            return en("可写", "Writable")
+        case .connectorToolBlockedReason:
+            return en("非只读或可能产生副作用的工具不可批准。", "Tools that are not read-only or may have side effects cannot be approved.")
+        case .connectorToolUnavailableReason:
+            return en("工具当前不可用，无法批准。", "This tool is currently unavailable and cannot be approved.")
+        case .connectorToolParamsFmt:
+            return en("参数：%@", "Parameters: %@")
+        case .connectorToolNoParams:
+            return en("无需参数", "No parameters")
+        case .connectorToolServerMetaFmt:
+            return en("协议版本 %@ · 服务 %@", "Protocol %@ · Server %@")
+        case .connectorToolServerUnknown:
+            return en("协议版本尚未协商", "Protocol not negotiated yet")
+        case .connectorSaveApprove:
+            return en("保存并启用", "Save and enable")
+        case .connectorUpdateApproval:
+            return en("更新授权", "Update approvals")
+        case .connectorSaveApproveSuccessFmt:
+            return en("已启用 %d 项只读工具，可继续测试或完成。", "%d read-only tools enabled. You can run a test or finish.")
+        case .connectorSelectToolFirst:
+            return en("请先勾选要启用的只读工具。", "Select at least one read-only tool to enable.")
+        case .connectorNoSelectableTools:
+            return en("该服务没有可批准的只读工具，可直接完成。", "This service has no approvable read-only tools. You can finish.")
+        case .connectorReadOnlyTestTitle:
+            return en("只读测试", "Read-only test")
+        case .connectorReadOnlyTestDesc:
+            return en("仅调用已批准的只读工具；不发送微信消息、不写入记忆。", "Calls approved read-only tools only. No WeChat messages are sent and no memory is written.")
+        case .connectorTestToolLabel:
+            return en("已批准工具", "Approved tool")
+        case .connectorTestArgsLabel:
+            return en("参数（JSON 对象，最多 8KB）", "Arguments (JSON object, max 8KB)")
+        case .connectorRunTest:
+            return en("运行只读测试", "Run read-only test")
+        case .connectorRunningTest:
+            return en("运行中…", "Running…")
+        case .connectorTestNoApproved:
+            return en("先保存并启用只读工具后，才能运行测试。", "Save and enable read-only tools before running a test.")
+        case .connectorTestOutputLabel:
+            return en("返回结果", "Result")
+        case .connectorTestOutputError:
+            return en("工具返回错误", "Tool returned an error")
+        case .connectorTestEmptyOutput:
+            return en("（工具返回空结果）", "(empty result)")
+        case .connectorTestArgsInvalid:
+            return en("参数必须是 JSON 对象，例如 {}。", "Arguments must be a JSON object, e.g. {}.")
+        case .connectorTestArgsTooLarge:
+            return en("参数不能超过 8KB。", "Arguments must be 8KB or less.")
+        case .connectorDoneDescGateway:
+            return en("内置只读网关已就绪。前往智能体 → 技能，勾选订单查询或物流追踪并发布后生效。", "The read-only gateway is ready. Grant order status or shipment tracking in the agent's Skills tab, then publish.")
+        case .connectorDoneDescMcp:
+            return en("远程 MCP 服务已就绪。前往智能体 → 技能，为需要调用工具的技能选择该服务账号并发布。", "The remote MCP service is ready. Select this service account for skills that need tools, then publish.")
+        case .connectorCleanupBusy:
+            return en("正在清理草稿连接…", "Removing draft connection…")
+        case .connectorCancelCleanupFailed:
+            return en("草稿连接清理失败，请在连接器列表中手动断开。", "Could not remove the draft connection. Disconnect it manually from the connector list.")
+        case .connectorCleanupFailedBack:
+            return en("草稿连接清理失败，已返回修改；请在列表中检查并断开旧草稿。", "Could not remove the draft connection. Edit the details; check the list and disconnect the old draft.")
+        case .connectorManageTitle:
+            return en("管理连接器", "Manage connector")
+        case .connectorImmutableHint:
+            return en("服务地址和商户标识创建后不可修改；如需更换请新建连接。", "The service URL and merchant ID cannot be changed after creation. Add a new connector to change them.")
+        case .connectorSaveName:
+            return en("保存名称", "Save name")
+        case .connectorNameSaved:
+            return en("已保存展示名", "Display name saved")
+        case .connectorTokenSavedTestOk:
+            return en("令牌已保存，连接正常", "Token saved; connection OK")
+        case .connectorTokenSavedProbeFailed:
+            return en("令牌已保存，但连接测试未通过", "Token saved, but the connection test failed")
+        case .connectorTokenDelete:
+            return en("删除令牌", "Remove token")
+        case .connectorTokenDeleted:
+            return en("已从钥匙串删除令牌", "Token removed from Keychain")
+        case .connectorTokenDeleteConfirmTitle:
+            return en("删除本机保存的访问令牌？", "Remove the saved access token?")
+        case .connectorTokenDeleteConfirmBody:
+            return en("删除后需要重新配置令牌才能继续使用此连接器；服务端旧令牌请自行撤销。", "You will need to configure a token again before using this connector. Revoke the old token at the provider yourself.")
+        case .connectorKeychainStatusFmt:
+            return en("钥匙串状态：%@", "Keychain: %@")
+        case .connectorKeychainAccountFmt:
+            return en("服务名 %@ · 账户 %@", "Service %@ · account %@")
+        case .connectorKeychainStatusPresent:
+            return en("已保存令牌", "Token saved")
+        case .connectorKeychainStatusMissing:
+            return en("未保存令牌", "No token")
+        case .connectorKeychainStatusUnavailable:
+            return en("无法读取", "Unavailable")
+        case .connectorClose:
+            return en("关闭", "Close")
+        case .connectorAddedFmt:
+            return en("已添加连接器「%@」", "Added connector “%@”")
+        case .connectorValidationFailed:
+            return en("请检查填写的信息", "Check the highlighted fields")
+        case .connectorErrorInvalidKind:
+            return en("不支持的接入方式", "Unsupported connection type")
+        case .connectorErrorInvalidName:
+            return en("展示名需为 1–64 个字符，且不能包含控制字符", "Display name must be 1–64 characters without control characters")
+        case .connectorErrorInvalidEndpoint:
+            return en("服务地址格式不正确", "Enter a valid service URL")
+        case .connectorErrorInvalidEndpointGateway:
+            return en("请输入 HTTPS 源站地址（不带路径、查询或片段），本机测试可用 http://127.0.0.1:端口", "Enter an HTTPS origin (no path, query or fragment), or http://127.0.0.1:port for local tests")
+        case .connectorErrorInvalidEndpointMcp:
+            return en("请输入 HTTPS 服务地址（可带路径），本机测试可用 http://127.0.0.1:端口", "Enter an HTTPS service URL (path allowed), or http://127.0.0.1:port for local tests")
+        case .connectorErrorInvalidMerchant:
+            return en("商户标识仅限 1–64 个 ASCII 字母、数字、下划线或连字符", "Merchant ID must be 1–64 ASCII letters, digits, underscores or hyphens")
+        case .connectorErrorCredentialRequired:
+            return en("尚未配置访问令牌", "No access token configured")
+        case .connectorErrorAuthorizationRequired:
+            return en("授权已失效，请重新配置令牌", "Authorization expired. Configure a new token.")
+        case .connectorErrorConnectionFailed:
+            return en("无法连接服务，请检查地址与网络", "Cannot reach the service. Check the URL and network.")
+        case .connectorErrorConnectionTimeout:
+            return en("连接超时，请稍后重试", "Connection timed out. Try again.")
+        case .connectorErrorProtocolUnsupported:
+            return en("服务协议不受支持（需要 MCP 2025-11-25 或兼容版本）", "Unsupported service protocol (MCP 2025-11-25 or compatible required)")
+        case .connectorErrorResponseInvalid:
+            return en("服务返回了无法识别的响应", "The service returned an invalid response")
+        case .connectorErrorConnectionDenied:
+            return en("服务拒绝了连接，请检查令牌权限", "The service denied the connection. Check the token permissions.")
+        case .connectorErrorToolNotApproved:
+            return en("该工具尚未批准，请先保存并启用", "This tool is not approved yet. Save and enable it first.")
+        case .connectorErrorStaleTool:
+            return en("工具定义已变化，请重新审核", "Tool definitions changed. Review again.")
+        case .connectorErrorToolNotReadonly:
+            return en("仅只读且无副作用的工具可以被批准", "Only read-only, non-destructive tools can be approved")
+        case .connectorErrorToolInputInvalid:
+            return en("工具参数不是有效的 JSON 对象（最多 8KB）", "Tool arguments must be a valid JSON object (max 8KB)")
+        case .connectorErrorConnectionRequired:
+            return en("请先连接服务账号", "Connect a service account first")
+        case .connectorErrorLimitReached:
+            return en("连接器数量已达上限（8 个），请先断开不用的连接", "Connector limit reached (8). Disconnect an unused connector first.")
+        case .connectorErrorImmutableEndpoint:
+            return en("服务地址和商户标识创建后不可修改，请新建连接", "Service URL and merchant ID cannot be changed. Add a new connector.")
+        case .connectorErrorRevisionConflict:
+            return en("配置已在其他窗口更新，请刷新后重试", "Configuration changed in another window. Refresh and try again.")
+        case .connectorErrorNotFound:
+            return en("连接器不存在或已断开", "The connector does not exist or was disconnected")
+        case .connectorErrorGeneric:
+            return en("操作失败，请稍后重试", "Operation failed. Try again later.")
         }
     }
 }
+
+// WeChat broadcast tokens are independent of the app display language.
+let wechatBroadcastNames: Set<String> = ["所有人", "全体成员", "all", "everyone"]

@@ -439,6 +439,15 @@ fn test_same_seed_same_plan() {
 // ============================================================================
 
 #[test]
+fn a_failed_row_recheck_never_posts_mouse_down() {
+    if !has_swiftc() { return; }
+    let out = run_scenario("moved_row", 39);
+    let kinds = get_kinds(&out);
+    assert!(!out["error"].is_null());
+    assert!(!kinds.is_empty() && kinds.iter().all(|kind| kind == "moved"));
+}
+
+#[test]
 fn test_click_event_order() {
     if !has_swiftc() {
         eprintln!("swiftc not available, skipping test");
@@ -868,4 +877,13 @@ fn test_new_key_combos() {
         vec![("key_down".into(), 53, false), ("key_up".into(), 53, false)]
     );
     assert_eq!(get_keys(&["cmd+1"])[1], ("key_down".into(), 18, true));
+}
+
+#[test]
+fn activate_plan_targets_only_an_existing_wechat() {
+    if !has_swiftc() { return; }
+    let (code, plan, _) = plan_wechat_click(&["activate"]);
+    assert_eq!(code, 0);
+    assert_eq!(plan.unwrap()["action"], "activate-running-wechat");
+    assert_ne!(plan_wechat_click(&["activate", "other"]).0, 0);
 }

@@ -5,7 +5,7 @@
 import Foundation
 import AppKit
 
-public final class SessionsPageController: NSViewController {
+public final class SessionsPageController: NSViewController, ShellPageActionProviding {
     private let context: StatusPanelController
     private let brainClient = BrainClient()
     /// 会话级转人工（issue #2 AC5 / T8）：走只读/受控的 control session-handoff。
@@ -23,8 +23,15 @@ public final class SessionsPageController: NSViewController {
     // 轮次追溯（Provenance）卡片
     private let provenanceBox = NSBox()
     private let turnSearchField = NSTextField()
-    private let queryTurnButton = NSButton(title: L10n.t(.actionQueryTurn), target: nil, action: nil)
+    private let queryTurnButton = BrainSecondaryButton(title: L10n.t(.actionQueryTurn), target: nil, action: nil)
     private let detailTextView = NSTextView()
+    private let searchRow = NSStackView()
+    private let resultsScroll = NSScrollView()
+
+    public func shellPageActionViews() -> [NSView] {
+        provenanceBox.isHidden = detailTextView.string.isEmpty
+        return searchRow.takeForToolbar()
+    }
 
     public init(context: StatusPanelController) {
         self.context = context
@@ -69,11 +76,12 @@ public final class SessionsPageController: NSViewController {
         let mainStack = NSStackView()
         mainStack.orientation = .vertical
         mainStack.alignment = .leading
-        mainStack.spacing = 20
+        mainStack.spacing = ThemePageStyle.cardSpacing
         mainStack.translatesAutoresizingMaskIntoConstraints = false
 
-        // 1. 会话监听列表卡片（白底 / 12 圆角 / 1px 描边由 NSBox.setContent 统一处理）
-        tableCard.title = L10n.t(.uiSessions009)
+        // 1. 会话监听列表卡片（白底 / 10 圆角 / 1px 描边由 NSBox.setContent 统一处理）
+        tableCard.titlePosition = .noTitle
+        tableCard.setAccessibilityLabel(L10n.t(.uiSessions009))
         tableContent.orientation = .vertical
         tableContent.alignment = .leading
         tableContent.spacing = 0
@@ -90,7 +98,7 @@ public final class SessionsPageController: NSViewController {
         tableContent.addArrangedSubview(tableHeaderBar)
         tableContent.addArrangedSubview(rowsStack)
         tableContent.addArrangedSubview(emptyContainer)
-        tableCard.setContent(tableContent, inset: 20)
+        tableCard.setContent(tableContent, inset: ThemePageStyle.cardInset)
         mainStack.addArrangedSubview(tableCard)
 
         // 转人工/恢复的即时反馈（失败原因直接写在界面上，不弹系统错误框）
@@ -102,7 +110,7 @@ public final class SessionsPageController: NSViewController {
         // 2. 轮次追溯卡片（保持在列表下方，功能不变）
         provenanceBox.title = L10n.t(.uiSessions010)
         let provStack = buildProvenanceContent()
-        provenanceBox.setContent(provStack, inset: 20)
+        provenanceBox.setContent(provStack, inset: ThemePageStyle.cardInset)
         mainStack.addArrangedSubview(provenanceBox)
 
         let document = FlippedView()
@@ -117,7 +125,7 @@ public final class SessionsPageController: NSViewController {
             document.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
             mainStack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 24),
             mainStack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -24),
-            mainStack.topAnchor.constraint(equalTo: document.topAnchor, constant: 20),
+            mainStack.topAnchor.constraint(equalTo: document.topAnchor, constant: 18),
             mainStack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -24),
             tableCard.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             provenanceBox.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
@@ -131,7 +139,7 @@ public final class SessionsPageController: NSViewController {
     /// 表头：会话 / 状态 / 操作，12pt 次要色，底色为页面浅灰，下方 1px 分隔线（效果图）。
     private func configureTableHeader() {
         tableHeaderBar.wantsLayer = true
-        tableHeaderBar.layer?.backgroundColor = Theme.Colors.pageBackground.cgColor
+        tableHeaderBar.layer?.backgroundColor = Theme.Colors.cardBackground.cgColor
         tableHeaderBar.heightAnchor.constraint(equalToConstant: 40).isActive = true
 
         let nameLabel = headerLabel(L10n.t(.sessionsTableSessionColumn))
@@ -174,23 +182,28 @@ public final class SessionsPageController: NSViewController {
         return label
     }
 
-    /// 空状态区：浅灰底、8 圆角、居中 13pt 次要色「暂无活跃会话」，无数据时显示（效果图）。
+    /// 空状态区：浅灰底、8 圆角、居中 12pt 次要色「暂无活跃会话」，无数据时显示（效果图）。
     private func configureEmptyState() {
         emptyContainer.wantsLayer = true
         emptyContainer.layer?.cornerRadius = 8
         emptyContainer.layer?.masksToBounds = true
-        emptyContainer.layer?.backgroundColor = Theme.Colors.inputDisabledBg.cgColor
+        emptyContainer.layer?.backgroundColor = Theme.Colors.cardBackground.cgColor
         emptyContainer.translatesAutoresizingMaskIntoConstraints = false
-        emptyContainer.heightAnchor.constraint(equalToConstant: 86).isActive = true
+        emptyContainer.heightAnchor.constraint(equalToConstant: 144).isActive = true
+        let icon = agentIcon("bubble.left.and.bubble.right", color: Theme.Colors.brand, size: 40)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        emptyContainer.addSubview(icon)
+        icon.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor).isActive = true
+        icon.centerYAnchor.constraint(equalTo: emptyContainer.centerYAnchor, constant: -12).isActive = true
 
-        emptyLabel.font = NSFont.systemFont(ofSize: 13)
+        emptyLabel.font = NSFont.systemFont(ofSize: 12)
         emptyLabel.textColor = Theme.Colors.textSecondary
         emptyLabel.alignment = .center
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
         emptyContainer.addSubview(emptyLabel)
         NSLayoutConstraint.activate([
             emptyLabel.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: emptyContainer.centerYAnchor)
+            emptyLabel.centerYAnchor.constraint(equalTo: emptyContainer.centerYAnchor, constant: 26)
         ])
     }
 
@@ -201,29 +214,36 @@ public final class SessionsPageController: NSViewController {
         provStack.spacing = 12
         provStack.translatesAutoresizingMaskIntoConstraints = false
 
+        turnSearchField.identifier = NSUserInterfaceItemIdentifier("sessions.turnID")
         turnSearchField.placeholderString = L10n.t(.turnPlaceholder)
-        turnSearchField.font = NSFont.systemFont(ofSize: 13)
+        turnSearchField.font = NSFont.systemFont(ofSize: 12)
         turnSearchField.lineBreakMode = .byTruncatingTail
-        turnSearchField.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        turnSearchField.toolTip = L10n.t(.provenanceHint)
+        turnSearchField.target = self
+        turnSearchField.action = #selector(handleQueryTurn)
+        let searchBox = agentInput(turnSearchField)
+        searchBox.widthAnchor.constraint(equalToConstant: 196).isActive = true
         queryTurnButton.target = self
         queryTurnButton.action = #selector(handleQueryTurn)
 
-        let searchRow = NSStackView(views: [turnSearchField, queryTurnButton])
+        searchRow.addArrangedSubview(searchBox)
+        searchRow.addArrangedSubview(queryTurnButton)
         searchRow.orientation = .horizontal
         searchRow.alignment = .centerY
         searchRow.spacing = 8
         provStack.addArrangedSubview(searchRow)
 
-        let textScroll = NSScrollView()
+        let textScroll = resultsScroll
         textScroll.hasVerticalScroller = true
-        textScroll.borderType = .bezelBorder
+        textScroll.borderType = .noBorder
         textScroll.drawsBackground = true
         textScroll.backgroundColor = Theme.Colors.cardBackground
         detailTextView.isEditable = false
         detailTextView.drawsBackground = false
-        detailTextView.font = NSFont.userFixedPitchFont(ofSize: 12)
+        detailTextView.font = ThemePageStyle.bodyFont
         detailTextView.textColor = Theme.Colors.textPrimary
-        detailTextView.string = L10n.t(.provenanceHint)
+        detailTextView.textContainerInset = NSSize(width: 6, height: 8)
+        resultsScroll.isHidden = true
         textScroll.documentView = detailTextView
         textScroll.heightAnchor.constraint(equalToConstant: 180).isActive = true
         provStack.addArrangedSubview(textScroll)
@@ -241,7 +261,7 @@ public final class SessionsPageController: NSViewController {
         rowsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let sorted = sessions.sorted(by: { $0.key < $1.key })
         emptyContainer.isHidden = !sorted.isEmpty
-        tableContent.setCustomSpacing(sorted.isEmpty ? 20 : 0, after: tableHeaderBar)
+        tableHeaderBar.isHidden = sorted.isEmpty
         guard !sorted.isEmpty else { return }
 
         for (index, entry) in sorted.enumerated() {
@@ -284,17 +304,17 @@ public final class SessionsPageController: NSViewController {
         return L10n.t(.sessionsTagReasonFormat, human, reason)
     }
 
-    /// 会话行：显示名 13pt + 状态胶囊（监听中=绿、需处理=橙）+ 操作按钮；行高 44。
+    /// 会话行：显示名 12pt + 状态胶囊（监听中=绿、需处理=橙）+ 操作按钮；行高 40。
     private func createSessionRow(name: String, session: SessionHealthInput) -> NSView {
         let row = NSView()
         row.translatesAutoresizingMaskIntoConstraints = false
-        row.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        row.heightAnchor.constraint(equalToConstant: 48).isActive = true
 
         let isHandoff = session.handoff == true || session.state == "handoff"
-        let isListening = session.state == "watching" || session.state == "listening"
+        let isListening = !isHandoff && (session.state == "watching" || session.state == "listening")
 
         let nameLabel = NSTextField(labelWithString: name)
-        nameLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        nameLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
         nameLabel.textColor = Theme.Colors.textPrimary
         nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
@@ -353,6 +373,8 @@ public final class SessionsPageController: NSViewController {
     @objc private func handleQueryTurn() {
         let query = turnSearchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
+        resultsScroll.isHidden = false
+        provenanceBox.isHidden = false
         detailTextView.string = L10n.t(.turnQuerying, String(describing: query))
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
@@ -380,8 +402,7 @@ public final class SessionsPageController: NSViewController {
     }
 
     public func displayTurnDetail(_ detail: BrainTurnDetail) {
-        var text = L10n.t(.uiSessions013)
-        text += "Turn ID: \(detail.turnId)\n"
+        var text = "\(L10n.t(.uiSessions013))  \(detail.turnId)\n"
         text += "\(L10n.t(.turnContact)): \(detail.contactId)\n"
         text += "\(L10n.t(.turnProvenanceStatus)): \(detail.provenanceDisplayText)\n"
         text += "\(L10n.t(.turnRoleRevision)): \(detail.roleId ?? L10n.t(.turnNotRecorded))\n"
@@ -389,14 +410,24 @@ public final class SessionsPageController: NSViewController {
             let p = model["provider"]?.value as? String ?? "-"
             let m = model["model"]?.value as? String ?? "-"
             text += "\(L10n.t(.turnModelRef)): \(p) / \(m)\n"
+            if let trace = model["agent_execution"]?.value as? [String: Any],
+               trace["operation"] as? String == "library.read",
+               let sources = trace["sources"] as? [[String: Any]] {
+                for source in sources {
+                    guard let file = source["file"] as? String, let location = source["location"] as? String else { continue }
+                    text += "\(L10n.t(.brainPageTabKnowledge))  \((file as NSString).lastPathComponent) · \(location)\n"
+                }
+            }
         }
         text += "\(L10n.t(.turnSendKey)): \(detail.sendKey ?? "-")\n"
         text += "\(L10n.t(.turnPhases)): \(detail.phaseLabels.joined(separator: " · "))\n"
         if let dec = detail.decision {
             let act = dec["action"]?.value as? String ?? "-"
-            let reply = dec["text"]?.value as? String ?? ""
+            let reply = (dec["reply"] ?? dec["text"])?.value as? String ?? ""
             text += L10n.t(.turnDecision, act, reply) + "\n"
         }
+        provenanceBox.isHidden = false
+        resultsScroll.isHidden = false
         detailTextView.string = text
     }
 
@@ -458,7 +489,7 @@ public final class SessionsPageController: NSViewController {
     }
 }
 
-/// 会话行内次要操作按钮：白底 + 1px 描边 + 13pt 深色字（效果图里只有需人工行显示主按钮）。
+/// 会话行内次要操作按钮：白底 + 1px 描边 + 12pt 深色字（效果图里只有需人工行显示主按钮）。
 fileprivate final class SessionOutlineButton: NSButton {
     init(title: String, target: AnyObject? = nil, action: Selector? = nil) {
         super.init(frame: .zero)
@@ -490,7 +521,7 @@ fileprivate final class SessionOutlineButton: NSButton {
         paragraph.alignment = .center
         attributedTitle = NSAttributedString(string: title, attributes: [
             .foregroundColor: Theme.Colors.textPrimary,
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
             .paragraphStyle: paragraph
         ])
     }

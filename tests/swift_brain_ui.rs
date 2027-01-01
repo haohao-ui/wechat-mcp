@@ -160,6 +160,7 @@ VALUES (
     let wechat_mcp_bin = mcp_bin_path();
 
     let run_output = Command::new(&bin_path)
+        .env("HOME", &temp_dir)
         .env("CFFIXED_USER_HOME", &temp_dir)
         .env("REAL_CONTROL_CONFIG", &cfg_path)
         .env("WECHAT_MCP_BIN", &wechat_mcp_bin)

@@ -67,6 +67,26 @@ final class PointerView: NSView {
     }
 }
 
+// Original Wbot mascot. Both eyes and the listening light stay legible at 32pt.
+final class ListeningFace: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        func shape(_ rect: NSRect, _ radius: CGFloat, _ color: NSColor) {
+            color.setFill()
+            NSBezierPath(roundedRect: rect, xRadius:radius, yRadius:radius).fill()
+        }
+        let mint = NSColor(calibratedRed:0.42,green:0.97,blue:0.77,alpha:1)
+        let ink = NSColor(calibratedRed:0.06,green:0.15,blue:0.21,alpha:1)
+        shape(NSMakeRect(1,1,34,34),13,ink)
+        shape(NSMakeRect(7,20,7,10),4,mint)
+        shape(NSMakeRect(22,20,7,10),4,mint)
+        shape(NSMakeRect(5,7,26,18),8,mint)
+        shape(NSMakeRect(8,10,20,12),6,ink)
+        for x in [12,21] { shape(NSMakeRect(CGFloat(x),14,3,5),1.5,.white) }
+        shape(NSMakeRect(26,25,9,9),4.5,ink)
+        shape(NSMakeRect(28,27,5,5),2.5,.systemGreen)
+    }
+}
+
 final class Overlay {
     let badge = PassivePanel(size: NSSize(width: 188, height: 30))
     let pointer = PassivePanel(size: NSSize(width: 56, height: 56))
@@ -92,7 +112,13 @@ final class Overlay {
         label.frame = NSRect(x: 12, y: 7, width: 168, height: 18)
         label.textColor = .white; label.font = .systemFont(ofSize: 12, weight: .medium)
         background.addSubview(label)
-        badge.contentView = background; pointer.contentView = pointerView
+        if statusOnly {
+            badge.setContentSize(NSSize(width:36,height:36))
+            let face = ListeningFace(frame:NSMakeRect(0,0,36,36))
+            face.setAccessibilityLabel("Wbot · 运行中")
+            badge.contentView = face
+        } else { badge.contentView = background }
+        pointer.contentView = pointerView
         timer = Timer.scheduledTimer(withTimeInterval: statusOnly ? 1 : 1.0/60, repeats: true) { [weak self] _ in self?.tick() }
     }
 
@@ -112,10 +138,8 @@ final class Overlay {
             let topLeft = appKitPoint(CGPoint(x:event.x!, y:event.y!),primaryHeight:primaryHeight)
             let screen = NSScreen.screens.first(where: { $0.frame.contains(topLeft) }) ?? NSScreen.screens.first
             let visible = screen?.visibleFrame ?? NSRect(x:0,y:0,width:1920,height:1080)
-            badge.setFrameOrigin(NSPoint(x:min(max(topLeft.x+8,visible.minX),visible.maxX-188),
-                                        y:min(max(topLeft.y+4,visible.minY),visible.maxY-30)))
-            label.stringValue = "●  微信 Bot · 运行中"
-            label.textColor = .systemGreen
+            badge.setFrameOrigin(NSPoint(x:min(max(topLeft.x+8,visible.minX),visible.maxX-36),
+                                        y:min(max(topLeft.y+4,visible.minY),visible.maxY-36)))
             active = true; expires = ProcessInfo.processInfo.systemUptime+240
             if !badge.isVisible { badge.orderFrontRegardless() }
             return

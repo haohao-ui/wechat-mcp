@@ -9,6 +9,38 @@ var arguments = Array(CommandLine.arguments.dropFirst())
 let planOnly = arguments.first == "--plan-only"
 if planOnly { arguments.removeFirst() }
 
+// Activate only the already running client. Never launch or log in.
+if arguments.first == "activate" {
+    guard arguments.count == 1 else { exit(1) }
+    if planOnly { print(#"{"action":"activate-running-wechat"}"#); exit(0) }
+    let clients = NSRunningApplication.runningApplications(withBundleIdentifier:"com.tencent.xinWeChat")
+        .filter { !$0.isTerminated && $0.activationPolicy == .regular }
+    guard clients.count == 1, let app=clients.first else {
+        fputs("wechat_click: running_client_not_unique\n",stderr)
+        exit(3)
+    }
+    if !app.isActive {
+        _ = app.activate(options:[.activateIgnoringOtherApps])
+        let deadline=ProcessInfo.processInfo.systemUptime+0.75
+        while !app.isActive && ProcessInfo.processInfo.systemUptime<deadline {
+            RunLoop.current.run(until:Date(timeIntervalSinceNow:0.025))
+        }
+    }
+    // Restoring Wbot from the Dock may put it above WeChat even when
+    // WeChat is still the active application. Raise only this process's main window.
+    let client = AXUIElementCreateApplication(app.processIdentifier)
+    var window:CFTypeRef?
+    if AXUIElementCopyAttributeValue(client,kAXMainWindowAttribute as CFString,&window) == .success,
+       let main = window, CFGetTypeID(main) == AXUIElementGetTypeID() {
+        _ = AXUIElementPerformAction(main as! AXUIElement,kAXRaiseAction as CFString)
+    }
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
+        fputs("wechat_click: frontmost_not_wechat\n",stderr)
+        exit(3)
+    }
+    exit(0)
+}
+
 if arguments.first == "clear-input" {
     guard arguments.count == 1 else { exit(1) }
     runClearInput(planOnly: planOnly)
@@ -40,13 +72,21 @@ if arguments.first == "key" {
     do { try Actions().key(arguments[1]) } catch { fputs("wechat_click: \(error)\n", stderr); exit(1) }
     exit(0)
 }
+// Navigation only. Rust rechecks the actual row after movement. No response,
+// timeout, cancellation or changed foreground owner can authorize a press.
+let guarded = arguments.first == "guarded"
+if guarded {
+    guard !planOnly, arguments.count == 3 else { exit(1) }
+    arguments.removeFirst()
+}
 guard arguments.count == 2 || arguments.count == 4 else { exit(1) }
 let numbers = arguments.compactMap(Double.init)
 guard numbers.count == arguments.count, numbers.allSatisfy({ $0.isFinite }) else { exit(1) }
 let x = numbers[0], y = numbers[1]
 let width = numbers.count == 4 ? numbers[2] : 12, height = numbers.count == 4 ? numbers[3] : 12
 guard width > 0, height > 0 else { exit(1) }
-let target = CGRect(x: x - width/2, y: y - height/2, width: width, height: height)
+let target = guarded ? CGRect(x:x-2,y:y-2,width:4,height:4)
+                     : CGRect(x: x - width/2, y: y - height/2, width: width, height: height)
 
 
 
@@ -81,7 +121,22 @@ if debugEnabled {
     }
 }
 do {
-    try Actions().click(target)
+    try Actions().click(target) { point in
+        guard guarded else { return }
+        print("ready")
+        fflush(stdout)
+        var input = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+        guard poll(&input,1,10000) > 0, readLine() == "press",
+              let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == "com.tencent.xinWeChat",
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]],
+              let hit = windows.first(where:{ row in
+                  guard row[kCGWindowLayer as String] as? Int == 0,
+                        let bounds = row[kCGWindowBounds as String] as? [String:Any],
+                        let frame = CGRect(dictionaryRepresentation:bounds as CFDictionary) else { return false }
+                  return frame.contains(point)
+              }), (hit[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == app.processIdentifier
+        else { throw ActionError.targetNotReached }
+    }
 } catch {
     fputs("wechat_click: \(error)\n", stderr)
     exit(1)

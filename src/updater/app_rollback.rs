@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const NAME: &str = "微信客服助手.app";
+const NAME: &str = "Wbot.app";
 const JOURNAL: &str = "app-rollback-journal.json";
 
 pub struct AppRollback {

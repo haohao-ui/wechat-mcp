@@ -1,7 +1,9 @@
-//! Explicit, account-scoped sidecar storage; never loaded by the running bot yet.
+//! Account-scoped immutable role revisions and runtime bindings.
+mod documents;
 mod migrate;
 mod schema;
 mod store;
+pub use documents::*;
 pub use migrate::*;
 pub use schema::*;
 pub use store::*;

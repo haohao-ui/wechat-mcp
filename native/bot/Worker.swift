@@ -221,18 +221,6 @@ func screenGate(_ window: [String:Any]) throws {
     }
 }
 
-func canonicalBytes(_ image: CGImage) throws -> Data {
-    var result = Data(count:image.width*image.height*4)
-    let ok = result.withUnsafeMutableBytes { pointer -> Bool in
-        guard let context = CGContext(data:pointer.baseAddress,width:image.width,height:image.height,
-            bitsPerComponent:8,bytesPerRow:image.width*4,space:CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
-        context.draw(image,in:CGRect(x:0,y:0,width:image.width,height:image.height)); return true
-    }
-    guard ok else { throw Failure.invalid("bitmap_failed") }
-    return result
-}
-
 func writePNG(_ image: CGImage, path: URL) throws {
     guard let destination = CGImageDestinationCreateWithURL(path as CFURL,"public.png" as CFString,1,nil) else { throw Failure.invalid("png_failed") }
     CGImageDestinationAddImage(destination,image,nil)
@@ -303,6 +291,7 @@ func drawAnnotatedLayout(_ image: CGImage, scale: Int, layout: WechatLayout) thr
 
 final class CaptureWorker {
     var cachedID = ""
+    private var cachedGroup = false
     var cached: [String:Any] = [:]
     var cachedWindow: [String:Any] = [:]
     var files: [String:URL] = [:]
@@ -314,7 +303,7 @@ final class CaptureWorker {
     let sessionProbe = SessionProbe()
 
     func showIndicator(_ window: [String:Any]) throws {
-        if indicator == nil {
+        if indicator?.isRunning != true {
             let process=Process(), pipe=Pipe()
             process.executableURL=base.appendingPathComponent("bin/wechat_overlay")
             process.arguments=["--status-only"]
@@ -322,11 +311,12 @@ final class CaptureWorker {
             process.standardError=FileHandle.nullDevice
             try process.run()
             indicator=process; indicatorInput=pipe.fileHandleForWriting
+            _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         }
         guard indicator?.isRunning == true else { throw Failure.invalid("status_indicator_exited") }
         var event=window; event["event"]="window"
         var data=try JSONSerialization.data(withJSONObject:event); data.append(10)
-        indicatorInput?.write(data)
+        try indicatorInput?.write(contentsOf:data)
     }
 
     deinit {
@@ -390,6 +380,8 @@ final class CaptureWorker {
                       ((try? $1.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
         for old in files.dropFirst(40) { try? FileManager.default.removeItem(at:old) }
     }
+    private let watch = MessageWatch()
+
     func capture(_ recipient: String, accepted: Set<String>, manage: Bool) throws -> [String:Any] {
         let began=ProcessInfo.processInfo.systemUptime
         let (window, resized) = try readyWindow(manage:manage)
@@ -399,11 +391,8 @@ final class CaptureWorker {
         let normalized = try normalizedFrame(image,window:window)
         // Every poll, cached or not: a cached analysis was made under the map current at that time.
         _ = try checkAnchors(image, scale: normalized.scale, layout: try currentLayout())
-        guard let panel = normalized.image.cropping(to:CGRect(x:300,y:0,width:570,height:496)) else { throw Failure.invalid("window_capture_failed") }
-        var hashInput = try canonicalBytes(panel)
-        hashInput.append(try JSONSerialization.data(withJSONObject:window,options:.sortedKeys))
-        let snapshot = SHA256.hash(data:hashInput).map { String(format:"%02x",$0) }.joined()
-        let reused = snapshot == cachedID
+        let snapshot = try watch.panelDigest(normalized.image, window: window)
+        let reused = snapshot == cachedID && groupTitles == cachedGroup
         if !reused {
             cached = try analyzeFrame(image,window:window,mediaRoot:media,recipient:nil,group:groupTitles)
             var bubbles=cached["bubbles"] as? [[String:Any]] ?? []
@@ -412,11 +401,12 @@ final class CaptureWorker {
                 bubbles[i]["media_id"]=SHA256.hash(data:Data((snapshot+original+String(describing:bubbles[i]["y"])).utf8)).map { String(format:"%02x",$0) }.joined()
             }
             cached["bubbles"]=bubbles
+            cachedGroup = groupTitles
             cachedID=snapshot; cachedWindow=window
             keepDiagnosticFrame(image,snapshot:snapshot)
         }
         guard titleAccepted(accepted) else { throw Failure.invalid("allowlisted_title_mismatch") }
-        try showIndicator(window)
+        try? showIndicator(window)
         var result=cached
         result["snapshot_id"]=snapshot; result["window_id"]=id; result["ocr_cached"]=reused
         result["observed_title"]=(cached["title_lines"] as? [String])?.first ?? ""
@@ -430,6 +420,13 @@ final class CaptureWorker {
         guard request["protocol_version"] as? Int == 1,
               let operation=request["operation"] as? String,
               let params=request["params"] as? [String:Any] else { throw Failure.invalid("invalid_request") }
+        if operation == "watch_changes" {
+            let window = try readyWindow(manage: false).window
+            try screenGate(window)
+            let normalized = try normalizedFrame(windowImage(window), window: window)
+            return try watch.changes(normalized.image, window: window,
+                listRect: layoutRegion(currentLayout(), "session_list"), cachedID: cachedID)
+        }
         if operation == "calibrate" {
             guard let ver = wechatAppVersion() else {
                 throw Failure.invalid("layout_missing")
@@ -480,6 +477,45 @@ final class CaptureWorker {
         let manage=params["manage_window"] as? Bool ?? false  // Absent (older client): check only.
         groupTitles = params["group_title"] as? Bool ?? false
         if operation == "capture" { return try capture(recipient,accepted:accepted,manage:manage) }
+        if operation == "prepare_quote" {
+            guard let source=params["target"] as? [String:Any],
+                  let snapshot=params["snapshot_id"] as? String,
+                  let id=params["window_id"] as? UInt32,
+                  let app=NSWorkspace.shared.frontmostApplication,
+                  ["com.tencent.xinWeChat","com.tencent.WeChat"].contains(app.bundleIdentifier ?? "")
+                  else { throw Failure.invalid("missing_quote_identity") }
+            let frame=try capture(recipient,accepted:accepted,manage:false)
+            guard frame["window_id"] as? UInt32 == id, frame["snapshot_id"] as? String == snapshot,
+                  let rows=frame["bubbles"] as? [[String:Any]],
+                  let box=verifiedQuoteBox(source, rows:rows)
+                  else { throw Failure.invalid("quote_source_changed") }
+            let window=try readyWindow(manage:false).window
+            guard let x=window["x"] as? Double, let y=window["y"] as? Double else { throw Failure.invalid("invalid_window_bounds") }
+            let region=try layoutRegion(try currentLayout(),"chat_content")
+            let hit=CGRect(x:x+region.minX+box.midX-5,y:y+region.minY+box.midY-5,width:10,height:10)
+            try chooseContextMenu(hit,menu:"quote",app:app) {
+                let latest=try readyWindow(manage:false).window
+                try screenGate(latest)
+                guard app.isActive, latest["window_id"] as? UInt32 == id,
+                      latest["x"] as? Double == x, latest["y"] as? Double == y,
+                      latest["pid"] as? Int == Int(app.processIdentifier)
+                      else { throw Failure.invalid("quote_before_press_changed") }
+                if try self.watch.panelDigest(normalizedFrame(windowImage(latest),window:latest).image,window:latest) != snapshot {
+                    // Moving the pointer may reveal a scrollbar. Re-read the
+                    // title and require the entire source and position unchanged.
+                    let again=try self.capture(recipient,accepted:accepted,manage:false)
+                    guard again["window_id"] as? UInt32 == id,
+                          let current=again["bubbles"] as? [[String:Any]],
+                          verifiedQuoteBox(source,rows:current) == box
+                    else { throw Failure.invalid("quote_source_moved") }
+                }
+            }
+            pauseUI(0.14)
+            let after=try capture(recipient,accepted:accepted,manage:false)
+            guard app.isActive, after["window_id"] as? UInt32 == id else { throw Failure.invalid("quote_window_changed") }
+            // The gateway reads the actual quote under the editor again before Return.
+            return ["verified":true]
+        }
         if operation == "scroll_chat" {
             guard let direction=params["direction"] as? String, direction=="up" || direction=="down",
                   let pages=params["pages"] as? Int, (1...40).contains(pages) else { throw Failure.invalid("invalid_scroll_request") }
@@ -514,6 +550,7 @@ final class CaptureWorker {
             try screenGate(window)
             let image=try checkedScreen(window, regions: ["session_list"])
             var result=try sessionProbe.probe(image,names:names,debug:params["debug"] as? Bool == true)
+            watch.observedList = sessionProbe.cachedHash
             let layout=try currentLayout()
             let sessionListRect=try layoutRegion(layout, "session_list")
             if params["debug"] as? Bool == true, let list=image.cropping(to:sessionListRect) {
@@ -812,7 +849,7 @@ func handleDesktopLease(_ operation: String) throws -> [String:Any] {
     return ["leased": false]
 }
 
-func withDesktop<T>(_ operation: () throws -> T) throws -> T {
+func withDesktop<T>(wait: Bool = true, _ operation: () throws -> T) throws -> T {
     // 持有独占租约时本进程已拿着桌面锁：不再另开 fd 加锁（同进程不同 fd 的 flock 会互相阻塞）
     if desktopLeaseFD >= 0 { return try operation() }
     let directory=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/message-gateway")
@@ -822,7 +859,7 @@ func withDesktop<T>(_ operation: () throws -> T) throws -> T {
     defer { close(fd) }
     let end=Date().addingTimeInterval(15)
     while flock(fd,LOCK_EX|LOCK_NB) != 0 {
-        guard errno==EWOULDBLOCK && Date()<end else { throw Failure.invalid("desktop_busy") }
+        guard wait && errno==EWOULDBLOCK && Date()<end else { throw Failure.invalid("desktop_busy") }
         Thread.sleep(forTimeInterval:0.05)
     }
     defer { flock(fd,LOCK_UN) }
@@ -892,7 +929,7 @@ struct BotWorkerMain {
                         if op == "contacts_lease_begin" || op == "contacts_lease_end" {
                             result = try handleDesktopLease(op)
                         } else {
-                            result = try withDesktop { try worker.request(request) }
+                            result = try withDesktop(wait: op != "watch_changes") { try worker.request(request) }
                         }
                         response=["id":id,"protocol_version":1,"ok":true,"result":result,"ocr":ocrReport]
                     } catch { response=["id":id,"protocol_version":1,"ok":false,"error":String(describing:error),"ocr":ocrReport] }

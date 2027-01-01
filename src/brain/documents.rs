@@ -279,8 +279,21 @@ impl ZipArchive {
     }
 }
 
-fn decompress_raw_deflate(_compressed: &[u8], _expected_size: usize) -> Result<Vec<u8>> {
-    bail!("compressed zip entry requires uncompressed storage or miniz");
+fn decompress_raw_deflate(compressed: &[u8], expected_size: usize) -> Result<Vec<u8>> {
+    use std::io::Read;
+    if expected_size > 20 * 1024 * 1024 {
+        bail!("expanded document size limit");
+    }
+    let decoder = flate2::read::DeflateDecoder::new(compressed);
+    let mut output = Vec::with_capacity(expected_size.min(1024 * 1024));
+    let mut limited = decoder.take(expected_size as u64 + 1);
+    limited
+        .read_to_end(&mut output)
+        .context("invalid deflate stream in document")?;
+    if output.len() > expected_size {
+        bail!("zip entry exceeds declared size");
+    }
+    Ok(output)
 }
 
 fn read_xml_part(archive: &ZipArchive, name: &str) -> Result<String> {
@@ -398,7 +411,96 @@ pub fn extract(
         }));
     }
 
-    // xlsx
+    // Standard xlsx packages use default-namespace XML; calamine handles inline strings,
+    // shared strings, dates and cached formula values consistently. The custom parser below
+    // remains as a constrained fallback for minimal or legacy fixtures.
+    if let Ok(value) = extract_xlsx_calamine(path) {
+        return Ok(value);
+    }
+    extract_xlsx_archive(&archive)
+}
+
+fn xlsx_column_name(mut index: usize) -> String {
+    let mut name = String::new();
+    loop {
+        let rem = index % 26;
+        name.insert(0, char::from(b'A' + rem as u8));
+        if index < 26 {
+            break;
+        }
+        index = index / 26 - 1;
+    }
+    name
+}
+
+fn extract_xlsx_calamine(path: &Path) -> Result<Value> {
+    use calamine::Reader;
+    // 与全自动结构化报价读取保持同一安全上限：不静默截断工作表/行/列，超限时显式标记，
+    // 上层据此禁止引用可能不完整的报价。
+    const MAX_SHEETS: usize = 100;
+    const MAX_ROWS: usize = 50001;
+    const MAX_COLS: usize = 256;
+    const MAX_CELLS: usize = 500_000;
+    let mut workbook = calamine::open_workbook_auto(path).context("xlsx unreadable")?;
+    let names = workbook.sheet_names().to_vec();
+    if names.is_empty() {
+        bail!("xlsx has no sheets");
+    }
+    let mut sheets = Vec::new();
+    let mut truncated = names.len() > MAX_SHEETS;
+    for name in names.iter().take(MAX_SHEETS) {
+        let range = match workbook.worksheet_range(name) {
+            Ok(range) => range,
+            Err(_) => continue,
+        };
+        let total_rows = range.height();
+        let total_cols = range.width();
+        let sheet_truncated = total_rows > MAX_ROWS
+            || total_cols > MAX_COLS
+            || total_rows.saturating_mul(total_cols) > MAX_CELLS;
+        if sheet_truncated {
+            truncated = true;
+        }
+        let rows_to_take = total_rows.min(MAX_ROWS);
+        let cols_to_take = total_cols.min(MAX_COLS);
+        let start_row = range.start().map(|(r, _)| r).unwrap_or(0) as usize;
+        let start_col = range.start().map(|(_, c)| c).unwrap_or(0) as usize;
+        let mut rows = Vec::new();
+        for (row_index, row) in range.rows().take(rows_to_take).enumerate() {
+            let mut cells = Vec::new();
+            for (col_index, cell) in row.iter().take(cols_to_take).enumerate() {
+                let coordinate = format!(
+                    "{}{}",
+                    xlsx_column_name(start_col + col_index),
+                    start_row + row_index + 1
+                );
+                let value = match cell {
+                    calamine::Data::Empty => String::new(),
+                    _ => cell.to_string(),
+                };
+                cells.push(json!({"cell": coordinate, "value": value}));
+            }
+            rows.push(cells);
+        }
+        sheets.push(json!({
+            "name": name,
+            "rows": rows,
+            "truncated": sheet_truncated,
+            "total_rows": total_rows,
+            "total_cols": total_cols,
+        }));
+    }
+    if sheets.is_empty() {
+        bail!("xlsx sheets unreadable");
+    }
+    Ok(json!({
+        "sheets": sheets,
+        "truncated": truncated,
+        "formulas_executed": false
+    }))
+}
+
+fn extract_xlsx_archive(archive: &ZipArchive) -> Result<Value> {
     let shared_strings = if archive
         .entries
         .iter()
@@ -887,6 +989,52 @@ mod tests {
         let res = extract(&p, "xlsx", None, None).unwrap();
         assert_eq!(res["sheets"][0]["rows"][0][0]["value"], "竹叶-47");
         assert_eq!(res["formulas_executed"], false);
+    }
+
+    #[test]
+    fn standard_deflated_xlsx_is_read_via_calamine() {
+        use std::io::{Cursor, Write};
+        let temp = TempDir::new("doc-test-xlsx");
+        let p = temp.path().join("quote.xlsx");
+        let mut body = Vec::new();
+        {
+            let mut zip = zip::ZipWriter::new(Cursor::new(&mut body));
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            let parts = [
+                (
+                    "[Content_Types].xml",
+                    r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#,
+                ),
+                (
+                    "_rels/.rels",
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
+                ),
+                (
+                    "xl/workbook.xml",
+                    r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="销售阶梯" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+                ),
+                (
+                    "xl/_rels/workbook.xml.rels",
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+                ),
+                (
+                    "xl/worksheets/sheet1.xml",
+                    r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>型号</t></is></c><c r="B1" t="inlineStr"><is><t>100个</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>LX842</t></is></c><c r="B2"><v>13.8</v></c></row></sheetData></worksheet>"#,
+                ),
+            ];
+            for (name, content) in parts {
+                zip.start_file(name, options).unwrap();
+                zip.write_all(content.as_bytes()).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        fs::write(&p, body).unwrap();
+        let result = extract(&p, "xlsx", None, None).unwrap();
+        assert_eq!(result["formulas_executed"], false);
+        assert_eq!(result["sheets"][0]["name"], "销售阶梯");
+        assert_eq!(result["sheets"][0]["rows"][1][0]["value"], "LX842");
+        assert_eq!(result["sheets"][0]["rows"][1][1]["value"], "13.8");
     }
 
     #[test]

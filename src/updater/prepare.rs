@@ -155,6 +155,10 @@ fn read_cached_candidate(
     let receipt: DownloadReceipt =
         serde_json::from_slice(&candidate.read("receipt.json", ENVELOPE_LIMIT)?)?;
     let manifest = verified.manifest();
+    anyhow::ensure!(
+        super::check::production_version(&manifest.channel, &manifest.release_id),
+        "stable_only"
+    );
     if receipt.status != "downloaded"
         || receipt.candidate_id != candidate_id
         || receipt.release_id != manifest.release_id
@@ -227,7 +231,7 @@ async fn sign_payload(
 ) -> Result<()> {
     let settings = config.updater.as_ref().context("updater_unconfigured")?;
     let home = std::env::var_os("HOME").context("home_unavailable")?;
-    let installed = PathBuf::from(home).join("Applications/微信客服助手.app");
+    let installed = PathBuf::from(home).join("Applications/Wbot.app");
     let app_meta = fs::symlink_metadata(&installed)?;
     if !app_meta.is_dir() || app_meta.uid() != unsafe { libc::geteuid() } {
         bail!("installed_app_owner_or_type_invalid");

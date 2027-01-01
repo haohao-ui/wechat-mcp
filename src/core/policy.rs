@@ -77,7 +77,7 @@ fn time_label(bubble: &Bubble) -> Option<&str> {
 }
 
 /// Minutes since midnight for a plain "HH:MM" separator; prefixed labels ("昨天 21:30") return None.
-fn clock_minutes(label: &str) -> Option<u32> {
+pub(super) fn clock_minutes(label: &str) -> Option<u32> {
     let (h, m) = label.split_once(':')?;
     let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
     (h < 24 && m < 60 && label.len() <= 5).then_some(h * 60 + m)
@@ -363,12 +363,19 @@ pub fn merge_pages(
                     }
                 }
             }
-            deltas.sort();
-            let shift = if !deltas.is_empty() {
-                deltas[deltas.len() / 2]
-            } else {
-                step
-            };
+            // Equal messages produce cross-pairs one or more rows apart. The
+            // median of all pairs can shift a page by an extra bubble. Prefer
+            // the displacement supported by most rows, breaking ties by step.
+            deltas.sort_unstable();
+            let shift = deltas
+                .iter()
+                .copied()
+                .max_by_key(|candidate| {
+                    let votes = deltas.partition_point(|d| *d <= candidate + 8)
+                        - deltas.partition_point(|d| *d < candidate - 8);
+                    (votes, std::cmp::Reverse((candidate - step).abs()))
+                })
+                .unwrap_or(step);
             offset += shift;
         }
 

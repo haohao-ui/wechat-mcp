@@ -241,10 +241,7 @@ fn session_state(
             .iter()
             .any(|n| crate::core::scheduler::decision(cfg, n, Some(kind)) == "allowed");
     // IDs originate in SQLite, but must still be one safe path component.
-    let safe_id = !id.is_empty()
-        && id
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-');
+    let safe_id = crate::core::state::safe_session_id(id);
     let dir = cfg.state_dir.join("sessions").join(id);
     let read_json = |path| {
         fs::read_to_string(path)
@@ -252,11 +249,7 @@ fn session_state(
             .and_then(|s| serde_json::from_str::<Value>(&s).ok())
     };
     let handoff = if safe_id {
-        match fs::symlink_metadata(dir.join("handoff.json")) {
-            Ok(_) => Some(true),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(false),
-            Err(_) => None,
-        }
+        crate::core::state::handoff_marker(&dir)
     } else {
         None
     };

@@ -135,13 +135,18 @@ pub const ACTION_INTERRUPTED: &[&str] = &["user_input_detected", "target_not_rea
 pub const MAX_EXTRACTED: usize = 24000;
 
 pub fn action_interrupted(error: &str) -> bool {
-    ACTION_INTERRUPTED
-        .iter()
-        .any(|code| error.contains(&format!("invalid(\"{}\")", code)))
+    // The MCP navigator wraps native click failures differently from the worker.
+    (error.starts_with("MCP tool failed: get_messages:")
+        && error
+            .trim_end()
+            .ends_with("wechat_click: user_input_detected"))
+        || ACTION_INTERRUPTED
+            .iter()
+            .any(|code| error.contains(&format!("invalid(\"{}\")", code)))
 }
 
 pub fn layout_unavailable(error: &str) -> bool {
-    error.contains("invalid(\"layout_")
+    error.contains("invalid(\"layout_") || error.contains("uncalibrated_theme")
 }
 
 pub fn must_wait(error: &str) -> bool {
@@ -360,7 +365,26 @@ impl WorkerClient {
         }
         self.active = true;
 
-        match self.connect(3).await {
+        // The worker exits on EOF. Relaunch the installed helper directly
+        // instead of blocking the shared navigator on an unrelated read.
+        #[cfg(target_os = "macos")]
+        if !self.socket_path.exists()
+            && self.base_dir
+                == PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".wechat-rpa")
+            && !self.stop_requested()
+            && !fs::symlink_metadata(&worker_bin)?.file_type().is_symlink()
+        {
+            if let Ok(mut process) = tokio::process::Command::new(&worker_bin)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+            {
+                tokio::spawn(async move {
+                    let _ = process.wait().await;
+                });
+            }
+        }
+        match self.connect(5).await {
             Ok(()) => {
                 let rec = self.recipient.clone();
                 let names = self.names.clone();
@@ -401,7 +425,7 @@ impl WorkerClient {
                 }
                 Some(Ok(_)) => {}
             }
-            match self.connect(60).await {
+            match self.connect(8).await {
                 Ok(()) => {
                     let rec = self.recipient.clone();
                     let names = self.names.clone();
@@ -434,7 +458,7 @@ impl WorkerClient {
 
         let nav_names = self.names.clone();
         self.navigate(&nav_names).await?;
-        self.connect(60).await?;
+        self.connect(8).await?;
         Ok(())
     }
 
@@ -475,6 +499,7 @@ impl WorkerClient {
                     };
                     match self.call("sessions", json!({"names": probe_names})).await {
                         Ok(_) => return Ok(()),
+                        Err(e) if must_wait(&e.to_string()) => return Err(e),
                         Err(_) => {
                             self.close_transport().await;
                         }
@@ -665,11 +690,38 @@ impl WorkerClient {
     }
 
     pub async fn open_session(&mut self, target: &str, target_names: &[String]) -> Result<Value> {
-        self.call(
-            "open_session",
-            json!({"target": target, "target_names": target_names}),
-        )
-        .await
+        let result = self
+            .call(
+                "open_session",
+                json!({"target": target, "target_names": target_names}),
+            )
+            .await;
+        // Only a confirmed absence permits navigation. An ambiguous row,
+        // user interruption or layout failure must never trigger a search.
+        if result
+            .as_ref()
+            .is_err_and(|e| e.to_string().contains("invalid(\"session_row_absent\")"))
+        {
+            if self.navigator.is_some() && !self.stop_requested() {
+                let missing = || anyhow::anyhow!("invalid(\"session_row_not_unique_or_missing\")");
+                self.navigate(target_names).await.map_err(|_| missing())?;
+                return self
+                    .call(
+                        "open_session",
+                        json!({"target":target,"target_names":target_names}),
+                    )
+                    .await
+                    .map_err(|e| {
+                        if e.to_string().contains("session_row_absent") {
+                            missing()
+                        } else {
+                            e
+                        }
+                    });
+            }
+            bail!("invalid(\"session_row_not_unique_or_missing\")");
+        }
+        result
     }
 
     pub async fn retarget(
@@ -1602,6 +1654,36 @@ mod tests {
             50 * 1024 * 1024,
             navigator,
         )
+    }
+
+    #[tokio::test]
+    async fn absent_row_navigates_once_and_rechecks_title() {
+        let temp = TestDir::new();
+        let sock = temp.path().join("worker.sock");
+        let count = Arc::new(AtomicUsize::new(0));
+        let calls = count.clone();
+        let _server = MockWorkerServer::spawn(sock.clone(), move |req| {
+            let id = req["id"].as_u64().unwrap();
+            if req["operation"] == "open_session" {
+                assert_eq!(req["params"]["target"], "b");
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return json!({"id":id, "protocol_version":1, "ok":false,
+                        "error":r#"invalid("session_row_absent")"#});
+                }
+            }
+            json!({"id":id,"protocol_version":1,"ok":true,"result":{"opened":true}})
+        })
+        .await;
+        let nav = Arc::new(MockNavigator::new());
+        let mut client = setup_test_client(&temp, sock, Some(nav.clone()));
+        client.active = true;
+        client.connect(1).await.unwrap();
+        assert_eq!(
+            client.open_session("b", &["b".into()]).await.unwrap()["opened"],
+            true
+        );
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+        assert_eq!(*nav.calls.lock().await, vec![Some("b".into())]);
     }
 
     // --- test_hidden_rows.py ---

@@ -7,6 +7,7 @@ pub mod core;
 pub mod crm;
 pub mod desktop;
 pub mod domain;
+pub mod foundation;
 pub mod gateway;
 pub mod interaction;
 pub mod listeners;

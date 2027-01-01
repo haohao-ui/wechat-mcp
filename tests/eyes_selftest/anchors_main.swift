@@ -24,7 +24,7 @@ struct AnchorsMain {
     static func run() -> Int32 {
         let args = CommandLine.arguments
         guard args.count >= 3 else {
-            fputs("usage: anchors <png> <layout.json> [--shift dx,dy] [--blank <region>] [--patch x,y,w,h,r,g,b]\n", stderr)
+            fputs("usage: anchors <png> <layout.json> [--shift dx,dy] [--blank <region>] [--patch x,y,w,h,r,g,b]...\n", stderr)
             return 1
         }
 
@@ -53,7 +53,7 @@ struct AnchorsMain {
         var shiftDx: Double = 0
         var shiftDy: Double = 0
         var blankRegion: String? = nil
-        var patchParams: (x: Double, y: Double, w: Double, h: Double, r: Double, g: Double, b: Double)? = nil
+        var patchParams: [(x: Double, y: Double, w: Double, h: Double, r: Double, g: Double, b: Double)] = []
 
         var measureOnly = false
         var regionScope: Set<String>? = nil
@@ -79,7 +79,7 @@ struct AnchorsMain {
             } else if opt == "--patch" && i + 1 < args.count {
                 let parts = args[i + 1].split(separator: ",").compactMap { Double($0) }
                 if parts.count == 7 {
-                    patchParams = (parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], parts[6])
+                    patchParams.append((parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], parts[6]))
                 }
                 i += 2
             } else {
@@ -122,8 +122,8 @@ struct AnchorsMain {
             ctx.fill(CGRect(x: rect.x * s, y: cgY, width: rect.w * s, height: rect.h * s))
         }
 
-        // Apply patch if requested
-        if let p = patchParams {
+        // Apply patches in the order given
+        for p in patchParams {
             ctx.setFillColor(red: CGFloat(p.r / 255.0), green: CGFloat(p.g / 255.0), blue: CGFloat(p.b / 255.0), alpha: 1.0)
             let cgY = Double(h) - (p.y + p.h) * s
             ctx.fill(CGRect(x: p.x * s, y: cgY, width: p.w * s, height: p.h * s))

@@ -13,6 +13,8 @@ struct TextLine: Codable {
     let text: String
     let y: Double
     let x: Double
+    let width: Double
+    let height: Double
 }
 
 let imagePath = CommandLine.arguments[1]
@@ -70,7 +72,7 @@ func runVision() -> [TextLine]? {
                 output.append(TextLine(
                     text: candidate.string,
                     y: 1.0 - box.origin.y - box.height,
-                    x: box.origin.x
+                    x: box.origin.x, width: box.width, height: box.height
                 ))
             }
         } catch {

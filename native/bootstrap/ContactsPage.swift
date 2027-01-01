@@ -253,6 +253,8 @@ public struct ContactsPageLogic {
 
     /// 该行是否只是配置（授权名单）预置、从未由微信通讯录同步过。
     public static func isUnsyncedPreset(_ item: ContactProfileItem) -> Bool {
+        // Empty group profiles are normal. Groups do not have a personal WeChat ID.
+        if item.category == "group" { return false }
         let wechat = (item.wechatId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !wechat.isEmpty { return false }
         let hasProfile = item.nickname != nil
@@ -269,6 +271,9 @@ public struct ContactsPageLogic {
     /// 把后端同步错误翻成人话。未知错误退回通用文案，原始错误串放到悬停提示里。
     public static func humanizedSyncError(_ raw: String) -> String {
         let lower = raw.lowercased()
+        if lower.contains("uncalibrated_theme") {
+            return L10n.t(.contactsSyncReasonThemeUnrecognized)
+        }
         if lower.contains("user_input_detected") {
             return L10n.t(.contactsSyncReasonUserInput)
         }
@@ -317,6 +322,30 @@ public struct ContactsPageLogic {
             parts.append(L10n.t(.contactsSyncReasonGeneric))
         }
         return parts.joined(separator: " ")
+    }
+
+    /// 顶部横幅使用的精简摘要：只保留结构化计数；原始 incomplete_reasons 仍完整保留在悬停提示中。
+    public static func conciseSyncReasons(_ sync: ContactsSyncInfo) -> String {
+        var parts: [String] = []
+        if let per = sync.perCategory {
+            let mismatched = per.filter { $0.expected != $0.synced }
+            if !mismatched.isEmpty {
+                let detail = mismatched
+                    .map { "\(categoryTitle($0.category)) \($0.synced)/\($0.expected)" }
+                    .joined(separator: "，")
+                parts.append(detail)
+            }
+        }
+        if let unreadable = sync.unreadableRows, unreadable > 0 {
+            parts.append(L10n.t(.contactsSyncReasonUnreadableFmt, String(describing: unreadable)))
+        }
+        if let review = sync.needsReview, review > 0 {
+            parts.append(L10n.t(.contactsSyncReasonReviewFmt, String(describing: review)))
+        }
+        if sync.stopped == true {
+            parts.append(L10n.t(.contactsSyncReasonStopped))
+        }
+        return parts.isEmpty ? incompleteSyncReasons(sync) : parts.joined(separator: " · ")
     }
 
     public static func applyHandling(
@@ -376,51 +405,6 @@ public struct ContactsPageLogic {
 
 // MARK: - Page-local controls (all colors come from Theme tokens)
 
-/// 次要按钮：白底、1px 描边、深色字（设计稿的「刷新 / 忽略 / 初始化通讯录」类按钮）。
-private final class ContactsSecondaryButton: NSButton {
-    public init(title: String, target: AnyObject? = nil, action: Selector? = nil) {
-        super.init(frame: .zero)
-        self.target = target
-        self.action = action
-        self.title = title
-        setup()
-    }
-
-    public required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    public override var title: String {
-        didSet { updateTitle() }
-    }
-
-    private func setup() {
-        isBordered = false
-        bezelStyle = .regularSquare
-        setButtonType(.momentaryPushIn)
-        focusRingType = .none
-        wantsLayer = true
-        layer?.cornerRadius = 8
-        layer?.borderWidth = 1
-        layer?.masksToBounds = true
-        updateTitle()
-    }
-
-    private func updateTitle() {
-        layer?.backgroundColor = ContactsPageTokens.cardBackground.cgColor
-        layer?.borderColor = Theme.Colors.cardBorder.cgColor
-        attributedTitle = NSAttributedString(string: title, attributes: [
-            .foregroundColor: ContactsPageTokens.textPrimary,
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium)
-        ])
-    }
-
-    public override var intrinsicContentSize: NSSize {
-        let base = super.intrinsicContentSize
-        return NSSize(width: max(base.width + 24, 64), height: 36)
-    }
-}
-
 /// 详情卡底部操作按钮：根据处理方式切换主按钮与次要按钮样式（问题 4：设为忽略必须为次要按钮）。
 private final class DetailActionButton: NSButton {
     public enum Style {
@@ -474,7 +458,7 @@ private final class DetailActionButton: NSButton {
             layer?.borderWidth = 1
             attributedTitle = NSAttributedString(string: title, attributes: [
                 .foregroundColor: ContactsPageTokens.textPrimary,
-                .font: NSFont.systemFont(ofSize: 13, weight: .medium)
+                .font: NSFont.systemFont(ofSize: 12, weight: .medium)
             ])
         case .disabled:
             isEnabled = false
@@ -482,13 +466,13 @@ private final class DetailActionButton: NSButton {
             layer?.borderWidth = 0
             attributedTitle = NSAttributedString(string: title, attributes: [
                 .foregroundColor: ContactsPageTokens.inactiveText,
-                .font: NSFont.systemFont(ofSize: 13)
+                .font: ThemePageStyle.bodyFont
             ])
         }
     }
 
     public override var intrinsicContentSize: NSSize {
-        return NSSize(width: NSView.noIntrinsicMetric, height: 36)
+        return NSSize(width: NSView.noIntrinsicMetric, height: 32)
     }
 }
 
@@ -521,105 +505,6 @@ private final class ContactsTagView: NSView {
 
     public required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
-    }
-}
-
-/// 分段标签按钮：选中绿底白字，未选中白底深色字。
-private final class ContactsSegmentButton: NSButton {
-    public var isSelectedTab: Bool = false {
-        didSet { updateAppearance() }
-    }
-
-    public init(title: String, tag: Int, target: AnyObject?, action: Selector?) {
-        super.init(frame: .zero)
-        self.title = title
-        self.tag = tag
-        self.target = target
-        self.action = action
-        isBordered = false
-        bezelStyle = .regularSquare
-        setButtonType(.momentaryChange)
-        focusRingType = .none
-        wantsLayer = true
-        layer?.cornerRadius = 0
-        layer?.masksToBounds = true
-        updateAppearance()
-    }
-
-    public required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    public override var title: String {
-        didSet { updateAppearance() }
-    }
-
-    private func updateAppearance() {
-        layer?.backgroundColor = (isSelectedTab ? ContactsPageTokens.primary : ContactsPageTokens.cardBackground).cgColor
-        attributedTitle = NSAttributedString(string: title, attributes: [
-            .foregroundColor: isSelectedTab ? ContactsPageTokens.primaryText : ContactsPageTokens.textPrimary,
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium)
-        ])
-    }
-
-    public override var intrinsicContentSize: NSSize {
-        return NSSize(width: super.intrinsicContentSize.width, height: 32)
-    }
-}
-
-/// 分段标签容器：外圈 1px 描边 + 8 圆角，内部选中项绿底。
-private final class ContactsSegmentBar: NSView {
-    private var buttons: [ContactsSegmentButton] = []
-    private let stack = NSStackView()
-
-    public var selectedIndex: Int {
-        get { buttons.firstIndex(where: { $0.isSelectedTab }) ?? 0 }
-        set {
-            for (index, button) in buttons.enumerated() {
-                button.isSelectedTab = (index == newValue)
-            }
-        }
-    }
-
-    public init(titles: [String], target: AnyObject?, action: Selector?) {
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = 8
-        layer?.masksToBounds = true
-        layer?.backgroundColor = ContactsPageTokens.cardBorder.cgColor
-
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.distribution = .fillEqually
-        stack.spacing = 1
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-
-        for (index, title) in titles.enumerated() {
-            let button = ContactsSegmentButton(title: title, tag: index, target: target, action: action)
-            button.translatesAutoresizingMaskIntoConstraints = false
-            buttons.append(button)
-            stack.addArrangedSubview(button)
-        }
-        buttons.first?.isSelectedTab = true
-
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 1),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
-            heightAnchor.constraint(equalToConstant: 34)
-        ])
-    }
-
-    public required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    public func setTitles(_ titles: [String]) {
-        for (index, title) in titles.enumerated() where index < buttons.count {
-            buttons[index].title = title
-        }
     }
 }
 
@@ -700,13 +585,13 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
     private var reviewBannerExpanded: Bool = false
     private var presetBannerExpanded: Bool = false
 
-    private var segmentBar: ContactsSegmentBar!
+    private var segmentBar: WorkspaceTabBar!
 
     /// 顶部操作行：无 Shell 时在内容区顶部展示；接入 Shell 时三个按钮移到 Shell 标题行右侧。
     private var actionRow: NSStackView!
-    private var initSyncButton: ContactsSecondaryButton!
+    private var initSyncButton: BrainSecondaryButton!
     private var quickSyncButton: ThemePrimaryButton!
-    private var refreshButton: ContactsSecondaryButton!
+    private var refreshButton: BrainSecondaryButton!
     private let contactsTable = NSTableView()
     private let emptyLabel = NSTextField(wrappingLabelWithString: "")
 
@@ -721,7 +606,9 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
     private let detailAddedOnLabel = NSTextField(labelWithString: "—")
     private let detailTagsLabel = NSTextField(labelWithString: "—")
     private let detailEnterpriseLabel = NSTextField(labelWithString: "—")
+    private let groupNameButton = NSButton(title:L10n.t(.groupMemberName), target:nil, action:nil)
     private let detailHandlingLabel = NSTextField(labelWithString: "—")
+    private var detailFieldRows: [(label: NSTextField, row: NSStackView)] = []
     private let detailActionBtn: DetailActionButton
 
     public init(context: StatusPanelController) {
@@ -741,6 +628,56 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
     public override func viewDidLoad() {
         super.viewDidLoad()
         setupUI()
+        NotificationCenter.default.addObserver(self, selector: #selector(hostStatusRefreshed(_:)),
+                                               name: hostStatusDidRefreshNotification, object: context)
+    }
+
+    @objc private func hostStatusRefreshed(_ notification: Notification) {
+        guard view.window != nil, !changingReply,
+              let input = notification.userInfo?["input"] as? StatusInput else { return }
+        let current = Set(input.sessions.filter { $0.value.handoff == true }.keys)
+        guard current != manualSessions else { return }
+        manualSessions = current
+        loadContactsData()
+    }
+
+    private var contactAccountID: String?
+    private var changingReply = false
+    private var manualSessions: Set<String>?
+    private var loadGeneration = 0
+    private var syncInFlight = false
+    private var syncPoll: DispatchWorkItem?
+
+    private func hasPendingSync() -> Bool {
+        let path = context.currentRawConfig["state_dir"] as? String ?? "~/Library/Application Support/WeChatRPABot"
+        let state = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        return FileManager.default.fileExists(atPath: state.appendingPathComponent("contacts-sync-request.json").path)
+    }
+
+    private func syncPendingUI() -> Bool {
+        syncPoll?.cancel()
+        let busy = syncInFlight || hasPendingSync()
+        quickSyncButton.isEnabled = !busy
+        initSyncButton.isEnabled = !busy
+        guard busy else { return false }
+        syncStatusRow.isHidden = false
+        syncInfoLabel.stringValue = ContactsPageStrings.syncStarted
+        syncInfoLabel.toolTip = nil
+        syncInfoLabel.textColor = ContactsPageTokens.textSecondary
+        syncInfoLabel.isHidden = false
+        syncInfoIcon.isHidden = true
+        syncBanner.isHidden = true
+        let poll = DispatchWorkItem { [weak self] in
+            guard let self = self, self.view.window != nil else { return }
+            if !self.syncPendingUI() { self.loadContactsData() }
+        }
+        syncPoll = poll
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: poll)
+        return true
+    }
+
+    public override func viewWillAppear() {
+        super.viewWillAppear()
         loadContactsData()
     }
 
@@ -793,11 +730,14 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         let tableWidth = tableCard.bounds.width
         guard tableWidth > 200 else { return }
 
-        let wxWidth: CGFloat = 90
-        let msgsWidth: CGFloat = 55
-        let handlingWidth: CGFloat = 95
-        let fixedTotal = wxWidth + msgsWidth + handlingWidth + 24
-        let remainingForName = max(tableWidth - fixedTotal, 130)
+        let wxWidth: CGFloat = 82
+        let msgsWidth: CGFloat = 50
+        let handlingWidth: CGFloat = tableWidth < 440 ? 110 : 124
+        // Reserve intercell gaps and the scroll view's insets before sizing the name.
+        let gap = contactsTable.intercellSpacing.width * CGFloat(contactsTable.numberOfColumns)
+        let visible = contactsTable.enclosingScrollView?.contentSize.width ?? 0
+        let usable = visible > 0 ? min(visible, tableWidth) : tableWidth
+        let remainingForName = max(usable - wxWidth - msgsWidth - handlingWidth - gap - 14, 76)
 
         if let colName = contactsTable.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("NameCol")) {
             colName.width = remainingForName
@@ -817,7 +757,7 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
 
     private func setupUI() {
         view.wantsLayer = true
-        view.layer?.backgroundColor = ContactsPageTokens.pageBackground.cgColor
+        view.layer?.backgroundColor = Theme.Colors.cardBackground.cgColor
 
         let scrollView = NSScrollView()
         scrollView.hasVerticalScroller = true
@@ -833,7 +773,7 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         let mainStack = NSStackView()
         mainStack.orientation = .vertical
         mainStack.alignment = .leading
-        mainStack.spacing = 16
+        mainStack.spacing = ThemePageStyle.cardSpacing
         mainStack.distribution = .fill
         mainStack.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(mainStack)
@@ -869,7 +809,7 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         // 3. 横幅容器（问题 2：优先级排序、折叠其余横幅，最多两行支持展开）
         setupBanners(in: mainStack)
 
-        // 4. 分类分段标签（选中绿底白字）
+        // 4. 分类标签
         let initialTitles = [
             L10n.t(.contactsTabPersonalCount, 0),
             L10n.t(.contactsTabWorkCount, 0),
@@ -877,7 +817,7 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
             L10n.t(.contactsTabOfficialCount, 0),
             L10n.t(.contactsTabIgnoredCount, 0)
         ]
-        segmentBar = ContactsSegmentBar(titles: initialTitles, target: self, action: #selector(handleCategoryChanged(_:)))
+        segmentBar = WorkspaceTabBar(titles: initialTitles, target: self, action: #selector(handleCategoryChanged(_:)))
         segmentBar.translatesAutoresizingMaskIntoConstraints = false
         mainStack.addArrangedSubview(segmentBar)
         segmentBar.widthAnchor.constraint(equalTo: mainStack.widthAnchor).isActive = true
@@ -934,9 +874,9 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         spacer.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
 
         // 问题 5: 立即同步为主按钮，初始化通讯录与刷新为次要按钮
-        initSyncButton = ContactsSecondaryButton(title: L10n.t(.contactsInitSync), target: self, action: #selector(handleInitSync))
+        initSyncButton = BrainSecondaryButton(title: L10n.t(.contactsInitSync), target: self, action: #selector(handleInitSync))
         quickSyncButton = ThemePrimaryButton(title: L10n.t(.contactsQuickSync), target: self, action: #selector(handleQuickSync))
-        refreshButton = ContactsSecondaryButton(title: L10n.t(.actionRefresh), target: self, action: #selector(handleRefresh))
+        refreshButton = BrainSecondaryButton(title: L10n.t(.actionRefresh), target: self, action: #selector(handleRefresh))
 
         row.addArrangedSubview(spacer)
         row.addArrangedSubview(initSyncButton)
@@ -949,6 +889,7 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         syncStatusRow.orientation = .horizontal
         syncStatusRow.alignment = .centerY
         syncStatusRow.spacing = 6
+        syncStatusRow.heightAnchor.constraint(lessThanOrEqualToConstant: 20).isActive = true
         syncStatusRow.translatesAutoresizingMaskIntoConstraints = false
 
         syncInfoIcon.translatesAutoresizingMaskIntoConstraints = false
@@ -1005,15 +946,15 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         bannersCollapseButton.setButtonType(.momentaryPushIn)
         bannersCollapseButton.focusRingType = .none
         bannersCollapseButton.wantsLayer = true
-        bannersCollapseButton.layer?.cornerRadius = 6
-        bannersCollapseButton.layer?.borderWidth = 1
-        bannersCollapseButton.layer?.borderColor = Theme.Colors.cardBorder.cgColor
-        bannersCollapseButton.layer?.backgroundColor = ContactsPageTokens.cardBackground.cgColor
+        bannersCollapseButton.layer?.cornerRadius = 13
+        bannersCollapseButton.layer?.borderWidth = 0
+        bannersCollapseButton.layer?.backgroundColor = ContactsPageTokens.inactiveBg.cgColor
+        bannersCollapseButton.setContentHuggingPriority(.required, for: .horizontal)
         bannersCollapseButton.translatesAutoresizingMaskIntoConstraints = false
         bannersCollapseButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
         bannersCollapseButton.isHidden = true
         bannersStackView.addArrangedSubview(bannersCollapseButton)
-        bannersCollapseButton.widthAnchor.constraint(equalTo: bannersStackView.widthAnchor).isActive = true
+        bannersCollapseButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 112).isActive = true
 
         bannersStackView.isHidden = true
     }
@@ -1024,11 +965,11 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         card.fillColor = ContactsPageTokens.cardBackground
         card.borderColor = ContactsPageTokens.cardBorder
         card.borderWidth = 1
-        card.cornerRadius = 12
+        card.cornerRadius = 10
         card.titlePosition = .noTitle
         card.translatesAutoresizingMaskIntoConstraints = false
         card.wantsLayer = true
-        card.layer?.cornerRadius = 12
+        card.layer?.cornerRadius = 10
         card.layer?.masksToBounds = true
 
         let tableScroll = NSScrollView()
@@ -1040,25 +981,25 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         let colName = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("NameCol"))
         colName.title = L10n.t(.contactsColName)
         colName.width = 180
-        colName.minWidth = 120
+        colName.minWidth = 76
         contactsTable.addTableColumn(colName)
 
         let colWx = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("WxCol"))
         colWx.title = L10n.t(.contactsColWechat)
-        colWx.width = 90
-        colWx.minWidth = 60
+        colWx.width = 82
+        colWx.minWidth = 64
         contactsTable.addTableColumn(colWx)
 
         let colMsgs = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("MsgsCol"))
         colMsgs.title = L10n.t(.contactsColMsgs)
-        colMsgs.width = 55
-        colMsgs.minWidth = 45
+        colMsgs.width = 50
+        colMsgs.minWidth = 44
         contactsTable.addTableColumn(colMsgs)
 
         let colHandling = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("HandlingCol"))
         colHandling.title = L10n.t(.contactsColHandling)
-        colHandling.width = 95
-        colHandling.minWidth = 85
+        colHandling.width = 124
+        colHandling.minWidth = 110
         contactsTable.addTableColumn(colHandling)
 
         for column in contactsTable.tableColumns {
@@ -1071,13 +1012,13 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
             column.headerCell = header
         }
 
-        // 问题 6: 行高 40，表头 26 高度自绘次要色 12pt 文字
+        // 问题 6: 行高 36，表头 26 高度自绘次要色 12pt 文字
         contactsTable.headerView = ContactsTableHeaderView(frame: NSRect(x: 0, y: 0, width: 0, height: 26))
         contactsTable.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
         contactsTable.intercellSpacing = NSSize(width: 8, height: 0)
         contactsTable.dataSource = self
         contactsTable.delegate = self
-        contactsTable.rowHeight = 40
+        contactsTable.rowHeight = 36
         contactsTable.backgroundColor = ContactsPageTokens.cardBackground
         contactsTable.gridStyleMask = []
         contactsTable.selectionHighlightStyle = .regular
@@ -1087,7 +1028,7 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
 
         emptyLabel.alignment = .center
         emptyLabel.textColor = ContactsPageTokens.textSecondary
-        emptyLabel.font = NSFont.systemFont(ofSize: 13)
+        emptyLabel.font = ThemePageStyle.bodyFont
         emptyLabel.isHidden = true
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
         tableScroll.addSubview(emptyLabel)
@@ -1107,11 +1048,11 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         detailBox.fillColor = ContactsPageTokens.cardBackground
         detailBox.borderColor = ContactsPageTokens.cardBorder
         detailBox.borderWidth = 1
-        detailBox.cornerRadius = 12
+        detailBox.cornerRadius = 10
         detailBox.titlePosition = .noTitle
         detailBox.translatesAutoresizingMaskIntoConstraints = false
         detailBox.wantsLayer = true
-        detailBox.layer?.cornerRadius = 12
+        detailBox.layer?.cornerRadius = 10
         detailBox.layer?.masksToBounds = true
 
         let stack = NSStackView()
@@ -1129,15 +1070,15 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
             stack.bottomAnchor.constraint(equalTo: detailBox.bottomAnchor, constant: -20)
         ])
 
-        let title = NSTextField(labelWithString: L10n.t(.contactsDetailBoxTitle))
-        title.font = NSFont.systemFont(ofSize: 17, weight: .semibold)
-        title.textColor = ContactsPageTokens.textPrimary
-        stack.addArrangedSubview(title)
+        detailBox.setAccessibilityLabel(L10n.t(.contactsDetailBoxTitle))
 
-        detailNameLabel.font = NSFont.systemFont(ofSize: 20, weight: .semibold)
+        detailNameLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
         detailNameLabel.textColor = ContactsPageTokens.textPrimary
         detailNameLabel.lineBreakMode = .byTruncatingTail
-        stack.addArrangedSubview(detailNameLabel)
+        let identity = NSStackView(views: [agentIcon("person.fill", color: Theme.Colors.brand, size: 34), detailNameLabel])
+        identity.alignment = .centerY
+        stack.addArrangedSubview(identity)
+        identity.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
 
         // 预置行来源标记（仅预置行显示）
         let tag = ContactsTagView(
@@ -1182,7 +1123,7 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
             let titleLabel = makeDetailFieldLabel(fTitle)
             titleLabel.widthAnchor.constraint(equalToConstant: 76).isActive = true
 
-            valueLabel.font = NSFont.systemFont(ofSize: 13)
+            valueLabel.font = ThemePageStyle.bodyFont
             valueLabel.textColor = ContactsPageTokens.textPrimary
             valueLabel.alignment = .left
             valueLabel.lineBreakMode = .byTruncatingTail
@@ -1193,6 +1134,7 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
             row.addArrangedSubview(valueLabel)
             fieldsStack.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: fieldsStack.widthAnchor).isActive = true
+            detailFieldRows.append((label: valueLabel, row: row))
         }
         stack.addArrangedSubview(fieldsStack)
         fieldsStack.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -1203,6 +1145,10 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         spacer.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .vertical)
         stack.addArrangedSubview(spacer)
 
+        groupNameButton.target = self
+        groupNameButton.action = #selector(editGroupName)
+        groupNameButton.isHidden = true
+        stack.addArrangedSubview(groupNameButton)
         detailActionBtn.target = self
         detailActionBtn.action = #selector(handleDetailAction)
         detailActionBtn.isEnabled = false
@@ -1213,7 +1159,7 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
 
     private func makeDetailFieldLabel(_ text: String) -> NSTextField {
         let label = NSTextField(labelWithString: text)
-        label.font = NSFont.systemFont(ofSize: 13)
+        label.font = ThemePageStyle.bodyFont
         label.textColor = ContactsPageTokens.textSecondary
         label.alignment = .left
         return label
@@ -1232,13 +1178,15 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
     // MARK: - Data loading
 
     public func loadContactsData() {
+        loadGeneration += 1
+        let generation = loadGeneration
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let run = runControlCommand(executable: controlBinaryPath(), arguments: ["control", "contacts-list", "--json"], timeout: 30)
             do {
                 if run.status == 0, !run.timedOut, let jsonStr = String(data: run.output, encoding: .utf8) {
                     let (payload, counts) = try ContactsPageLogic.parseContactsPayload(json: jsonStr)
                     DispatchQueue.main.async {
-                        self?.applyPayload(payload, counts: counts)
+                        if self?.loadGeneration == generation { self?.applyPayload(payload, counts: counts) }
                     }
                     return
                 }
@@ -1247,16 +1195,18 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
             }
 
             DispatchQueue.main.async {
-                self?.handleLoadFallback()
+                if self?.loadGeneration == generation { self?.handleLoadFallback() }
             }
         }
     }
 
     private func applyPayload(_ payload: ContactsListPayload, counts: ContactsCategoryCounts) {
+        contactAccountID = payload.accountId
         self.allContacts = payload.contacts
         self.reviews = payload.reviews ?? []
         updateTabs(counts: counts)
-        renderSyncStatus(payload.sync)
+        if !syncPendingUI() { renderSyncStatus(payload.sync) }
+        syncStatusRow.isHidden = syncInfoLabel.isHidden
         renderReviewBanner()
         renderPresetBanner()
         updateBannersDisplay()
@@ -1267,20 +1217,22 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         guard let sync = sync else {
             syncInfoLabel.stringValue = L10n.t(.contactsSyncNever)
             syncInfoLabel.textColor = ContactsPageTokens.textSecondary
+            syncInfoLabel.isHidden = false
             syncInfoIcon.isHidden = true
             syncBanner.isHidden = true
             return
         }
 
         if let raw = sync.error, !raw.isEmpty {
-            syncInfoLabel.stringValue = L10n.t(.contactsSyncStatusFailed)
-            syncInfoLabel.textColor = ContactsPageTokens.errorText
-            syncInfoIcon.isHidden = false
-            syncInfoIcon.image = symbolImage("xmark.octagon.fill", tint: ContactsPageTokens.errorDot)
+            // 错误由下方横幅完整呈现，顶部状态行保持收起，避免重复和空白占位。
+            syncInfoLabel.stringValue = ""
+            syncInfoLabel.isHidden = true
+            syncInfoIcon.isHidden = true
             syncInfoLabel.toolTip = raw
             syncBanner.status = .error
             syncBanner.titleText = L10n.t(.contactsSyncStatusFailed)
             syncBanner.messageText = ContactsPageLogic.humanizedSyncError(raw)
+            syncBanner.toolTip = raw
             configureBannerTruncation(syncBanner, isExpanded: syncBannerExpanded)
             return
         }
@@ -1289,18 +1241,19 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         if sync.complete {
             syncInfoLabel.stringValue = L10n.t(.contactsSyncCompleted)
             syncInfoLabel.textColor = ContactsPageTokens.normalText
+            syncInfoLabel.isHidden = false
             syncInfoIcon.isHidden = false
             syncInfoIcon.image = symbolImage("checkmark.circle.fill", tint: ContactsPageTokens.normalDot)
             syncBanner.isHidden = true
         } else {
-            syncInfoLabel.stringValue = L10n.t(.contactsSyncStatusIncomplete)
-            syncInfoLabel.textColor = ContactsPageTokens.warningText
-            syncInfoIcon.isHidden = false
-            syncInfoIcon.image = symbolImage("exclamationmark.triangle.fill", tint: ContactsPageTokens.warningDot)
+            syncInfoLabel.stringValue = ""
+            syncInfoLabel.isHidden = true
+            syncInfoIcon.isHidden = true
             syncBanner.status = .warning
             syncBanner.titleText = L10n.t(.contactsSyncStatusIncomplete)
-            // 完整传入 incompleteSyncReasons，不要解析或改写内部分类键（问题 3）
-            syncBanner.messageText = ContactsPageLogic.incompleteSyncReasons(sync)
+            // 横幅只显示精简计数；完整原始原因保留在悬停提示中。
+            syncBanner.messageText = ContactsPageLogic.conciseSyncReasons(sync)
+            syncBanner.toolTip = ContactsPageLogic.incompleteSyncReasons(sync)
             configureBannerTruncation(syncBanner, isExpanded: syncBannerExpanded)
         }
     }
@@ -1422,6 +1375,8 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
     }
 
     private func handleLoadFallback() {
+        syncStatusRow.isHidden = false
+        syncInfoLabel.isHidden = false
         syncInfoLabel.stringValue = L10n.t(.contactsOffline)
         syncInfoLabel.textColor = ContactsPageTokens.textSecondary
         syncInfoIcon.isHidden = true
@@ -1437,6 +1392,8 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
     }
 
     private func filterDisplayedContacts() {
+        let row = contactsTable.selectedRow
+        let selectedID = displayedContacts.indices.contains(row) ? displayedContacts[row].contactId : nil
         switch selectedCategory {
         case "ignored":
             displayedContacts = allContacts.filter { $0.handling == "ignored" }
@@ -1456,13 +1413,14 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
             clearDetail()
         } else {
             emptyLabel.isHidden = true
-            // 和效果图一致：进入页面即选中第一行并在右侧显示详情
-            contactsTable.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-            showDetail(for: displayedContacts[0])
+            let index = displayedContacts.firstIndex { $0.contactId == selectedID } ?? 0
+            contactsTable.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+            showDetail(for: displayedContacts[index])
         }
     }
 
     private func clearDetail() {
+        groupNameButton.isHidden = true
         detailBox.isHidden = true
         detailSourceTag.isHidden = true
         detailNameLabel.stringValue = L10n.t(.contactsNoSelected)
@@ -1479,6 +1437,10 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
     }
 
     private func showDetail(for item: ContactProfileItem) {
+        groupNameButton.isHidden = item.category != "group"
+        if item.category == "group" {
+            groupNameButton.title = groupName(item).map { L10n.t(.groupMemberName) + " · " + $0 } ?? L10n.t(.groupMemberSet)
+        }
         let isPreset = ContactsPageLogic.isUnsyncedPreset(item)
         detailBox.isHidden = false
         detailSourceTag.isHidden = !isPreset
@@ -1501,11 +1463,20 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
                       detailAddedOnLabel, detailEnterpriseLabel, detailTagsLabel, detailHandlingLabel] {
             label.toolTip = label.stringValue
         }
+        // 精简详情：只展示已有信息的字段，空值不再堆一整列破折号。
+        for entry in detailFieldRows {
+            let value = entry.label.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            entry.row.isHidden = entry.label !== detailHandlingLabel && (value.isEmpty || value == "—")
+        }
 
         // 问题 4: 「设为忽略」用次要按钮（白底描边），不用绿色主按钮（降级操作）；「加入自动回复」使用绿色主按钮
         switch item.handling {
+        case "handoff":
+            detailHandlingLabel.stringValue = L10n.t(.modeManual)
+            detailActionBtn.title = L10n.t(.actionResumeAutoReply)
+            detailActionBtn.buttonStyle = .primary
         case "auto_reply":
-            detailHandlingLabel.stringValue = L10n.t(.termAutoReply)
+            detailHandlingLabel.stringValue = item.category == "group" ? (groupName(item) == nil ? L10n.t(.groupMemberMissing) : L10n.t(.groupMentionOnly)) : L10n.t(.termAutoReply)
             detailActionBtn.title = L10n.t(.contactsActionSetIgnore)
             detailActionBtn.buttonStyle = .secondary
         case "ignored":
@@ -1559,17 +1530,78 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
     }
 
     private func triggerSync(full: Bool) {
-        syncInfoLabel.stringValue = ContactsPageStrings.syncStarted
-        syncInfoLabel.textColor = ContactsPageTokens.textSecondary
-        syncInfoIcon.isHidden = true
-
+        guard !syncPendingUI() else { return }
+        syncInFlight = true
+        loadGeneration += 1
+        _ = syncPendingUI()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            _ = runControlCommand(executable: controlBinaryPath(), arguments: full ? ["control", "contacts-sync", "--full"] : ["control", "contacts-sync"], timeout: 30)
-
+            let run = runControlCommand(executable: controlBinaryPath(), arguments: full ? ["control", "contacts-sync", "--full"] : ["control", "contacts-sync"], timeout: 30)
             DispatchQueue.main.async {
-                self?.loadContactsData()
+                guard let self = self else { return }
+                self.syncInFlight = false
+                guard !self.syncPendingUI() else { return }
+                if run.status == 0 && !run.timedOut {
+                    self.loadContactsData()
+                } else {
+                    self.syncInfoLabel.stringValue = L10n.t(.contactsSyncStatusFailed)
+                    self.syncInfoLabel.textColor = ContactsPageTokens.errorText
+                }
             }
         }
+    }
+
+    private func groupFile(_ item:ContactProfileItem) -> URL? {
+        guard item.category == "group", !item.contactId.isEmpty,
+              !item.contactId.contains("/"), ![".",".."].contains(item.contactId) else { return nil }
+        let path=context.currentRawConfig["state_dir"] as? String ?? "~/Library/Application Support/WeChatRPABot"
+        let root=URL(fileURLWithPath:(path as NSString).expandingTildeInPath).resolvingSymlinksInPath()
+        let file=root.appendingPathComponent("sessions").appendingPathComponent(item.contactId).appendingPathComponent("group-member.json")
+        return file.resolvingSymlinksInPath().path == file.path ? file : nil
+    }
+
+    private func groupName(_ item:ContactProfileItem) -> String? {
+        guard let account=contactAccountID, let file=groupFile(item), let data=try? Data(contentsOf:file),
+              let config=try? JSONDecoder().decode([String:String].self,from:data),
+              config["contact_id"]==item.contactId, config["account_id"]==account,
+              let name=config["name"], !name.isEmpty else { return nil }
+        return name
+    }
+
+    @objc private func editGroupName() {
+        let row=contactsTable.selectedRow
+        guard displayedContacts.indices.contains(row) else { return }
+        let item=displayedContacts[row]
+        if askGroupName(item) { showDetail(for:item) }
+    }
+
+    private func askGroupName(_ item:ContactProfileItem) -> Bool {
+        guard let file=groupFile(item), let account=contactAccountID, !account.isEmpty else { return false }
+        let alert=NSAlert()
+        alert.messageText=L10n.t(.groupMemberTitle)
+        alert.informativeText=L10n.t(.groupMentionHint)
+        let field=NSTextField(frame:NSRect(x:0,y:0,width:250,height:24))
+        field.preserveSingleLineHeight()
+        field.stringValue=groupName(item) ?? ""
+        alert.accessoryView=field
+        alert.addButton(withTitle:L10n.t(.memorySave))
+        alert.addButton(withTitle:L10n.t(.cancel))
+        alert.window.initialFirstResponder=field
+        guard alert.runModal() == .alertFirstButtonReturn, account==contactAccountID else { return false }
+        let name=field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard (1...64).contains(name.count), name.rangeOfCharacter(from:CharacterSet(charactersIn:"@＠\n\r")) == nil,
+              !wechatBroadcastNames.contains(name.precomposedStringWithCompatibilityMapping.lowercased()) else {
+            let error=NSAlert()
+            error.messageText=L10n.t(.groupMemberInvalid)
+            error.runModal()
+            return false
+        }
+        do {
+            let data=try JSONEncoder().encode(["account_id":account,"contact_id":item.contactId,"name":name])
+            try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+            try data.write(to:file,options:.atomic)
+            try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:file.path)
+            return true
+        } catch { showResumeError(); return false }
     }
 
     @objc private func handleDetailAction() {
@@ -1588,6 +1620,25 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
     }
 
     private func applyAndPersistHandling(item: ContactProfileItem, handling: Handling) {
+        guard !changingReply else { contactsTable.reloadData(); return }
+        if handling == .autoReply {
+            guard let account = contactAccountID, !account.isEmpty, !item.contactId.isEmpty,
+                  item.category != "official" else {
+                showResumeError()
+                loadContactsData()
+                return
+            }
+            if item.category == "group", groupName(item) == nil, !askGroupName(item) {
+                contactsTable.reloadData()
+                return
+            }
+            // An allowed contact in handoff already has a rule. Do not rewrite it
+            // (or its aliases) just to release the session.
+            if item.handling == "handoff" {
+                resumeContact(item, account: account)
+                return
+            }
+        }
         let res = ContactsPageLogic.applyHandling(
             config: context.currentRawConfig,
             name: item.displayName,
@@ -1600,8 +1651,13 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         case .success(let updated):
             do {
                 try context.persistConfig(updated, restartCore: false)
-                loadContactsData()
+                if handling == .autoReply, let account = contactAccountID {
+                    resumeContact(item, account: account)
+                } else {
+                    loadContactsData()
+                }
             } catch {
+                loadContactsData()
                 let alert = NSAlert(error: error)
                 alert.runModal()
             }
@@ -1611,6 +1667,28 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
             alert.informativeText = err.message
             alert.runModal()
         }
+    }
+
+    private func resumeContact(_ item: ContactProfileItem, account: String) {
+        changingReply = true
+        loadGeneration += 1
+        let id = item.contactId
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result { try SessionDataClient().resumeContact(id: id, accountID: account) }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.changingReply = false
+                self.loadContactsData()
+                if case .failure = result { self.showResumeError() }
+            }
+        }
+    }
+
+    private func showResumeError() {
+        let alert = NSAlert()
+        alert.messageText = L10n.t(.actionFailedTitle)
+        alert.informativeText = L10n.t(.handoffChangeFailed)
+        alert.runModal()
     }
 
     // MARK: - NSTableViewDataSource & Delegate
@@ -1623,6 +1701,19 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         return ContactsTableRowView()
     }
 
+    // 与处理方式的复选框垂直居中，双行来源标签也保持在行内。
+    private func centeredCell(_ content: NSView) -> NSView {
+        let cell = NSTableCellView()
+        content.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: cell.trailingAnchor),
+            content.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
+        ])
+        return cell
+    }
+
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard row < displayedContacts.count, let colId = tableColumn?.identifier.rawValue else { return nil }
         let item = displayedContacts[row]
@@ -1630,7 +1721,7 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         switch colId {
         case "NameCol":
             let nameLabel = NSTextField(labelWithString: item.displayName)
-            nameLabel.font = NSFont.systemFont(ofSize: 13)
+            nameLabel.font = ThemePageStyle.bodyFont
             nameLabel.textColor = ContactsPageTokens.textPrimary
             nameLabel.lineBreakMode = .byTruncatingTail
             nameLabel.toolTip = item.displayName
@@ -1638,7 +1729,7 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
             let cell = NSStackView()
             cell.orientation = .vertical
             cell.alignment = .leading
-            cell.spacing = 2
+            cell.spacing = 0
             cell.addArrangedSubview(nameLabel)
 
             if ContactsPageLogic.isUnsyncedPreset(item) {
@@ -1649,21 +1740,21 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
                 )
                 cell.addArrangedSubview(tag)
             }
-            return cell
+            return centeredCell(cell)
         case "WxCol":
             let wx = ContactsPageLogic.listWechatText(item)
             let cell = NSTextField(labelWithString: wx)
             cell.lineBreakMode = .byTruncatingTail
             cell.toolTip = wx
-            cell.font = NSFont.systemFont(ofSize: 13)
+            cell.font = ThemePageStyle.bodyFont
             cell.textColor = ContactsPageTokens.textSecondary
-            return cell
+            return centeredCell(cell)
         case "MsgsCol":
             let count = item.messageCount ?? 0
             let cell = NSTextField(labelWithString: "\(count)")
-            cell.font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+            cell.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
             cell.textColor = ContactsPageTokens.textPrimary
-            return cell
+            return centeredCell(cell)
         case "HandlingCol":
             // 问题 4: 行内只保留「自动回复」开关，移除「忽略」按钮；已忽略展示标签，公众号展示不可回复
             let container = NSStackView()
@@ -1684,13 +1775,23 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
                 )
                 container.addArrangedSubview(tag)
             } else {
-                let chk = NSButton(checkboxWithTitle: L10n.t(.termAutoReply), target: self, action: #selector(handleTableAction(_:)))
+                let chk = WorkspaceSwitch()
+                chk.setButtonType(.switch)
+                chk.isBordered = false
+                chk.title = ""
+                chk.target = self
+                chk.action = #selector(handleTableAction(_:))
+                chk.setAccessibilityLabel(L10n.t(.termAutoReply))
                 chk.state = (item.handling == "auto_reply") ? .on : .off
-                chk.font = NSFont.systemFont(ofSize: 13)
+                chk.font = ThemePageStyle.bodyFont
                 chk.contentTintColor = ContactsPageTokens.primary
                 chk.tag = row
                 chk.identifier = NSUserInterfaceItemIdentifier("toggle_auto_reply")
                 container.addArrangedSubview(chk)
+                let offLabel = item.handling == "handoff" ? L10n.t(.modeManual) : L10n.t(.contactsHandlingRecordOnly)
+                let status = ThemePageStyle.body(chk.state == .on ? L10n.t(.termAutoReply) : offLabel)
+                status.textColor = chk.state == .on ? Theme.Colors.brand : Theme.Colors.textSecondary
+                container.addArrangedSubview(status)
             }
             return container
         default:
@@ -1707,6 +1808,8 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
         let nextHandling: Handling
         if actionId == "toggle_auto_reply" {
             nextHandling = (sender.state == .on) ? .autoReply : .recordOnly
+            // Keep the last confirmed position until the command has completed.
+            sender.state = item.handling == "auto_reply" ? .on : .off
         } else if actionId == "ignore" {
             nextHandling = .ignored
         } else if actionId == "unignore" {
@@ -1757,16 +1860,15 @@ public final class ContactsPageController: NSViewController, NSTableViewDataSour
     /// 同步状态留存在内容区顶部的 syncStatusRow，避免在窄窗口下截断（问题 1、5）。
     public func shellPageActionViews() -> [NSView] {
         guard actionRow != nil else { return [] }
-        let actionViews: [NSView] = [initSyncButton, quickSyncButton, refreshButton]
+        let actionViews: [NSView] = [initSyncButton, refreshButton, quickSyncButton]
         for actionView in actionViews {
             if actionRow.arrangedSubviews.contains(actionView) {
                 actionRow.removeArrangedSubview(actionView)
             }
             actionView.removeFromSuperview()
         }
-        if let mainStack = actionRow.superview as? NSStackView {
-            mainStack.setCustomSpacing(0, after: actionRow)
-        }
+        // 按钮移入标题栏后，隐藏带弹性占位视图的整行，让表格占满余高。
+        actionRow.isHidden = true
         return actionViews
     }
 }

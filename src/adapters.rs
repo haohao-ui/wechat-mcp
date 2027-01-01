@@ -7,6 +7,9 @@ use tokio::sync::Mutex;
 use crate::{
     accounts::{AccountDescriptor, AccountKey, Capabilities},
     desktop::actor::DesktopActor,
+    foundation::connector::{
+        Connector, ConnectorAction, ConnectorCapabilities, ConnectorDescriptor, ConnectorFuture,
+    },
     wechat,
 };
 
@@ -22,6 +25,11 @@ pub enum Operation {
         recipient: String,
         message: String,
     },
+    FillInputOnly {
+        recipient: String,
+        message: String,
+    },
+    InspectActiveChat,
     SendFile {
         recipient: String,
         file: wechat::files::FileToSend,
@@ -38,8 +46,12 @@ impl Operation {
     fn timeout_budget(&self) -> Duration {
         match self {
             Self::Focus => Duration::from_secs(60),
-            Self::ListConversations | Self::ReadMessages { .. } => Duration::from_secs(120),
-            Self::SendMessage { .. } | Self::SendFile { .. } => Duration::from_secs(180),
+            Self::ListConversations | Self::ReadMessages { .. } | Self::InspectActiveChat => {
+                Duration::from_secs(120)
+            }
+            Self::SendMessage { .. } | Self::FillInputOnly { .. } | Self::SendFile { .. } => {
+                Duration::from_secs(180)
+            }
             Self::WaitForMessage {
                 timeout_seconds, ..
             } => Duration::from_secs(timeout_seconds.saturating_add(60)),
@@ -49,16 +61,20 @@ impl Operation {
     fn timeout_message(&self, budget: Duration) -> String {
         let seconds = budget.as_secs();
         match self {
-            Self::SendMessage { .. } | Self::SendFile { .. } => format!(
-                "桌面发送操作超时（{seconds} 秒），结果未知；桌面锁已释放，不要盲目重发，请先核对发送状态与微信界面"
-            ),
+            Self::SendMessage { .. } | Self::FillInputOnly { .. } | Self::SendFile { .. } => {
+                format!(
+                    "桌面发送操作超时（{seconds} 秒），结果未知；桌面锁已释放，不要盲目重发，请先核对发送状态与微信界面"
+                )
+            }
             Self::WaitForMessage { .. } => format!(
                 "等待消息超时（{seconds} 秒），桌面锁已释放；请检查微信是否被弹窗或权限对话框阻塞"
             ),
             Self::Focus => format!(
                 "聚焦微信超时（{seconds} 秒），桌面锁已释放；请检查辅助功能/自动化权限或系统弹窗"
             ),
-            Self::ListConversations | Self::ReadMessages { .. } => format!(
+            Self::ListConversations
+            | Self::ReadMessages { .. }
+            | Self::InspectActiveChat => format!(
                 "读取微信界面超时（{seconds} 秒），桌面锁已释放；请检查微信是否被弹窗或权限对话框阻塞"
             ),
         }
@@ -93,17 +109,19 @@ pub trait MessageAdapter: Send + Sync {
 
 pub struct WechatDesktop {
     account: AccountDescriptor,
+    connector_desc: ConnectorDescriptor,
     desktop: DesktopActor,
 }
 
 impl WechatDesktop {
     pub fn new(account_id: String, desktop: Arc<Mutex<()>>) -> Self {
+        let key = AccountKey {
+            platform: "wechat".into(),
+            account_id,
+        };
         Self {
             account: AccountDescriptor {
-                key: AccountKey {
-                    platform: "wechat".into(),
-                    account_id,
-                },
+                key: key.clone(),
                 adapter: "wechat_desktop".into(),
                 binding_id: "local-desktop:WeChat".into(),
                 identity_verified: false,
@@ -115,6 +133,23 @@ impl WechatDesktop {
                     delivery_receipts: false,
                     background_events: false,
                     background_observations: true,
+                    source: "desktop_ocr".into(),
+                },
+            },
+            connector_desc: ConnectorDescriptor {
+                key,
+                connector_type: "wechat_desktop".into(),
+                binding_id: "local-desktop:WeChat".into(),
+                identity_verified: false,
+                capabilities: ConnectorCapabilities {
+                    send_text: true,
+                    fill_input_only: true,
+                    send_file: true,
+                    active_chat_probe: true,
+                    visible_conversations: true,
+                    visible_messages: true,
+                    full_history: false,
+                    delivery_receipts: false,
                     source: "desktop_ocr".into(),
                 },
             },
@@ -172,6 +207,26 @@ impl MessageAdapter for WechatDesktop {
                         "recipient_verified":true,"recipient_verification":"chat_title_ocr",
                         "recipient_verification_note":"标题 OCR 已匹配显示名称，仍不是微信 ID 级核验"})
                 }
+                Operation::FillInputOnly { recipient, message } => {
+                    if recipient.trim().is_empty() || message.trim().is_empty() {
+                        bail!("recipient/message 不能为空");
+                    }
+                    wechat::fill_input_only(&recipient, &message).await?;
+                    json!({"recipient":recipient,"status":"filled_only","delivery":"not_sent",
+                        "recipient_verified":true,"recipient_verification":"chat_title_ocr",
+                        "note":"已填入微信输入框，等待人工确认后发送"})
+                }
+                Operation::InspectActiveChat => {
+                    let probe = wechat::inspect_active_chat().await?;
+                    json!({
+                        "window": {"x": probe.window.0, "y": probe.window.1,
+                                   "width": probe.window.2, "height": probe.window.3},
+                        "recipient": probe.recipient,
+                        "title": probe.title,
+                        "text_lines": probe.text_lines,
+                        "source": "desktop_ocr",
+                    })
+                }
                 Operation::SendFile { recipient, file } => {
                     wechat::send_file(&recipient, &file).await?;
                     json!({"recipient":recipient,"status":"triggered","delivery":"unknown",
@@ -197,6 +252,28 @@ impl MessageAdapter for WechatDesktop {
                 json!({"account":self.account.key,"identity_verified":self.account.identity_verified,"data":data}),
             )
         })
+    }
+}
+
+
+impl Connector for WechatDesktop {
+    fn descriptor(&self) -> &ConnectorDescriptor {
+        &self.connector_desc
+    }
+
+    fn perform(&self, action: ConnectorAction) -> ConnectorFuture<'_> {
+        let op = match action {
+            ConnectorAction::InspectActiveChat => Operation::InspectActiveChat,
+            ConnectorAction::ListConversations => Operation::ListConversations,
+            ConnectorAction::ReadMessages { recipient } => Operation::ReadMessages { recipient },
+            ConnectorAction::FillInputOnly { recipient, message } => {
+                Operation::FillInputOnly { recipient, message }
+            }
+            ConnectorAction::SendMessage { recipient, message } => {
+                Operation::SendMessage { recipient, message }
+            }
+        };
+        self.execute(op)
     }
 }
 
@@ -232,6 +309,15 @@ mod tests {
             .timeout_budget(),
             Duration::from_secs(360)
         );
+        assert_eq!(
+            Operation::InspectActiveChat.timeout_budget(),
+            Duration::from_secs(120)
+        );
+        let fill = Operation::FillInputOnly {
+            recipient: "someone".into(),
+            message: "hello".into(),
+        };
+        assert_eq!(fill.timeout_budget(), Duration::from_secs(180));
         let send = Operation::SendMessage {
             recipient: "someone".into(),
             message: "hello".into(),
@@ -241,6 +327,26 @@ mod tests {
             send.timeout_message(Duration::from_secs(180))
                 .contains("不要盲目重发")
         );
+    }
+
+    #[test]
+    fn wechat_desktop_connector_declares_copilot_capabilities() {
+        let desktop = Arc::new(Mutex::new(()));
+        let adapter = WechatDesktop::new("work".into(), desktop);
+        let desc = adapter.descriptor();
+        assert_eq!(desc.key.platform, "wechat");
+        assert_eq!(desc.key.account_id, "work");
+        assert_eq!(desc.connector_type, "wechat_desktop");
+        assert!(desc.capabilities.fill_input_only);
+        assert!(desc.capabilities.active_chat_probe);
+        assert!(desc.capabilities.visible_messages);
+        assert!(!desc.capabilities.full_history);
+
+        let mut registry = crate::foundation::connector::ConnectorRegistry::default();
+        registry.register(Arc::new(adapter)).unwrap();
+        let listed = registry.list();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].capabilities.fill_input_only);
     }
 
     #[tokio::test]

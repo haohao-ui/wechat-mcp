@@ -519,13 +519,30 @@ public struct ControlRun {
 /// 必须边运行边读完输出再等结束：先 waitUntilExit 再读管道，输出超过管道缓冲（约 64KB）就会互相等死。
 /// 标准错误合并到同一输出管道，供失败诊断；超过 timeout 秒仍未结束则终止并返回 timedOut。
 public func runControlCommand(executable: String, arguments: [String], timeout: Double) -> ControlRun {
+    runLocalControl(executable: executable, arguments: arguments, timeout: timeout, input: nil)
+}
+
+func runLocalControl(executable: String, arguments: [String], timeout: Double, input: Data?) -> ControlRun {
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: executable)
     proc.arguments = arguments
     let pipe = Pipe()
     proc.standardOutput = pipe
-    proc.standardError = pipe
+    let stdin = Pipe()
+    if input != nil {
+        proc.standardInput = stdin
+        proc.standardError = FileHandle.nullDevice
+    } else {
+        proc.standardError = pipe
+    }
     do { try proc.run() } catch { return ControlRun(status: -1, output: Data(), timedOut: false) }
+    if let input {
+        DispatchQueue.global(qos: .utility).async {
+            let writer = stdin.fileHandleForWriting
+            defer { try? writer.close() }
+            try? writer.write(contentsOf: input)
+        }
+    }
 
     let lock = NSLock()
     var collected = Data()

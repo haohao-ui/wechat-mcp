@@ -31,6 +31,7 @@ final class WorkspaceLayout {
         case "sessions": rect = RegionRect(x: 65 / w, y: 60 / h, width: min(250, w - 65) / w, height: (h - 60) / h)
         case "chat": rect = RegionRect(x: 315 / w, y: 60 / h, width: (w - 325) / w, height: (h - 220) / h)
         case "title": rect = RegionRect(x: 250 / w, y: 0, width: (w - 260) / w, height: 50 / h)
+        case "search_panel": rect = RegionRect(x: 60 / w, y: 0, width: min(315, w - 60) / w, height: 1)
         case "search": rect = RegionRect(x: 65 / w, y: 0, width: min(250, w - 65) / w, height: 55 / h)
         default: throw RuntimeFailure("unknown_capture_region")
         }

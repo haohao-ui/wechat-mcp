@@ -150,7 +150,7 @@ impl Store {
         }
         Ok(())
     }
-    fn directory(&self, relative: &Path, create: bool) -> std::io::Result<unix::Dir> {
+    pub(crate) fn directory(&self, relative: &Path, create: bool) -> std::io::Result<unix::Dir> {
         self.root_identity().map_err(std::io::Error::other)?;
         let mut dir = self.base.duplicate()?;
         for c in relative.components() {
@@ -733,7 +733,7 @@ impl Store {
     }
     fn capacity(&self, ctx: &AccountContext, extra: u64) -> Result<()> {
         let mut size = extra;
-        for kind in ["roles", "knowledge"] {
+        for kind in ["roles", "knowledge", "agent-releases", "agent-documents"] {
             let relative = PathBuf::from(format!("brain-profiles/{kind}"));
             let dir = match self.directory(&relative, false) {
                 Ok(d) => d,
@@ -771,7 +771,7 @@ impl Store {
         let limit = self.quota;
         require(size <= limit, "storage_capacity_exceeded")
     }
-    fn persist(&self, relative: &Path, bytes: &[u8], replace: bool) -> Result<()> {
+    pub(crate) fn persist(&self, relative: &Path, bytes: &[u8], replace: bool) -> Result<()> {
         let (dir, name) = self.parent(relative, true)?;
         if !replace && self.exists(relative)? {
             require(
@@ -863,6 +863,16 @@ impl Store {
                     .any(|e| e.role_id == r.role_id && e.draft_revision_id == r.revision_id),
                 "revision_conflict",
             )?;
+        }
+        // Keep the existing immutable revision wire format. Capture the seven
+        // normalized documents together before publishing a new packed revision.
+        if r.persona == r.documents().persona() {
+            let docs = r.documents();
+            let files = super::FILES.into_iter().map(|name| (name, docs.get(name).unwrap_or_default()))
+                .collect::<std::collections::BTreeMap<_,_>>();
+            self.object(ctx, &Self::object_path("agent-documents", &r.role_id, &r.revision_id)?,
+                &serde_json::json!({"owner_account_id":ctx.account_id(), "role_id":r.role_id,
+                    "revision_id":r.revision_id, "files":files}))?;
         }
         self.object(ctx, &path, r)?;
         if let Some(e) = root.roles.iter_mut().find(|e| e.role_id == r.role_id) {
@@ -1038,6 +1048,12 @@ impl Store {
                 } else {
                     Self::ensure_account(&mut root, ctx)?.draft.clone()
                 };
+                let mut checked = HashSet::new();
+                for r in b.default.iter().cloned().chain(b.overrides.iter().map(|o|RoleRef{role_id:o.role_id.clone(),revision_id:o.revision_id.clone()})){
+                    if r.revision_id.starts_with("ag2_") && checked.insert((r.role_id.clone(),r.revision_id.clone())){
+                        crate::core::agent::check_publish(self,&self.role_from(&root,ctx,&r)?)?;
+                    }
+                }
                 let account = Self::ensure_account(&mut root, ctx)?;
                 if matches!(&request.mutation, Mutation::Rollback { .. }) {
                     account.draft = b.clone();
@@ -1285,6 +1301,7 @@ impl Root {
 /// The only unsafe boundary. Every name is a single NUL-free component; no syscall
 /// resolves an untrusted path. All returned descriptors are owned by File and closed
 /// by Drop, including errors. Child directories and files are always O_NOFOLLOW.
+pub(crate) use unix::Dir as LocalDir;
 mod unix {
     use std::{
         ffi::{CStr, CString},
@@ -1295,7 +1312,7 @@ mod unix {
             unix::fs::{MetadataExt, PermissionsExt},
         },
     };
-    pub(super) struct Dir(pub File);
+    pub(crate) struct Dir(pub File);
     fn name(s: &str) -> io::Result<CString> {
         if s.is_empty() || s.contains('/') || s == ".." || s == "." {
             return Err(io::Error::new(
@@ -1311,6 +1328,18 @@ mod unix {
             Ok(Self(self.0.try_clone()?))
         }
         pub fn open(&self, n: &str, flags: i32) -> io::Result<File> {
+            let file = self.open_component(n, flags)?;
+            let m = file.metadata()?;
+            if m.permissions().mode() & 0o077 != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "non-private store entry",
+                ));
+            }
+            Ok(file)
+        }
+        // External workspace files can be readable by the group. Store entries always use open().
+        pub(crate) fn open_component(&self, n: &str, flags: i32) -> io::Result<File> {
             let n = name(n)?;
             // SAFETY: self owns a live directory FD, n is a terminated single component,
             // and mode is supplied for O_CREAT; successful FD ownership transfers to File.
@@ -1328,12 +1357,6 @@ mod unix {
             // SAFETY: openat returned a fresh, uniquely owned descriptor.
             let file = unsafe { File::from_raw_fd(fd) };
             let m = file.metadata()?;
-            if m.permissions().mode() & 0o077 != 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "non-private store entry",
-                ));
-            }
             if flags & libc::O_DIRECTORY == 0 && !m.is_file() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,

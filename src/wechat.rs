@@ -1,8 +1,6 @@
 use anyhow::{Context, Result, anyhow, bail};
 use std::hash::Hasher;
 use std::process::Stdio;
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tracing::{info, warn};
@@ -14,6 +12,21 @@ use crate::messaging::reconcile::{Continuity, reconcile};
 
 pub mod files;
 mod navigation;
+
+// Internal outbox hint. A quoted send must never navigate to a different chat.
+tokio::task_local! { pub(crate) static QUOTE_TAG: Option<String>; }
+tokio::task_local! { pub(crate) static GROUP_SEND: Option<bool>; }
+
+fn guarded_send() -> bool {
+    GROUP_SEND.try_with(Option::is_some).unwrap_or(false)
+}
+
+pub(crate) fn quote_tag(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    use unicode_normalization::UnicodeNormalization;
+    let compact:String = text.nfkc().filter(|c| !c.is_whitespace()).take(12).collect();
+    Sha256::digest(compact.as_bytes())[..12].iter().map(|b| format!("{b:02x}")).collect()
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -310,17 +323,15 @@ pub async fn get_wechat_window_pos() -> Result<(f64, f64)> {
 
 /// 前台激活微信窗口（不含任何按键）
 pub async fn activate_wechat() -> Result<()> {
-    let script = r#"
-        tell application "WeChat" to activate
-        delay 0.15
-        tell application "System Events"
-            tell process "WeChat"
-                set frontmost to true
-            end tell
-        end tell
-    "#;
-
-    run_applescript(script).await?;
+    let output = Command::new(get_click_binary_path())
+        .kill_on_drop(true)
+        .arg("activate")
+        .output()
+        .await
+        .context("微信前台激活助手未就绪")?;
+    if !output.status.success() {
+        bail!("微信前台激活失败 {}", String::from_utf8_lossy(&output.stderr).trim());
+    }
     Ok(())
 }
 
@@ -543,116 +554,10 @@ pub async fn open_chat_conversation(recipient: &str) -> Result<()> {
     if normalize_chat_name(recipient).is_empty() {
         bail!("接收人规范化后不能为空");
     }
-    let (win_x, win_y, _win_w, win_h) = focus_wechat().await?;
-    info!("正在定位联系人/群聊 [{}]...", recipient);
-
+    focus_wechat().await?;
     let window = query_wechat_window().await?;
     ensure_window_observable(&window)?;
-    if navigation::open_if_native(recipient).await? {
-        return Ok(());
-    }
-    if verify_chat_title(recipient).await.is_ok() {
-        return Ok(());
-    }
-    if let Some((cached_x, cached_y)) =
-        cached_chat_location(recipient, window.window_id, window.rect, Instant::now())
-    {
-        info!(
-            "复用会话位置缓存 [{}]：({}, {})",
-            recipient, cached_x, cached_y
-        );
-        mouse_click(cached_x, cached_y).await?;
-        tokio::time::sleep(tokio::time::Duration::from_millis(600)).await;
-        if verify_chat_title(recipient).await.is_ok() {
-            remember_chat_location(recipient, window.window_id, window.rect, cached_x, cached_y);
-            return Ok(());
-        }
-        warn!("会话位置缓存 [{}] 已失效，回退到 OCR 定位", recipient);
-        forget_chat_location();
-    }
-
-    // 方案一：优先通过 Vision OCR 扫描左侧会话列表，实现无感精准直达
-    let list_crop_x = (win_x + 65.0).round() as i64;
-    let list_crop_y = (win_y + 60.0).round() as i64;
-    let list_crop_w = 250i64;
-    let list_crop_h = (win_h - 60.0).round() as i64;
-
-    let tmp_list_img = format!("/tmp/wechat_list_{}.png", std::process::id());
-    let cap_res = crate::desktop::overlay::capture(
-        Command::new("screencapture")
-            .kill_on_drop(true)
-            .args([
-                "-R",
-                &format!(
-                    "{},{},{},{}",
-                    list_crop_x, list_crop_y, list_crop_w, list_crop_h
-                ),
-                "-x",
-                &tmp_list_img,
-            ])
-            .status(),
-    )
-    .await;
-
-    let mut found_in_list = false;
-    if let Ok(st) = cap_res
-        && st.success()
-    {
-        let ocr_bin = get_ocr_binary_path();
-        if let Ok(ocr_out) = Command::new(&ocr_bin)
-            .kill_on_drop(true)
-            .arg(&tmp_list_img)
-            .output()
-            .await
-        {
-            let _ = std::fs::remove_file(&tmp_list_img);
-            if ocr_out.status.success() {
-                let json_str = String::from_utf8_lossy(&ocr_out.stdout);
-                let items: Vec<OcrItem> = serde_json::from_str(json_str.trim()).unwrap_or_default();
-                match match_name_column(&items, recipient) {
-                    NameColumnMatch::Unique(item) => {
-                        // 计算该项在屏幕上的物理 Y 坐标并点击 (稍微向下微调 4px 命中中心)
-                        let target_y = list_crop_y as f64 + (item.y * list_crop_h as f64) + 4.0;
-                        let target_x = win_x + 150.0;
-                        info!(
-                            "在会话列表中找到 [{}]，直接点击坐标: ({}, {})",
-                            recipient, target_x, target_y
-                        );
-                        mouse_click(target_x, target_y).await?;
-                        remember_chat_location(
-                            recipient,
-                            window.window_id,
-                            window.rect,
-                            target_x,
-                            target_y,
-                        );
-                        found_in_list = true;
-                    }
-                    NameColumnMatch::Ambiguous => {
-                        warn!("会话名称 [{}] 存在歧义，转入搜索", recipient)
-                    }
-                    NameColumnMatch::Missing => {}
-                }
-            }
-        }
-    }
-    let _ = std::fs::remove_file(&tmp_list_img);
-
-    if found_in_list {
-        tokio::time::sleep(tokio::time::Duration::from_millis(600)).await;
-        return verify_chat_title(recipient).await;
-    }
-
-    // 方案二：如果左侧列表未直接包含，通过顶部搜索栏输入
-    info!("[{}] 不在最近会话前排，启动全局搜索定位...", recipient);
-    let search_result = navigation::open_legacy_search(recipient, &window).await;
-    if search_result.is_err() {
-        let close_result = key_press("escape").await;
-        if let Err(error) = close_result {
-            warn!("关闭微信搜索框失败: {error:#}");
-        }
-    }
-    search_result
+    navigation::open(recipient, &window).await
 }
 
 #[derive(Debug)]
@@ -703,6 +608,80 @@ where
     TEST_FAULT.scope(Some(fault), f).await
 }
 
+/// 校验目标、定位会话、填入输入框并复核标题与窗口（不触发回车发送）。
+async fn prepare_and_fill_input(recipient: &str, message: &str) -> Result<(), SendError> {
+    if recipient.trim().is_empty() {
+        return Err(SendError::NotSent(anyhow!("接收人不能为空")));
+    }
+    if message.trim().is_empty() {
+        return Err(SendError::NotSent(anyhow!("消息内容不能为空")));
+    }
+
+    let started = std::time::Instant::now();
+    activate_wechat().await.map_err(SendError::NotSent)?;
+    let window = navigation::text_window(recipient).await.map_err(SendError::NotSent)?;
+    let located_ms = started.elapsed().as_millis() as u64;
+    let input_x = window.rect.x + 450.0;
+    let input_y = window.rect.y + window.rect.height - 80.0;
+    info!("向聊天输入框输入正文: ({}, {})", input_x, input_y);
+    if let Err(err) = input_text(input_x, input_y, message).await {
+        return Err(SendError::NotSent(match err {
+            InputError::Mismatch(detail) => {
+                anyhow!("发送前输入正文读回不一致（{detail}），未触发发送")
+            }
+            InputError::NotFront => anyhow!("前台不是微信，未触发发送"),
+            InputError::Failed(e) => e,
+        }));
+    }
+
+    // Never clear a draft in another conversation if the user switched.
+    let input_ms = started.elapsed().as_millis() as u64 - located_ms;
+    if let Some(tag) = QUOTE_TAG.try_with(Clone::clone).ok().flatten() {
+        navigation::verify_quote(&window, &tag).await.map_err(SendError::NotSent)?;
+    }
+    verify_chat_title(recipient).await.map_err(SendError::NotSent)?;
+    navigation::unchanged_window(&window).await.map_err(SendError::NotSent)?;
+    tracing::info!(located_ms, input_ms, total_ms = started.elapsed().as_millis() as u64, "text_fill_timing");
+    Ok(())
+}
+
+fn is_transient_fill_interruption(detail: &str) -> bool {
+    detail.contains("user_input_detected") || detail.contains("target_not_reached")
+}
+
+/// 销售助手模式专用：仅将话术填充到微信输入框，不触发回车发送，由人工核对后发出。
+/// 人工刚点完面板按钮时鼠标可能仍在移动，底层动作会以 user_input_detected 中止本次点击；
+/// 这里在未发送任何内容的前提下短暂退避重试，避免用户看到一次点击就失败。
+pub async fn fill_input_only(recipient: &str, message: &str) -> Result<()> {
+    info!("准备向 [{}] 输入框填充销售助手草稿...", recipient);
+    const MAX_ATTEMPTS: u32 = 4;
+    let mut last_detail = String::new();
+    for attempt in 1..=MAX_ATTEMPTS {
+        match prepare_and_fill_input(recipient, message).await {
+            Ok(()) => {
+                info!("已完成输入框填充，等待人工确认发送");
+                return Ok(());
+            }
+            Err(err) => {
+                let detail = format!("{err}");
+                let transient = is_transient_fill_interruption(&detail);
+                last_detail = detail;
+                if transient && attempt < MAX_ATTEMPTS {
+                    let delay_ms = 400 * u64::from(attempt);
+                    tracing::info!(attempt, delay_ms, "输入框填充被人工操作打断，稍后重试");
+                    tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+    if is_transient_fill_interruption(&last_detail) {
+        anyhow::bail!("填入输入框时检测到鼠标/键盘正在被操作，未写入也未发送；请松开鼠标稍等 1 秒后再点一次「放进微信」");
+    }
+    anyhow::bail!("{last_detail}")
+}
+
 /// 发送微信消息给指定联系人或群组
 pub async fn send_message(recipient: &str, message: &str) -> Result<(), SendError> {
     if let Some(fault) = TEST_FAULT.try_with(|f| *f).ok().flatten() {
@@ -721,52 +700,11 @@ pub async fn send_message(recipient: &str, message: &str) -> Result<(), SendErro
         }
     }
 
-    if !is_wechat_running().await.map_err(SendError::NotSent)? {
-        return Err(SendError::NotSent(anyhow!(
-            "微信客户端未运行，请先启动并登录微信"
-        )));
-    }
-
-    if recipient.trim().is_empty() {
-        return Err(SendError::NotSent(anyhow!("接收人不能为空")));
-    }
-
-    if message.trim().is_empty() {
-        return Err(SendError::NotSent(anyhow!("消息内容不能为空")));
-    }
-
     info!("准备向 [{}] 发送微信消息...", recipient);
-
-    // 1. 定位并打开目标会话
-    open_chat_conversation(recipient)
-        .await
-        .map_err(SendError::NotSent)?;
-
-    // 2. 取窗口位置并向聊天输入框输入正文（输入前先激活微信，确保处于前台）
-    activate_wechat().await.map_err(SendError::NotSent)?;
-    let (win_x, win_y, _win_w, win_h) =
-        get_wechat_window_rect().await.map_err(SendError::NotSent)?;
-    let input_x = win_x + 450.0;
-    let input_y = win_y + win_h - 80.0;
-    info!("向聊天输入框输入正文: ({}, {})", input_x, input_y);
-    if let Err(err) = input_text(input_x, input_y, message).await {
-        return Err(SendError::NotSent(match err {
-            InputError::Mismatch(detail) => {
-                anyhow!("发送前输入正文读回不一致（{detail}），未触发发送")
-            }
-            InputError::NotFront => anyhow!("前台不是微信，未触发发送"),
-            InputError::Failed(e) => e,
-        }));
-    }
-
-    // 3. 复核标题；失败就先清空输入框再返回 NotSent
-    if let Err(err) = verify_chat_title(recipient).await {
-        let _ = clear_input().await;
-        return Err(SendError::NotSent(err));
-    }
-
-    // 4. 回车发送，失败返回 Unknown
+    let started = std::time::Instant::now();
+    prepare_and_fill_input(recipient, message).await?;
     key_press("return").await.map_err(SendError::Unknown)?;
+    tracing::info!(total_ms = started.elapsed().as_millis() as u64, "text_send_timing");
 
     info!("已触发微信发送操作，送达状态未验证");
     Ok(())
@@ -913,7 +851,7 @@ fn same_input_text(actual: &str, expected: &str) -> bool {
     normalize(actual) == normalize(expected)
 }
 
-#[derive(Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize)]
 pub struct OcrItem {
     pub text: String,
     pub x: f64,
@@ -971,7 +909,12 @@ enum NameColumnMatch<'a> {
     Ambiguous,
 }
 
+#[cfg(test)]
 fn match_name_column<'a>(items: &'a [OcrItem], recipient: &str) -> NameColumnMatch<'a> {
+    match_name_column_at_height(items, recipient, 580.)
+}
+
+fn match_name_column_at_height<'a>(items: &'a [OcrItem], recipient: &str, height: f64) -> NameColumnMatch<'a> {
     let recipient = normalize_chat_name(recipient);
     if recipient.is_empty() {
         return NameColumnMatch::Missing;
@@ -987,12 +930,12 @@ fn match_name_column<'a>(items: &'a [OcrItem], recipient: &str) -> NameColumnMat
         .collect();
     ordered.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
 
-    // 与最近会话列表使用相同的 y 分组阈值，但每组只保留最上/最左的名称项。
+    // Use points rather than a fraction of the list height, so tall windows never merge rows.
     let mut groups: Vec<(f64, Option<&OcrItem>)> = Vec::new();
     for item in ordered {
         if let Some((_, name)) = groups
             .iter_mut()
-            .find(|(base_y, _)| (item.y - base_y).abs() < 0.08)
+            .find(|(base_y, _)| (item.y - base_y).abs() * height < 34.)
         {
             if name.is_none() && item.x <= 0.55 {
                 *name = Some(item);
@@ -1044,6 +987,13 @@ fn longest_cjk_run(text: &str) -> &str {
 }
 
 fn check_chat_title(title: &str, recipient: &str) -> Result<()> {
+    if let Some(group) = GROUP_SEND.try_with(|value| *value).ok().flatten() {
+        let has_count = [('(', ')'), ('（', '）')].into_iter().any(|(open,close)| {
+            title.trim().strip_suffix(close).and_then(|body| body.rsplit_once(open))
+                .is_some_and(|(_,count)| !count.trim().is_empty() && count.trim().chars().all(|ch|ch.is_ascii_digit()))
+        });
+        if group != has_count { bail!("聊天类型与目标不符，未触发发送"); }
+    }
     if !title_matches_recipient(title, recipient) {
         bail!(
             "聊天标题核验失败，接收人 [{}]，OCR 标题 [{}]，已停止操作",
@@ -1060,78 +1010,22 @@ pub async fn verify_chat_title(recipient: &str) -> Result<()> {
         ensure_native_snapshot_current(&snapshot).await?;
         return verify_title_items(native_items(&snapshot), recipient);
     }
-    let (win_x, win_y, win_w, _) = get_wechat_window_rect().await?;
-    if win_w <= 325.0 {
-        bail!("微信窗口过窄，无法核验聊天标题");
-    }
-    // 群标题文字可能从聊天区左侧留白开始；从 250pt 起截，避免切掉首个汉字。
-    let region = format!(
-        "{},{},{},50",
-        (win_x + 250.0).round() as i64,
-        win_y.round() as i64,
-        (win_w - 260.0).round() as i64
-    );
-    let tmp_file = std::env::temp_dir().join(format!("wechat_title_{}.png", uuid::Uuid::new_v4()));
-    let result = async {
-        let status = crate::desktop::overlay::capture(
-            Command::new("screencapture")
-                .kill_on_drop(true)
-                .args(["-R", &region, "-x"])
-                .arg(&tmp_file)
-                .status(),
-        )
-        .await
-        .context("截取聊天标题栏失败")?;
-        if !status.success() {
-            bail!("截取聊天标题栏失败，已停止操作");
-        }
-        let output = Command::new(get_ocr_binary_path())
-            .kill_on_drop(true)
-            .arg(&tmp_file)
-            .output()
-            .await
-            .context("执行聊天标题 OCR 失败")?;
-        if !output.status.success() {
-            bail!(
-                "聊天标题 OCR 失败: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            );
-        }
-        let items: Vec<OcrItem> =
-            serde_json::from_slice(&output.stdout).context("聊天标题 OCR 返回不是有效 JSON")?;
-        verify_title_items(items, recipient)
-    }
-    .await;
-    let _ = std::fs::remove_file(&tmp_file);
-    result
+    let window = query_wechat_window().await?;
+    ensure_window_observable(&window)?;
+    verify_title_items(navigation::legacy_title(&window).await?, recipient)
 }
 
 fn verify_title_items(mut items: Vec<OcrItem>, recipient: &str) -> Result<()> {
+    // Keep the complete name area. Toolbar icons at the far right can be
+    // recognized as a separate line, including letters and digits.
+    items.retain(|i| (0.0..0.75).contains(&i.x));
     items.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
-    // 优先要求整个标题文本相等；Tesseract 兜底时标题前后常带图标碎片，
-    // 允许标题栏内某个完整文本块单独相等（仍不接受名字片段）。
     let title = items
         .iter()
         .map(|item| item.text.trim())
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    if check_chat_title(&title, recipient).is_ok() {
-        return Ok(());
-    }
-    for candidate in items
-        .iter()
-        .map(|item| item.text.trim())
-        .filter(|text| !text.is_empty())
-    {
-        let cjk = longest_cjk_run(candidate);
-        if !cjk.is_empty()
-            && (check_chat_title(candidate, recipient).is_ok()
-                || check_chat_title(cjk, recipient).is_ok())
-        {
-            return Ok(());
-        }
-    }
     check_chat_title(&title, recipient)
 }
 
@@ -1201,79 +1095,6 @@ fn file_digest(path: &std::path::Path) -> Result<u64> {
         hasher.write(&buffer[..read]);
     }
     Ok(hasher.finish())
-}
-
-const CHAT_LOCATION_TTL: Duration = Duration::from_secs(10 * 60);
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct CachedChatLocation {
-    window_id: u32,
-    rect: WindowRect,
-    click_x: f64,
-    click_y: f64,
-    captured_at: Instant,
-}
-
-impl CachedChatLocation {
-    fn is_reusable(self, window_id: u32, rect: WindowRect, now: Instant) -> bool {
-        self.window_id == window_id
-            && self.rect == rect
-            && now.duration_since(self.captured_at) <= CHAT_LOCATION_TTL
-    }
-}
-
-#[derive(Debug)]
-struct ChatLocationCache {
-    recipient: String,
-    location: CachedChatLocation,
-}
-
-fn chat_location_cache() -> &'static Mutex<Option<ChatLocationCache>> {
-    static CACHE: OnceLock<Mutex<Option<ChatLocationCache>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(None))
-}
-
-fn cached_chat_location(
-    recipient: &str,
-    window_id: u32,
-    rect: WindowRect,
-    now: Instant,
-) -> Option<(f64, f64)> {
-    let key = normalize_chat_name(recipient);
-    let guard = chat_location_cache().lock().ok()?;
-    let cache = guard.as_ref()?;
-    if cache.recipient != key || !cache.location.is_reusable(window_id, rect, now) {
-        return None;
-    }
-    Some((cache.location.click_x, cache.location.click_y))
-}
-
-fn remember_chat_location(
-    recipient: &str,
-    window_id: u32,
-    rect: WindowRect,
-    click_x: f64,
-    click_y: f64,
-) {
-    let entry = ChatLocationCache {
-        recipient: normalize_chat_name(recipient),
-        location: CachedChatLocation {
-            window_id,
-            rect,
-            click_x,
-            click_y,
-            captured_at: Instant::now(),
-        },
-    };
-    if let Ok(mut guard) = chat_location_cache().lock() {
-        *guard = Some(entry);
-    }
-}
-
-fn forget_chat_location() {
-    if let Ok(mut guard) = chat_location_cache().lock() {
-        *guard = None;
-    }
 }
 
 /// 一帧会话列表截图；截图文件在 Drop 时删除。
@@ -1619,7 +1440,11 @@ fn chat_text_rect(window: WindowRect) -> Result<WindowRect> {
 }
 
 async fn capture_chat_frame() -> Result<ChatFrame> {
-    if let Some(snapshot) = runtime::shared().snapshot(Region::Chat, false).await? {
+    capture_chat_frame_with(false).await
+}
+
+async fn capture_chat_frame_with(refresh: bool) -> Result<ChatFrame> {
+    if let Some(snapshot) = runtime::shared().snapshot(Region::Chat, refresh).await? {
         ensure_native_snapshot_current(&snapshot).await?;
         return Ok(ChatFrame::Native(snapshot));
     }
@@ -1744,6 +1569,71 @@ pub(crate) async fn read_chat_observation(recipient: Option<&str>) -> Result<Cha
     Ok(ChatRead {
         text_lines,
         observation,
+    })
+}
+
+/// 当前活动聊天探测结果（销售助手模式使用；调用方不应据此激活或改动微信窗口）。
+pub struct ActiveChatProbe {
+    pub window: (f64, f64, f64, f64),
+    pub recipient: Option<String>,
+    pub title: Option<String>,
+    pub text_lines: Vec<String>,
+}
+
+fn title_text_from_native(items: &[crate::domain::observation::TextObservation]) -> Option<String> {
+    let mut items: Vec<_> = items
+        .iter()
+        .filter(|item| (0.0..0.75).contains(&item.bounds.x))
+        .collect();
+    items.sort_by(|a, b| {
+        a.bounds
+            .y
+            .total_cmp(&b.bounds.y)
+            .then(a.bounds.x.total_cmp(&b.bounds.x))
+    });
+    let title = items
+        .iter()
+        .map(|item| item.text.trim())
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!title.is_empty()).then_some(title)
+}
+
+fn title_text_from_items(mut items: Vec<OcrItem>) -> Option<String> {
+    items.retain(|i| (0.0..0.75).contains(&i.x));
+    items.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+    let title = items
+        .iter()
+        .map(|item| item.text.trim())
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!title.is_empty()).then_some(title)
+}
+
+/// 读取当前微信活动会话（窗口坐标、会话标题与可见对话文字），不抢占前台焦点。
+pub async fn inspect_active_chat() -> Result<ActiveChatProbe> {
+    if !is_wechat_running().await? {
+        bail!("微信客户端未运行，请先启动并登录微信");
+    }
+    let window = query_wechat_window().await?;
+    ensure_window_observable(&window)?;
+    let frame = capture_chat_frame_with(true).await?;
+    let title = match &frame {
+        ChatFrame::Native(snapshot) => title_text_from_native(&snapshot.title_lines),
+        ChatFrame::Legacy { .. } => title_text_from_items(navigation::legacy_title(&window).await?),
+    };
+    let text_lines = parse_chat_frame(&frame).await?;
+    let recipient = title
+        .as_deref()
+        .map(normalize_chat_name)
+        .filter(|name| !name.is_empty());
+    Ok(ActiveChatProbe {
+        window: (window.rect.x, window.rect.y, window.rect.width, window.rect.height),
+        recipient,
+        title,
+        text_lines,
     })
 }
 
@@ -2387,35 +2277,14 @@ mod send_safety_tests {
     }
 
     #[test]
-    fn cached_location_requires_matching_window_rect_and_ttl() {
-        let now = Instant::now();
-        let location = CachedChatLocation {
-            window_id: 7,
-            rect: rect(10.0, 20.0, 800.0, 600.0),
-            click_x: 160.0,
-            click_y: 240.0,
-            captured_at: now,
-        };
-        assert!(location.is_reusable(
-            7,
-            rect(10.0, 20.0, 800.0, 600.0),
-            now + Duration::from_secs(60)
-        ));
-        assert!(!location.is_reusable(
-            8,
-            rect(10.0, 20.0, 800.0, 600.0),
-            now + Duration::from_secs(60)
-        ));
-        assert!(!location.is_reusable(
-            7,
-            rect(11.0, 20.0, 800.0, 600.0),
-            now + Duration::from_secs(60)
-        ));
-        assert!(!location.is_reusable(
-            7,
-            rect(10.0, 20.0, 800.0, 600.0),
-            now + CHAT_LOCATION_TTL + Duration::from_secs(1)
-        ));
+    fn title_does_not_accept_a_fragment_or_a_matching_secondary_label() {
+        assert!(verify_title_items(vec![item("◎",0.86,0.38),item("张三",0.1,0.38)],"张三").is_ok());
+        assert!(verify_title_items(vec![item("®、 AB",0.81,0.37),item("张三",0.1,0.38)],"张三").is_ok());
+        assert!(verify_title_items(vec![item("张三",0.81,0.38)],"张三").is_err());
+        for title in ["张三VIP", "A张三", "张三2", "张三-客服"] {
+            assert!(verify_title_items(vec![item(title,0.1,0.1)],"张三").is_err());
+        }
+        assert!(verify_title_items(vec![item("张三",0.1,0.1),item("聊天记录",0.4,0.1)],"张三").is_err());
     }
 
     #[test]
@@ -2624,5 +2493,28 @@ mod send_safety_tests {
             assert!(!code.contains("keystroke"), "{name} 仍然包含 keystroke");
             assert!(!code.contains("key code"), "{name} 仍然包含 key code");
         }
+    }
+}
+
+#[tokio::test]
+async fn automatic_send_cannot_cross_chat_types() {
+    for group in [true,false] {
+        GROUP_SEND.scope(Some(group),async{
+            assert_eq!(check_chat_title("同名 (3)","同名").is_ok(),group);
+            assert_eq!(check_chat_title("同名","同名").is_ok(),!group);
+        }).await;
+    }
+}
+
+#[cfg(test)]
+mod fill_retry_tests {
+    #[test]
+    fn transient_fill_interruptions_are_retryable() {
+        assert!(super::is_transient_fill_interruption(
+            "wechat_click input-text 退出状态异常: Some(1): wechat_click: user_input_detected"
+        ));
+        assert!(super::is_transient_fill_interruption("wechat_click: target_not_reached"));
+        assert!(!super::is_transient_fill_interruption("wechat_click: input_readback_mismatch"));
+        assert!(!super::is_transient_fill_interruption("wechat_click: frontmost_not_wechat"));
     }
 }

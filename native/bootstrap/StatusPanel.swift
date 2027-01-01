@@ -57,6 +57,7 @@ public final class StatusPanelController: NSViewController {
     private var currentConfigURL: URL?
     private var rawConfigDict: [String: Any] = [:]
     private var latestItems: [StatusItem] = []
+    var onFirstWatch: (() -> Void)?
     private var latestBotState: String?
 
     public var currentRawConfig: [String: Any] { rawConfigDict }
@@ -310,6 +311,10 @@ public final class StatusPanelController: NSViewController {
         stack.addArrangedSubview(roRow)
 
         // Editable form grid
+        for field in [allowlistField, ignorelistField, maxAttachmentField, maxRepliesField,
+                      cooldownField, quietSecField, maxSecField, contextMsgField, brainTimeoutField] {
+            field.preserveSingleLineHeight()
+        }
         let grid = NSGridView(views: [
             [NSTextField(labelWithString: L10n.t(.allowlist)), allowlistField],
             [NSTextField(labelWithString: L10n.t(.ignorelist)), ignorelistField],
@@ -370,6 +375,11 @@ public final class StatusPanelController: NSViewController {
         let items = evaluate(input)
         latestItems = items
         latestBotState = input.bot.healthState
+        let copilotReady = executionMode == "copilot" && latestBotState == "paused"
+        if (latestBotState == "watching" || copilotReady), case .running = coreSupervisor.currentStatus, let notify = onFirstWatch {
+            onFirstWatch = nil
+            notify()
+        }
 
         for item in items {
             guard let viewGroup = statusItemViews[item.key] else { continue }
@@ -399,6 +409,17 @@ public final class StatusPanelController: NSViewController {
         }
         NotificationCenter.default.post(name: hostStatusDidRefreshNotification, object: self,
                                         userInfo: ["items": items, "input": input])
+    }
+
+    static func sessionHealth(_ snapshot: [String: Any]) -> SessionHealthInput {
+        let state = snapshot["state"] as? String ?? "unknown"
+        let manual = snapshot["handoff"] as? Bool ?? (state == "handoff")
+        // The marker may already have been cleared since the last capture.
+        let stale = !manual && state == "handoff"
+        return SessionHealthInput(state: stale ? "pending" : state,
+                                  reason: stale ? nil : snapshot["reason"] as? String,
+                                  code: stale ? nil : snapshot["code"] as? String,
+                                  handoff: manual)
     }
 
     private func collectStatusInput() -> StatusInput {
@@ -471,13 +492,7 @@ public final class StatusPanelController: NSViewController {
             healthUpdated = hObj["updated_at"] as? Double
             if let sessObj = hObj["sessions"] as? [String: [String: Any]] {
                 for (name, sDict) in sessObj {
-                    let state = sDict["state"] as? String ?? "unknown"
-                    sessionsInput[name] = SessionHealthInput(
-                        state: state,
-                        reason: sDict["reason"] as? String,
-                        code: sDict["code"] as? String,
-                        handoff: state == "handoff"
-                    )
+                    sessionsInput[name] = Self.sessionHealth(sDict)
                 }
             }
         }
@@ -745,6 +760,9 @@ public final class StatusPanelController: NSViewController {
     }
 
     @objc private func handleTogglePause() {
+        if executionMode == "copilot" {
+            return
+        }
         let stateDir = getStateDir()
         do {
             if latestBotState == "paused" {
@@ -875,6 +893,43 @@ public final class StatusPanelController: NSViewController {
         return (items, input)
     }
 
+    /// Current execution mode persisted in config.json: autonomous (全自动) or copilot (销售助手).
+    public var executionMode: String {
+        return (rawConfigDict["execution_mode"] as? String) ?? "autonomous"
+    }
+
+    /// Switch between autonomous and sales-assistant mode, then restart the core so it
+    /// starts or stops the docked wechat_copilot panel.
+    public func setExecutionMode(_ mode: String) {
+        let normalized = (mode == "copilot") ? "copilot" : "autonomous"
+        var newConfig = rawConfigDict
+        newConfig["execution_mode"] = normalized
+        do {
+            try persistConfig(newConfig, restartCore: true)
+            actionMessageLabel.stringValue = normalized == "copilot"
+                ? "已切换到销售助手模式：自动回复暂停，右侧面板将在核心重启后出现。"
+                : "已切换到全自动模式：自动回复恢复，销售助手面板将关闭。"
+            if normalized == "copilot" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    guard let window = NSApp.windows.first(where: {
+                        $0.isVisible && !$0.isMiniaturized && $0.styleMask.contains(.titled)
+                    }) else { return }
+                    if window.attachedSheet == nil {
+                        window.miniaturize(nil)
+                    }
+                }
+            }
+        } catch {
+            actionMessageLabel.stringValue = "切换运行模式失败：\(error.localizedDescription)"
+        }
+        refresh()
+    }
+
+    /// Whether the latest observed bot health is the manually paused state.
+    public var isBotPaused: Bool {
+        return latestBotState == "paused" && executionMode != "copilot"
+    }
+
     public func pauseResumeBot() {
         handleTogglePause()
     }
@@ -908,6 +963,14 @@ public final class StatusPanelController: NSViewController {
 
     public func copyDiagnostics() {
         handleCopyDiagnostics()
+    }
+
+    func mayReferenceModelKey(_ path: String) -> Bool {
+        guard let url = currentConfigURL else { return false }
+        guard let data = try? Data(contentsOf: url),
+              let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return true }
+        let library = ModelLibrary(config)
+        return library.primary.apiKeyFile == path || library.profiles.contains { $0.draft.apiKeyFile == path }
     }
 
     /// Saves the config; `restartCore` restarts serve-core so settings read only at start (brain,

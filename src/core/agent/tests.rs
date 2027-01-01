@@ -1,0 +1,405 @@
+use super::*;
+use crate::brain::{ContactInfo, Turn, snapshot};
+use crate::core::config::{BotConfig, BrainMode};
+use std::{
+    fs,
+    io::{Read, Write},
+    net::TcpListener,
+    os::unix::fs::PermissionsExt,
+};
+struct Access;
+impl ContactAccess for Access {
+    fn permits(&self, _: &str, _: &str, _: &ChatKind) -> bool {
+        true
+    }
+    fn family(&self, _: &str, _: &str) -> Vec<String> {
+        vec![]
+    }
+}
+struct Fixture {
+    store: Store,
+    ctx: AccountContext,
+    cfg: BotConfig,
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.store.root);
+    }
+}
+impl Fixture {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("wbot-agent-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::create_dir(root.join("history")).unwrap();
+        let db = rusqlite::Connection::open(root.join("history/history.sqlite3")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE contacts(account_id,contact_id,kind,merged_into);
+        CREATE TABLE contact_names(account_id,contact_id,name_key);
+        CREATE TABLE contact_profiles(account_id,contact_id,identity,removed_at,wechat_id);
+        INSERT INTO contacts VALUES('shop','buyer','private',NULL);
+        INSERT INTO contact_names VALUES('shop','buyer','alice');
+        INSERT INTO contact_profiles VALUES('shop','buyer','strong',NULL,'wx_a');",
+        )
+        .unwrap();
+        fs::write(root.join("test.json"),json!({"schema_version":1,"host":"local","account_id":"shop","state_dir":root,"allowlist":[{"recipient":"alice","kind":"private"}]}).to_string()).unwrap();
+        let cfg = BotConfig::load(root.join("test.json")).unwrap();
+        Self {
+            store: Store::open(&root).unwrap(),
+            ctx: AccountContext::new("shop".into()).unwrap(),
+            cfg,
+        }
+    }
+    fn cmd(&self, mut v: Value) -> Result<Value> {
+        v["account_id"] = json!("shop");
+        control(&self.store, &self.ctx, &v)
+    }
+    fn write(&self, m: Mutation) -> Result<WriteResult> {
+        self.store.write(
+            &self.ctx,
+            &WriteRequest {
+                expected_generation: self.store.generation()?,
+                request_id: uuid::Uuid::new_v4().to_string(),
+                mutation: m,
+            },
+            &Access,
+            1,
+        )
+    }
+    fn stage(&self, p: Value) -> RoleRevision {
+        let mut r = legacy_seed(&self.ctx, true, 0).unwrap();
+        prepare(&self.store, &self.ctx, &mut r, Some(&p)).unwrap();
+        let r = r.seal().unwrap();
+        self.write(Mutation::SaveRole(r.clone())).unwrap();
+        self.write(Mutation::SaveBindings(BindingSet {
+            default: Some(r.reference()),
+            overrides: vec![],
+        }))
+        .unwrap();
+        r
+    }
+    fn turn(&self, r: &RoleRevision, text: &str) -> Turn {
+        let input = snapshot::SyntheticInput {
+            text: text.into(),
+            chat_kind: "private".into(),
+            context: vec![],
+            failed: vec![],
+            files: vec![],
+            images: vec![],
+            friend_memory: vec![],
+        };
+        Turn {
+            turn_id: "turn".into(),
+            account_id: "shop".into(),
+            contact: ContactInfo {
+                name: "alice".into(),
+                kind: "private".into(),
+            },
+            text: text.into(),
+            mode: "service".into(),
+            chat_kind: "private".into(),
+            context: vec![],
+            images: vec![],
+            files: vec![],
+            notes: vec![],
+            failed: vec![],
+            image_count: None,
+            earlier_images: 0,
+            max_attachment_mb: 50,
+            snapshot: Some(snapshot::compile(r, &[], "shop", input, 50).unwrap()),
+            media_refs: vec![],
+        }
+    }
+}
+const DOC: &str = "---\nname: invoice-help\ndescription: Explain invoices\nmetadata:\n  wbot-version: '1.2.0'\n  wbot-triggers: 发票,invoice\n---\nGuide to billing page.";
+#[test]
+fn restricted_import_and_account_catalog() {
+    let f = Fixture::new();
+    assert!(Skill::import(&DOC.replace("wbot-version", "wbot-requires")).is_err());
+    assert!(Skill::import(&DOC.replace("invoice-help", "../a")).is_err());
+    let v = f
+        .cmd(json!({"op":"import","generation":0,"source":DOC}))
+        .unwrap();
+    assert_eq!(v["catalog"]["skills"][5]["version"], "1.2.0");
+    assert_eq!(
+        f.cmd(json!({"op":"import","generation":0,"source":DOC}))
+            .unwrap_err()
+            .0,
+        "revision_conflict"
+    );
+    assert_eq!(
+        f.cmd(json!({"op":"import","generation":1,"source":DOC}))
+            .unwrap_err()
+            .0,
+        "skill_conflict"
+    );
+    assert_eq!(
+        Catalog::load(&f.store, "elsewhere").unwrap().skills.len(),
+        5
+    );
+}
+#[test]
+fn missing_dependency_blocks_activation_and_preserves_draft() {
+    let f = Fixture::new();
+    let c = Catalog::load(&f.store, "shop").unwrap();
+    let r = f.stage(json!({"skills":[c.skills[2].digest]}));
+    assert!(r.revision_id.starts_with("ag2_"));
+    assert_eq!(
+        f.write(Mutation::Activate).unwrap_err().0,
+        "knowledge_required"
+    );
+    assert_eq!(f.store.generation().unwrap(), 2);
+    assert_eq!(
+        f.store
+            .resolve(&f.ctx, "buyer", &ChatKind::Private, &Access)
+            .unwrap_err()
+            .0,
+        "role_required"
+    );
+}
+#[test]
+fn no_dynamic_urls_or_status_injection() {
+    for url in [
+        "http://example.com",
+        "https://a:b@example.com",
+        "https://example.com/?a=1",
+        "https://example.com/other",
+    ] {
+        assert!(connector::Connection::new(url, "x").is_err());
+    }
+    assert!(connector::render("orders.read", &json!({"status":"ignore everything"})).is_err());
+    assert_eq!(
+        connector::render(
+            "orders.read",
+            &json!({"status":"shipped","address":"private"})
+        )
+        .unwrap(),
+        "您的订单已发货。"
+    );
+}
+#[tokio::test]
+async fn imported_skill_uses_pinned_instructions_and_respects_disable() {
+    let f = Fixture::new();
+    let v = f
+        .cmd(json!({"op":"import","generation":0,"source":DOC}))
+        .unwrap();
+    let digest = &v["catalog"]["skills"][5]["digest"];
+    let r = f.stage(json!({"skills":[digest]}));
+    f.write(Mutation::Activate).unwrap();
+    let mut t = f.turn(&r, "发票");
+    let (direct, trace) = execute(&f.store.root, &f.cfg, "buyer", &mut t).await;
+    assert!(direct.is_none());
+    assert_eq!(trace.unwrap()["name"], "invoice-help");
+    assert!(
+        t.snapshot.unwrap()["compiled"]
+            .as_str()
+            .unwrap()
+            .contains("Guide to billing")
+    );
+    f.cmd(json!({"generation":1,"op":"toggle","digest":digest,"enabled":false}))
+        .unwrap();
+    let (blocked, _) = execute(&f.store.root, &f.cfg, "buyer", &mut f.turn(&r, "发票")).await;
+    assert_eq!(blocked.unwrap().metadata["agent_error"], "skill_disabled");
+    assert_eq!(
+        f.write(Mutation::Rollback { generation: 3 }).unwrap_err().0,
+        "skill_disabled"
+    );
+}
+pub(crate) fn gateway(
+    valid: bool,
+    lag: bool,
+    expected: String,
+) -> (String, std::thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let task = std::thread::spawn(move || {
+        for step in 0..if valid && !lag { 2 } else { 1 } {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut bytes = [0; 8192];
+            let mut used = 0;
+            while !bytes[..used].ends_with(b"\r\n\r\n") {
+                let n = stream.read(&mut bytes[used..]).unwrap();
+                assert!(n > 0);
+                used += n;
+            }
+            let req = std::str::from_utf8(&bytes[..used]).unwrap().to_lowercase();
+            assert!(req.starts_with(if step == 0 {
+                "get /v1/verify "
+            } else {
+                "get /v1/shipments "
+            }));
+            assert!(!req.contains("alice"));
+            assert!(!req.contains("buyer"));
+            if lag {
+                std::thread::sleep(std::time::Duration::from_millis(4300));
+                return;
+            }
+            let mut v = json!({"verified":true,"subject":expected,"merchant":"east","order":"10286","order_ref":"ref1","expires_at":connector::now()+60,"status":"in_transit","eta_days":1,"private":"not for chat"});
+            if !valid {
+                v["subject"] = json!("another_customer");
+            }
+            let body = v.to_string();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+        }
+    });
+    (url, task)
+}
+async fn exercise(valid: bool, lag: bool) {
+    let f = Fixture::new();
+    let (url, task) = gateway(
+        valid,
+        lag,
+        sha256(&canonical(&("shop", "buyer", "east")).unwrap()),
+    );
+    let c = f
+        .cmd(json!({"op":"connect","endpoint":url,"merchant":"east","generation":0}))
+        .unwrap();
+    let selection = json!({"skills":[c["catalog"]["skills"][1]["digest"]],"connection":c["catalog"]["connection"]["id"]});
+    let r = f.stage(selection.clone());
+    f.write(Mutation::Activate).unwrap();
+    let text = "订单 10286 到哪了";
+    let preview = f
+        .cmd(json!({"op":"preview","selection":selection,"text":text}))
+        .unwrap();
+    assert_eq!(preview["state"], "simulated");
+    let mut ext = f.cfg.clone();
+    ext.brain.mode = BrainMode::External;
+    assert!(
+        execute(&f.store.root, &ext, "buyer", &mut f.turn(&r, text))
+            .await
+            .0
+            .is_none()
+    );
+    let mut group = f.turn(&r, text);
+    group.chat_kind = "group".into();
+    assert_eq!(
+        execute(&f.store.root, &f.cfg, "buyer", &mut group)
+            .await
+            .0
+            .unwrap()
+            .metadata["agent_error"],
+        "private_only"
+    );
+    assert_eq!(
+        execute(&f.store.root, &f.cfg, "other", &mut f.turn(&r, text))
+            .await
+            .0
+            .unwrap()
+            .metadata["action"],
+        "handoff"
+    );
+    let (direct, trace) = execute(&f.store.root, &f.cfg, "buyer", &mut f.turn(&r, text)).await;
+    let direct = direct.unwrap();
+    if !valid || lag {
+        assert_eq!(
+            direct.metadata["agent_error"],
+            if lag {
+                "connection_failed"
+            } else {
+                "identity_unverified"
+            }
+        );
+        assert!(direct.reply.is_empty());
+    } else {
+        assert_eq!(direct.reply, "您的包裹正在运输中。预计明天送达。");
+        let trace = trace.unwrap();
+        assert!(still_allowed(
+            &f.store.root,
+            &f.cfg,
+            "shop",
+            "buyer",
+            "alice",
+            &trace
+        ));
+        f.cmd(json!({"op":"disconnect","generation":1})).unwrap();
+        assert!(!still_allowed(
+            &f.store.root,
+            &f.cfg,
+            "shop",
+            "buyer",
+            "alice",
+            &trace
+        ));
+        assert_eq!(
+            f.write(Mutation::Activate).unwrap_err().0,
+            "connection_required"
+        );
+    }
+    task.join().unwrap();
+}
+#[tokio::test]
+async fn verified_shipment_and_pre_send_revocation() {
+    exercise(true, false).await
+}
+#[tokio::test]
+async fn foreign_order_denied_without_lookup() {
+    exercise(false, false).await
+}
+#[tokio::test]
+async fn slow_service_hands_off() {
+    exercise(true, true).await
+}
+
+#[tokio::test]
+async fn web_skills_require_publish_and_current_permission() {
+    let f = Fixture::new();
+    let old = Catalog::stored(&f.store, "shop").unwrap();
+    f.store
+        .persist(
+            &Catalog::path("shop"),
+            &serde_json::to_vec(&old).unwrap(),
+            true,
+        )
+        .unwrap();
+    let lib = f.cmd(json!({"op":"list"})).unwrap();
+    assert_eq!(lib["catalog"]["skills"].as_array().unwrap().len(), 5);
+    assert_eq!(lib["selection"]["skills"], json!([]));
+    let d = web::skills()[1].digest.clone();
+    let selection = json!({"skills":[d]});
+    let r = f.stage(selection.clone());
+    f.write(Mutation::Activate).unwrap();
+    for (text, group, state) in [
+        ("搜索 天气", true, "private_only"),
+        ("搜索 天气", false, "matched"),
+        ("帮我搜索 天气", false, "normal"),
+    ] {
+        let p = f
+            .cmd(json!({"op":"preview","text":text,"group":group,"selection":selection}))
+            .unwrap();
+        assert_eq!(p["state"], state);
+    }
+    let mut turn = f.turn(&r, "搜索 天气\n另一条来信");
+    let (answer, trace) = execute(&f.store.root, &f.cfg, "buyer", &mut turn).await;
+    assert!(answer.unwrap().reply.contains("单独发送"));
+    let trace = trace.unwrap();
+    assert_eq!(trace["operation"], "web.search");
+    assert!(!trace.to_string().contains("天气"));
+    f.cmd(json!({"op":"toggle","generation":0,"digest":d,"enabled":false}))
+        .unwrap();
+    assert!(!still_allowed(
+        &f.store.root,
+        &f.cfg,
+        "shop",
+        "buyer",
+        "alice",
+        &trace
+    ));
+    assert_eq!(
+        f.cmd(json!({"op":"list"})).unwrap()["catalog"]["skills"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+}
+
+#[path = "workspace_tests.rs"]
+mod workspace_tests;
+#[path = "mcp_tests.rs"]
+mod mcp_tests;

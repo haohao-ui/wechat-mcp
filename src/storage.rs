@@ -106,10 +106,40 @@ impl Store {
                 transaction.execute_batch(include_str!("../migrations/001_service_core.sql"))?;
                 transaction
                     .execute_batch(include_str!("../migrations/002_listener_settings.sql"))?;
+                transaction
+                    .execute_batch(include_str!("../migrations/003_agent_foundation.sql"))?;
+                transaction
+                    .execute_batch(include_str!("../migrations/004_knowledge_authority.sql"))?;
+                transaction
+                    .execute_batch(include_str!("../migrations/005_sales_learning.sql"))?;
             }
-            1 => transaction
-                .execute_batch(include_str!("../migrations/002_listener_settings.sql"))?,
-            2 => {}
+            1 => {
+                transaction
+                    .execute_batch(include_str!("../migrations/002_listener_settings.sql"))?;
+                transaction
+                    .execute_batch(include_str!("../migrations/003_agent_foundation.sql"))?;
+                transaction
+                    .execute_batch(include_str!("../migrations/004_knowledge_authority.sql"))?;
+                transaction
+                    .execute_batch(include_str!("../migrations/005_sales_learning.sql"))?;
+            }
+            2 => {
+                transaction
+                    .execute_batch(include_str!("../migrations/003_agent_foundation.sql"))?;
+                transaction
+                    .execute_batch(include_str!("../migrations/004_knowledge_authority.sql"))?;
+                transaction
+                    .execute_batch(include_str!("../migrations/005_sales_learning.sql"))?;
+            }
+            3 => {
+                transaction
+                    .execute_batch(include_str!("../migrations/004_knowledge_authority.sql"))?;
+                transaction
+                    .execute_batch(include_str!("../migrations/005_sales_learning.sql"))?;
+            }
+            4 => transaction
+                .execute_batch(include_str!("../migrations/005_sales_learning.sql"))?,
+            5 => {}
             _ => bail!("数据库版本 {version} 高于支持版本，拒绝打开"),
         }
         transaction.commit()?;

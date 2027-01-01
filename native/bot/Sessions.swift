@@ -31,7 +31,7 @@ func stablePreview(_ text: String) -> String {
         .map(Character.init))
 }
 
-struct SessionRow { var name: String; var y: Double; var time = ""; var preview: [String] = [] }
+struct SessionRow { var name: String; var x: Double; var y: Double; var time = ""; var preview: [String] = [] }
 
 /// Groups OCR lines into rows: a left-aligned line starts a row; nearby lines are its time/preview.
 func groupSessionRows(_ texts: [Text], width: Double) -> [SessionRow] {
@@ -46,7 +46,7 @@ func groupSessionRows(_ texts: [Text], width: Double) -> [SessionRow] {
                 rows[index].preview.append(body)
             }
         } else if text.x <= width*0.75 {
-            rows.append(SessionRow(name:body, y:text.y))
+            rows.append(SessionRow(name:body, x:text.x, y:text.y))
         }
     }
     return rows
@@ -110,6 +110,23 @@ func titleNames(_ full: CGImage) throws -> [String] {
     return try recognize(title).filter { $0.x >= 50 && $0.x < 220 }.map(\.body)
 }
 
+// A fresh list may reorder while the pointer moves. Never reuse a row by index.
+func verifiedRow(_ rows: [SessionRow], accepted: Set<String>, original: SessionRow) -> Bool {
+    let matches = rows.filter { accepted.contains(cleanTitle($0.name)) }
+    guard matches.count == 1, let row = matches.first else { return false }
+    return cleanTitle(row.name) == cleanTitle(original.name)
+        && abs(row.x-original.x) <= 3 && abs(row.y-original.y) <= 3
+}
+
+func rowHitBox(_ row: SessionRow, in list: CGRect) throws -> CGRect {
+    let center = CGPoint(x: list.minX + row.x, y: list.minY + row.y)
+    guard row.x >= list.width * 0.18, row.x <= list.width * 0.75,
+          list.insetBy(dx: 4, dy: 6).contains(center) else {
+        throw Failure.invalid("session_row_out_of_bounds")
+    }
+    return CGRect(x: center.x-2, y: center.y-2, width: 4, height: 4)
+}
+
 /// Opens an allowlisted chat by clicking its session-list row, then verifies the exact title.
 /// Any doubt throws, and the caller falls back to the slower MCP navigation.
 func openSessionRow(_ targets: [String], probe: SessionProbe, capture: () throws -> ([String:Any], CGImage)) throws -> [String:Any] {
@@ -125,41 +142,29 @@ func openSessionRow(_ targets: [String], probe: SessionProbe, capture: () throws
     let x = window["x"] as! Double, y = window["y"] as! Double
     var matches = probe.cachedRows.filter { accepted.contains(cleanTitle($0.name)) }
 
-    // 会话行可能不在当前可见范围内（列表很长或停在别的位置）：先回到顶部，再逐页向下找。
-    // 只有「找不到」时才滚动，避免影响正常一行可见的快速路径。
-    if matches.count != 1 {
-        let listRect = CGRect(x: x + sessionListRect.minX, y: y + sessionListRect.minY,
-                              width: sessionListRect.width, height: sessionListRect.height)
-        func refind() throws -> Bool {
-            Thread.sleep(forTimeInterval: 0.25)
-            let (_, shot) = try capture()
-            _ = try probe.probe(shot, names: targets)
+    // A scan down the list left the unread rows offscreen. Recheck the
+    // top, then let the coordinator use exact-name navigation for absent rows.
+    if matches.isEmpty {
+        let rect = sessionListRect.offsetBy(dx:x, dy:y)
+        for _ in 0..<3 {
+            let before = probe.cachedHash
+            try act { try botActions.scroll(in: rect, lines:Int32(layout.scroll.linesPerTick), ticks: 5) }
+            pauseUI(0.2)
+            let (next, shot) = try capture()
+            guard next["window_id"] as? UInt32 == window["window_id"] as? UInt32,
+                  next["x"] as? Double == x, next["y"] as? Double == y else {
+                throw Failure.invalid("target_not_reached")
+            }
+            _ = try probe.probe(shot, names:targets)
             matches = probe.cachedRows.filter { accepted.contains(cleanTitle($0.name)) }
-            return matches.count == 1
+            if !matches.isEmpty || before == probe.cachedHash { break }
         }
-        // 1) 回到列表顶部（向上滚，最多 12 页）
-        var toTop = 0
-        while toTop < 12 {
-            if try refind() { break }
-            let before = probe.cachedRows.count
-            try act { try botActions.scroll(in: listRect, lines: Int32(layout.scroll.linesPerTick), ticks: 3) }
-            if probe.cachedRows.count == before && toTop > 2 { break }
-            toTop += 1
-        }
-        // 2) 从顶部逐页向下找（最多 12 页）
-        var scanned = 0
-        while matches.count != 1 && scanned < 12 {
-            try act { try botActions.scroll(in: listRect, lines: -Int32(layout.scroll.linesPerTick), ticks: 3) }
-            _ = try refind()
-            scanned += 1
-        }
+        if matches.isEmpty { throw Failure.invalid("session_row_absent") }
     }
-
     guard matches.count == 1, let row = matches.first else { throw Failure.invalid("session_row_not_unique_or_missing") }
-    let local = CGPoint(x:sessionListRect.midX, y:sessionListRect.minY + row.y + layout.sessionRow.nameOffset)
-    // The press lands up to 12pt from this point (effective region of the 40pt row target): keep it in the list.
-    guard sessionListRect.insetBy(dx:0, dy:12).contains(local) else { throw Failure.invalid("session_row_out_of_bounds") }
-    let point = CGPoint(x:x + local.x, y:y + local.y)
+    let list = sessionListRect.offsetBy(dx:x, dy:y)
+    let target = try rowHitBox(row, in:list)
+    let point = CGPoint(x:target.midX,y:target.midY)
     // The topmost window under the point must be WeChat's: never click into another app.
     let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? []
     let hit = rows.first { entry in
@@ -176,13 +181,31 @@ func openSessionRow(_ targets: [String], probe: SessionProbe, capture: () throws
         app.activate(options:[])
         Thread.sleep(forTimeInterval:0.15)
     }
-    // The row's name line: list width, 40pt around the point (effective region ±12pt, never the next row).
-    let list = sessionListRect.offsetBy(dx:x, dy:y)
-    try act { try botActions.click(CGRect(x:x+sessionListRect.minX, y:point.y-20, width:sessionListRect.width, height:40), within:list) }
-    let deadline = began + 2.5
+    func sameWindow(_ current: [String:Any]) -> Bool {
+        current["window_id"] as? UInt32 == window["window_id"] as? UInt32 &&
+        current["x"] as? Double == x && current["y"] as? Double == y &&
+        current["width"] as? Double == window["width"] as? Double &&
+        current["height"] as? Double == window["height"] as? Double
+    }
+    try act {
+        try botActions.click(target, within:list) { landing in
+            let (next, shot) = try capture()
+            guard sameWindow(next), target.contains(landing) else { throw Failure.invalid("target_not_reached") }
+            _ = try probe.probe(shot, names:targets)
+            guard verifiedRow(probe.cachedRows, accepted:accepted, original:row) else {
+                throw Failure.invalid("session_row_not_unique_or_missing")
+            }
+            let front = NSWorkspace.shared.frontmostApplication
+            guard front?.processIdentifier == (hit[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value else {
+                throw Failure.invalid("wechat_row_not_topmost")
+            }
+        }
+    }
+    let deadline = ProcessInfo.processInfo.systemUptime + 2.5
     while ProcessInfo.processInfo.systemUptime < deadline {
         Thread.sleep(forTimeInterval:0.15)
-        let (_, after) = try capture()
+        let (last, after) = try capture()
+        guard sameWindow(last) else { throw Failure.invalid("target_not_reached") }
         if isTarget(try titleNames(after)) {
             return ["opened":true, "clicked":true, "seconds":ProcessInfo.processInfo.systemUptime - began]
         }

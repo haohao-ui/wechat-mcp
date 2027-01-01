@@ -86,6 +86,7 @@ cp "$BUILD_DIR/wechat-cs-host" "$OUT_DIR/Apps/微信客服助手.app/Contents/Ma
 chmod 0755 "$OUT_DIR/Apps/微信客服助手.app/Contents/MacOS/wechat-cs-host"
 
 cp native/bootstrap/brain-default-role.json "$OUT_DIR/Apps/微信客服助手.app/Contents/Resources/brain-default-role.json"
+cp -R native/bootstrap/ProviderLogos native/bootstrap/AgentDefaults "$OUT_DIR/Apps/微信客服助手.app/Contents/Resources/"
 
 cp native/bootstrap/Info.plist "$OUT_DIR/Apps/微信客服助手.app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$OUT_DIR/Apps/微信客服助手.app/Contents/Info.plist"

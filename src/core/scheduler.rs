@@ -38,6 +38,7 @@ pub const WINDOW_UNAVAILABLE: &[&str] = &[
     "layout_unreadable",
     "screen_not_main",
     ROW_NOT_VISIBLE,
+    "session_row_absent",
 ];
 
 pub trait DynToolClient: Send + Sync {
@@ -70,7 +71,25 @@ impl ToolClient for Arc<dyn DynToolClient> {
 }
 
 pub fn is_window_unavailable(err_msg: &str) -> bool {
-    layout_unavailable(err_msg)
+    if err_msg.starts_with("MCP tool failed: get_messages:") && [
+        "未点击", "会话列表重名", "搜索框正在使用", "搜索输入框不唯一", "点击助手未就绪", "微信点击取消",
+    ].iter().any(|reason| err_msg.contains(reason)) {
+        return true;
+    }
+    // focus_wechat reports a plain error marker while the login window is up.
+    // Let the normal window retry path recover without latching a session pause.
+    [
+        crate::wechat::WECHAT_MAIN_WINDOW_UNAVAILABLE,
+        "private bot worker disconnected",
+        "private bot worker timeout",
+        "private GUI bot worker did not become ready",
+        "transport closed",
+        "Broken pipe",
+        "Connection reset by peer",
+    ]
+    .iter()
+    .any(|msg| err_msg.contains(msg))
+        || layout_unavailable(err_msg)
         || WINDOW_UNAVAILABLE.iter().any(|code| {
             err_msg.contains(&format!("invalid(\"{code}\")"))
                 || err_msg.contains(&format!("invalid(\"{code}:"))
@@ -201,9 +220,6 @@ pub fn validate_rules(config: &BotConfig) -> Result<()> {
      -> Result<()> {
         if entries.len() > 200 {
             bail!("{name} must be an array of at most 200 conversations");
-        }
-        if name == "allowlist" && entries.is_empty() {
-            bail!("at least one explicitly allowlisted conversation required");
         }
         let mut seen = HashSet::new();
         for (idx, entry) in entries.iter().enumerate() {
@@ -368,6 +384,12 @@ impl<'a> CaptureAdapter<'a> {
 
 #[allow(refining_impl_trait)]
 impl<'a> Capture for CaptureAdapter<'a> {
+    async fn prepare_quote(&mut self, request: Value) -> Result<()> {
+        let result=self.inner.call("prepare_quote", request).await?;
+        anyhow::ensure!(result["verified"]==true,"quote not verified");
+        Ok(())
+    }
+
     fn frame(&mut self) -> Pin<Box<dyn Future<Output = Result<Frame>> + Send + '_>> {
         self.inner.frame()
     }
@@ -460,12 +482,14 @@ pub struct BotCoordinator {
     pub last_visit: HashMap<String, f64>,
     pub pending: HashMap<String, (f64, i64)>,
     pub layout_mismatches: usize,
+    next_audit: f64,
     pub hidden_rows: HashSet<String>,
     pub history: Arc<HistoryStore>,
     pub ownership: String,
     pub clock: Arc<dyn Fn() -> f64 + Send + Sync>,
     pub session_title_mismatches: HashMap<String, usize>,
     pub logged_events: Arc<Mutex<Vec<Value>>>,
+    pub(super) model_pool: Option<Arc<crate::core::turns::ModelPool>>,
     /// 外部大脑模式下注入；热加会话创建时继承，避免首轮退化到 builtin。
     pub default_brain: Option<crate::core::turns::BrainFn>,
     /// 配置文件里的账号名（状态目录归属）；config.account_id 是当前登录的微信账号
@@ -577,12 +601,14 @@ impl BotCoordinator {
             last_visit: HashMap::new(),
             pending: HashMap::new(),
             layout_mismatches: 0,
+            next_audit: 0.0,
             hidden_rows: HashSet::new(),
             history: history.clone(),
             ownership,
             clock: default_clock,
             session_title_mismatches: HashMap::new(),
             logged_events: Arc::new(Mutex::new(Vec::new())),
+            model_pool: None,
             default_brain: None,
             configured_account_id,
             account_detector: None,
@@ -757,6 +783,7 @@ impl BotCoordinator {
             )?;
             child.stop = self.stop.clone();
             child.brain = self.default_brain.clone();
+            child.model_pool = self.model_pool.clone();
             child.had_incoming = false;
             // 暂停标记在协调器根目录，会话自己的 root 是 sessions/<id>，必须显式告诉它。
             child.pause_marker = Some(self.root.join("admin-pause.json"));
@@ -777,9 +804,18 @@ impl BotCoordinator {
         value.insert("groups_enabled".to_string(), json!(groups_enabled));
         let model_backend = self.config.model_config.backend.clone();
         value.insert("model_backend".to_string(), json!(model_backend));
+        value.insert("execution_mode".to_string(), json!(self.config.execution_mode));
+        if let Ok(panel) = read_json::<Value>(&self.root.join("copilot-panel.json")) {
+            value.insert("copilot_panel".to_string(), panel);
+        }
         value.insert("platform_message_verified".to_string(), json!(false));
 
         let mut sessions_map = Map::new();
+        let active_names: HashSet<&str> = rules
+            .allowlist
+            .iter()
+            .map(|entry| entry.recipient.as_str())
+            .collect();
         if let Some(cap) = &self.capture {
             if let Some(ocr) = cap.ocr_status() {
                 value.insert("ocr".to_string(), json!(ocr));
@@ -787,16 +823,18 @@ impl BotCoordinator {
         }
 
         for (name, child) in &self.sessions {
-            let path = child.root.join("health.json");
-            if path.exists() {
-                if let Ok(child_health) = read_json::<Value>(&path) {
-                    sessions_map.insert(name.clone(), child_health);
-                } else {
-                    sessions_map.insert(name.clone(), json!({"state": "pending"}));
-                }
-            } else {
-                sessions_map.insert(name.clone(), json!({"state": "pending"}));
+            // Old session directories stay on disk, but the live monitoring
+            // list must show only conversations in the current allowlist.
+            if !active_names.contains(name.as_str()) {
+                continue;
             }
+            let mut status = read_json::<Value>(&child.root.join("health.json"))
+                .ok()
+                .filter(Value::is_object)
+                .unwrap_or_else(|| json!({"state":"pending"}));
+            // The last capture state and the current owner of replies are independent.
+            status["handoff"] = json!(crate::core::state::handoff_marker(&child.root).unwrap_or(true));
+            sessions_map.insert(name.clone(), status);
         }
         value.insert("sessions".to_string(), Value::Object(sessions_map));
 
@@ -882,7 +920,8 @@ impl BotCoordinator {
     }
 
     pub async fn connect(&mut self, recipient: &str) -> Result<()> {
-        if self.active_name.as_deref() == Some(recipient) && self.capture.is_some() {
+        if self.active_name.as_deref() == Some(recipient)
+            && self.capture.as_ref().is_some_and(|cap| cap.is_connected()) {
             return Ok(());
         }
         if !self.sessions.contains_key(recipient) {
@@ -916,9 +955,10 @@ impl BotCoordinator {
             return Ok(());
         }
 
+        let visual_target = names.first().context("missing verified chat title")?;
         let switched = if let Some(cap) = &mut self.capture {
             if !cap.is_connected() {
-                cap.prepare_target(recipient, &root, &names, group);
+                cap.prepare_target(visual_target, &root, &names, group);
                 if let Err(e) = cap.start().await {
                     if is_main_window_unavailable(&e) {
                         self.wechat_down_until = (self.clock)() + WECHAT_DOWN_RECHECK_SECS;
@@ -926,7 +966,7 @@ impl BotCoordinator {
                     return Err(e);
                 }
             }
-            cap.retarget(recipient, &root, &names, group).await?;
+            cap.retarget(visual_target, &root, &names, group).await?;
             self.active_name = Some(recipient.to_string());
             let switch = cap.last_switch().unwrap_or_else(|| json!({}));
             self.log_event(
@@ -1027,6 +1067,7 @@ impl BotCoordinator {
 
         match cycle_res {
             Ok(()) => {
+                self.pending.remove(&recipient);
                 self.session_title_mismatches.insert(recipient.clone(), 0);
                 if self.layout_mismatches > 0 {
                     self.clear_layout_waits(&recipient);
@@ -1128,7 +1169,10 @@ impl BotCoordinator {
                 let mut d = Map::new();
                 d.insert("reason".to_string(), json!(reason));
                 child.health("waiting_for_wechat_window", d)?;
-                if !err_str.contains("screen_not_main") && !err_str.contains(ROW_NOT_VISIBLE) {
+                if err_str.contains("session_row_absent") || err_str.contains(ROW_NOT_VISIBLE) {
+                    self.active_name = None;
+                    self.pending.remove(recipient);
+                } else if !err_str.contains("screen_not_main") {
                     self.close_connection().await?;
                 }
                 return Ok(());
@@ -1203,14 +1247,14 @@ impl BotCoordinator {
                                     let echo_val = echo.as_bool().unwrap_or(false);
                                     let cur_echo =
                                         ex.get("echo_observed").and_then(|v| v.as_bool());
-                                    if cur_echo != Some(echo_val) {
+                                    if echo_val && cur_echo != Some(true) {
                                         needs_update = true;
                                     }
                                 }
                                 if needs_update {
                                     let echo_opt = record
                                         .get("client_echo_observed")
-                                        .and_then(|v| v.as_bool());
+                                        .and_then(|v| v.as_bool()).filter(|v| *v);
                                     self.history.update_send(key, status, echo_opt)?;
                                 }
                             }
@@ -1234,8 +1278,41 @@ impl BotCoordinator {
             return Ok(true);
         };
         let child = self.session(entry)?;
-        Ok(child.cursor.as_ref().is_some_and(|c| !c.bubbles.is_empty())
-            || child.root.join("baseline-established.json").exists())
+        // A previous enable period cannot establish the new baseline. Visit immediately
+        // on re-enable, before a fresh badge becomes the event that clears the marker.
+        Ok(!child.root.join("routing-disabled.json").exists()
+            && (child.cursor.as_ref().is_some_and(|c| !c.bubbles.is_empty())
+                || child.root.join("baseline-established.json").exists()))
+    }
+
+    /// Initialization (first baselines) and contacts sync own the WeChat window.
+    /// During those phases message watching is off; normal polling still runs.
+    fn message_watch_disabled(&self) -> bool {
+        if self.root.join("contacts-sync-request.json").exists() {
+            return true;
+        }
+        self.config.allowlist.iter().any(|entry| {
+            self.sessions.get(&entry.recipient).map_or(true, |child| {
+                !child
+                    .cursor
+                    .as_ref()
+                    .is_some_and(|cursor| !cursor.bubbles.is_empty())
+                    && !child.root.join("baseline-established.json").exists()
+            })
+        })
+    }
+
+    /// A pixel change is only a wake-up hint. The next sweep still performs
+    /// allowlist, title, OCR and message continuity checks under the desktop lock.
+    pub(super) async fn watch_changes(&mut self) -> Option<bool> {
+        if self.sessions.is_empty()
+            || self.root.join("admin-pause.json").exists()
+            || self.message_watch_disabled()
+        {
+            return None;
+        }
+        let capture = self.capture.as_mut().filter(|cap| cap.is_connected())?;
+        capture.call("watch_changes", json!({})).await.ok()?["changed"].as_bool()
     }
 
     pub async fn due_sessions(&mut self, names: &[String]) -> Result<HashSet<String>> {
@@ -1258,10 +1335,21 @@ impl BotCoordinator {
             })
             .collect();
 
+        let mut visual_rules = rules.clone();
+        for entry in &mut visual_rules.allowlist {
+            if let Some(child) = self.sessions.get(&entry.recipient) {
+                entry.aliases = Some(child.names.clone());
+            }
+        }
         let mut candidate_list = Vec::new();
         for name in names {
             if let Some(entry) = entries.get(name) {
-                candidate_list.extend(candidate_names(entry));
+                candidate_list.extend(
+                    self.sessions
+                        .get(name)
+                        .map(|c| c.names.clone())
+                        .unwrap_or_else(|| candidate_names(entry)),
+                );
             }
         }
 
@@ -1296,8 +1384,11 @@ impl BotCoordinator {
                             })
                             .cloned()
                             .collect();
+                        // A paused session cannot re-establish the transport.
+                        // Do not strand other contacts behind a paused first row.
+                        keep.retain(|n| !self.sessions.get(n).is_some_and(|s| s.paused));
                         if keep.is_empty() {
-                            keep.extend(names.first().cloned());
+                            keep.extend(names.iter().find(|n| !self.sessions.get(*n).is_some_and(|s| s.paused)).cloned());
                         }
                         return Ok(keep);
                     }
@@ -1307,7 +1398,14 @@ impl BotCoordinator {
 
         let mut rows: HashMap<String, SessionRow> = HashMap::new();
         for row in probe_rows {
-            if let Some(entry) = match_entry(&rules, &row.name, None) {
+            if let Some(entry) = match_entry(&visual_rules, &row.name, None) {
+                if self
+                    .sessions
+                    .get(&entry.recipient)
+                    .is_some_and(|c| !c.names.iter().any(|n| name_key(n) == name_key(&row.name)))
+                {
+                    continue;
+                }
                 rows.insert(entry.recipient.clone(), row);
             }
         }
@@ -1321,46 +1419,53 @@ impl BotCoordinator {
             let prior_opt = self.list_state.get(name).cloned();
             let mut reason: Option<&'static str> = None;
 
-            // Visits are event driven: an unread badge or a changed preview. No periodic
-            // sweep, so hundreds of allowlisted chats cost one list probe, not hundreds of clicks.
+            // One list probe drives normal visits. In steady state only a
+            // visible unread badge can create a new visit.
+            if self.sessions.get(name).is_some_and(|s| s.waiting_for_gap()) {
+                continue;
+            }
             if self.active_name.as_deref() == Some(name) {
                 reason = Some("active");
-            } else if self.sessions.get(name).map_or(false, |s| s.turn.is_some()) {
+            } else if self.sessions.get(name).is_some_and(|s| s.gap_due()) {
+                reason = Some("gap_retry");
+            } else if self.sessions.get(name).is_some_and(|s| s.turn.is_some() && !s.waiting_offscreen()) {
                 reason = Some("turn_open");
             } else if !self.has_baseline(name, &entries)? {
                 // Once per chat ever: the persisted cursor survives restarts.
                 reason = Some("initial");
             } else if let Some(r) = row {
-                match prior_opt.as_ref() {
-                    Some(p) if p.digest.is_some() => {
-                        if p.left {
-                            let bubbles = self
-                                .sessions
-                                .get(name)
-                                .and_then(|s| s.cursor.as_ref())
-                                .map(|c| c.bubbles.as_slice())
-                                .unwrap_or(&[]);
-                            if preview_changed(p, r)
-                                && !shows_last_seen(r.preview_key.as_deref().unwrap_or(""), bubbles)
-                            {
-                                reason = Some("preview_changed");
-                            }
-                        } else if preview_changed(p, r) {
-                            reason = Some("preview_changed");
-                        } else if r.red_pixels >= p.min_red + BADGE_PIXELS {
-                            reason = Some("unread_badge");
-                        }
-                    }
-                    // First list sighting in this process (e.g. after a restart): only a
-                    // visible unread badge means messages arrived while we were not looking.
-                    _ => {
-                        if r.red_pixels >= BADGE_PIXELS {
-                            reason = Some("unread_badge");
-                        }
-                    }
+                // New-message listening is badge-driven only. Text/time/preview
+                // changes never click a conversation without a visible new badge.
+                let fresh_badge = match prior_opt.as_ref() {
+                    Some(p) => r.red_pixels >= p.min_red.saturating_add(BADGE_PIXELS)
+                        // Two rapid switches can miss the cleared-badge frame.
+                        // A still-red row must also have a changed, unseen preview.
+                        || (r.red_pixels >= BADGE_PIXELS && p.min_red >= BADGE_PIXELS
+                            && preview_changed(p, r)
+                            && self.sessions.get(name).is_some_and(|s| !s.group
+                                && s.cursor.as_ref().is_some_and(|frame|
+                                    r.preview_key.as_deref().is_some_and(|key| !key.is_empty()
+                                        && !shows_last_seen(key,&frame.bubbles))))),
+                    // First list sighting after a restart: only a visible badge counts.
+                    None => r.red_pixels >= BADGE_PIXELS,
+                };
+                if fresh_badge {
+                    reason = Some("unread_badge");
                 }
             }
 
+            // Retain the observation before opening the row clears its badge.
+            // No list event may authorize an unconfigured conversation.
+            if let Some(r) = row
+                && r.red_pixels >= BADGE_PIXELS
+                && let Some(child) = self.sessions.get_mut(name)
+                && !child.group
+                && !child.root.join("routing-disabled.json").exists()
+                && (reason == Some("initial") || reason == Some("unread_badge")
+                    || (reason == Some("active") && child.cursor.is_none()))
+            {
+                child.note_unread(now, r.preview_key.clone(), r.preview_time.clone());
+            }
             let state_before = self.list_state.get(name).cloned();
             if let Some(r) = row {
                 let low = match &prior_opt {
@@ -1395,6 +1500,9 @@ impl BotCoordinator {
                 }
             }
 
+            if reason.is_none() && row.is_some() && self.sessions.get(name).is_some_and(|s| s.echo_due()) {
+                reason = Some("echo_check");
+            }
             if reason.is_none() && self.pending.contains_key(name) {
                 reason = Some("pending");
             }
@@ -1415,7 +1523,7 @@ impl BotCoordinator {
 
             if let Some(res) = reason {
                 due.insert(name.clone());
-                if res == "preview_changed" || res == "unread_badge" {
+                if res == "unread_badge" {
                     let y_coord = row.map(|r| r.y).unwrap_or(0);
                     self.pending.entry(name.clone()).or_insert((now, -y_coord));
                 }
@@ -1432,6 +1540,30 @@ impl BotCoordinator {
                     );
                 }
             }
+        }
+
+        // A row can leave the visible list between badge detection and the
+        // actual read. Continue only work already triggered by a badge, turn
+        // or a previously detected continuity gap.
+        let hidden_work = names
+            .iter()
+            .filter(|n| {
+                self.hidden_rows.contains(*n)
+                    && self.sessions.get(*n).is_some_and(|s| {
+                        !s.paused
+                            && !s.waiting_for_gap()
+                            && ((s.turn.is_some() && !s.waiting_offscreen()) || s.gap_due() || self.pending.contains_key(*n))
+                    })
+                    && self.last_visit.get(*n).is_none_or(|t| now - *t >= 3.0)
+            })
+            .min_by(|a, b| {
+                self.last_visit
+                    .get(*a)
+                    .partial_cmp(&self.last_visit.get(*b))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+        if let Some(name) = hidden_work {
+            due.insert(name.clone());
         }
 
         if list_state_changed {
@@ -1582,7 +1714,61 @@ impl BotCoordinator {
         Ok(())
     }
 
+    async fn start_ready_text(&mut self, active:&[String]) {
+        for name in active {
+            if let Some(s) = self.sessions.get_mut(name)
+                && let Err(err) = s.start_ready_text().await {
+                tracing::warn!(error=%err,"background_text_deferred");
+            }
+        }
+    }
+
+    fn order_visits(&self, allowed: &mut [AllowlistEntry]) {
+        let active_opt = self.active_name.as_deref();
+        allowed.sort_by(|a, b| {
+            // Give newly detected chats a turn before a deep history retry.
+            let retry = |name: &str| self.sessions.get(name).is_some_and(|s| s.gap_due());
+            let retry_order = retry(&a.recipient).cmp(&retry(&b.recipient));
+            if !retry_order.is_eq() {
+                return retry_order;
+            }
+            // Observe an echo already on screen before leaving. Otherwise
+            // opening a newly badged chat would immediately switch back for
+            // the old echo, then back again to send the new reply.
+            let a_is_active = active_opt == Some(a.recipient.as_str());
+            let b_is_active = active_opt == Some(b.recipient.as_str());
+            if a_is_active != b_is_active {
+                return b_is_active.cmp(&a_is_active);
+            }
+            let echo_only = |name: &str| {
+                !self.pending.contains_key(name) && self.sessions.get(name)
+                    .is_some_and(|s| s.turn.is_none() && s.echo_due())
+            };
+            let priority = echo_only(&a.recipient).cmp(&echo_only(&b.recipient));
+            if !priority.is_eq() { return priority; }
+            let a_pen = self
+                .pending
+                .get(&a.recipient)
+                .copied()
+                .unwrap_or((f64::INFINITY, 0));
+            let b_pen = self
+                .pending
+                .get(&b.recipient)
+                .copied()
+                .unwrap_or((f64::INFINITY, 0));
+            a_pen
+                .partial_cmp(&b_pen)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+    }
+
     pub async fn sweep(&mut self) -> Result<()> {
+        if self.config.execution_mode == crate::foundation::ExecutionMode::Copilot {
+            let mut d = Map::new();
+            d.insert("reason".to_string(), json!("copilot_mode"));
+            self.health("paused", d)?;
+            return Ok(());
+        }
         let admin_pause = self.root.join("admin-pause.json");
         if admin_pause.exists() {
             // 暂停只停自动回复：手动发起的通讯录同步（及其断点续做）照常处理，每日自动同步不跑
@@ -1601,6 +1787,12 @@ impl BotCoordinator {
             };
             if back {
                 self.wechat_down_until = 0.0;
+                // Reattach transport only. Do not click a conversation just
+                // because the window became available; a red badge or an
+                // existing turn/baseline will schedule any visit.
+                if let Some(cap) = self.capture.as_mut() {
+                    let _ = cap.start().await;
+                }
             } else {
                 // 不激活微信、不改窗口、不重连：等用户登录
                 let mut d = Map::new();
@@ -1611,9 +1803,6 @@ impl BotCoordinator {
         }
 
         let _ = self.serve_friend_requests().await;
-
-        // 处理通讯录同步请求与增量同步
-        let _ = self.serve_contacts_sync().await;
 
         let rules = self.rules()?;
         let targets = rules.allowlist.clone();
@@ -1676,34 +1865,54 @@ impl BotCoordinator {
                 }
                 continue;
             }
+            if target.kind == "private" {
+                let titles = self.history.chat_titles(
+                    &self.config.account_id,
+                    &cid,
+                    candidate_names(target),
+                )?;
+                let titles = titles.filter(|names| {
+                    names.iter().all(|n| {
+                        decision(&rules, n, None) != "ignored"
+                            && match_entry(&rules, n, None)
+                                .is_none_or(|e| e.recipient == target.recipient)
+                    })
+                });
+                let Some(titles) = titles else {
+                    if self.active_name.as_ref() == Some(&target.recipient) {
+                        self.close_capture().await?;
+                    }
+                    let mut details = Map::new();
+                    details.insert("reason".into(), json!("contact_identity_needs_review"));
+                    self.session(target)?.health("paused", details)?;
+                    continue;
+                };
+                if self.sessions[&target.recipient].names != titles {
+                    if self.active_name.as_ref() == Some(&target.recipient) {
+                        self.close_capture().await?;
+                    }
+                    self.list_state.remove(&target.recipient);
+                    let child = self.session(target)?;
+                    child.policy = crate::core::policy::Policy::new(
+                        child.account.clone(),
+                        titles[0].clone(),
+                        "service",
+                        Some(titles.clone()),
+                        false,
+                    )
+                    .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+                    child.names = titles;
+                }
+            }
             active.push(target.recipient.clone());
             allowed.push(target.clone());
         }
 
+        self.start_ready_text(&active).await;
         let due = self.due_sessions(&active).await?;
 
-        let active_opt = self.active_name.clone();
-        allowed.sort_by(|a, b| {
-            let a_is_active = active_opt.as_deref() == Some(&a.recipient);
-            let b_is_active = active_opt.as_deref() == Some(&b.recipient);
-            if a_is_active != b_is_active {
-                return b_is_active.cmp(&a_is_active);
-            }
-            let a_pen = self
-                .pending
-                .get(&a.recipient)
-                .copied()
-                .unwrap_or((f64::INFINITY, 0));
-            let b_pen = self
-                .pending
-                .get(&b.recipient)
-                .copied()
-                .unwrap_or((f64::INFINITY, 0));
-            a_pen
-                .partial_cmp(&b_pen)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-
+        self.order_visits(&mut allowed);
+        self.pending.retain(|name, _| active.contains(name));
         let mut visited = Vec::new();
         for target in allowed {
             if self.stop.load(Ordering::SeqCst) {
@@ -1716,10 +1925,36 @@ impl BotCoordinator {
             if decision(&self.rules()?, &target.recipient, None) != "allowed" {
                 continue;
             }
+            // A send in this very sweep could not be in its initial due list.
+            // Take one verified look before switching, never a second send.
+            if let Some(leaving) = self.active_name.as_ref()
+                && leaving != &target.recipient
+                && visited.iter().any(|n| n == leaving)
+                && let Some(child) = self.sessions.get_mut(leaving)
+                && let Some(cap) = self.capture.as_mut().filter(|c| c.is_connected())
+            {
+                let mut adapter = CaptureAdapter { inner: cap.as_mut() };
+                match child.check_departing_echo(&mut adapter).await {
+                    Ok(true) => {
+                        self.pending.entry(leaving.clone()).or_insert(((self.clock)(), 0));
+                    }
+                    Ok(false) => {}
+                    Err(_) => tracing::debug!("departing_echo_deferred"),
+                }
+            }
             self.visit(&target).await?;
+            self.start_ready_text(&active).await;
             let now = (self.clock)();
             self.last_visit.insert(target.recipient.clone(), now);
-            self.pending.remove(&target.recipient);
+            // Opening a chat may clear its badge even if the first capture failed.
+            // visit() removes the pending event on success. Paused sessions wait for review.
+            if self
+                .sessions
+                .get(&target.recipient)
+                .is_some_and(|s| s.paused)
+            {
+                self.pending.remove(&target.recipient);
+            }
         }
 
         let has_had_incoming = visited
@@ -1733,6 +1968,7 @@ impl BotCoordinator {
             && !has_open_turn
         {
             self.download_pending_media().await?;
+            self.serve_contacts_sync().await?;
         }
 
         let state = if active.is_empty() {
@@ -1747,6 +1983,7 @@ impl BotCoordinator {
         };
 
         let mut d = Map::new();
+        d.insert("hidden_sessions".into(), json!(self.hidden_rows.len()));
         if let Some(act) = &self.active_name {
             d.insert("active_chat".to_string(), json!(act));
         }
@@ -2060,7 +2297,10 @@ impl BotCoordinator {
     }
 
     pub async fn serve_contacts_sync(&mut self) -> Result<()> {
-        self.serve_contacts_sync_with(true).await?;
+        // The contacts manager takes over the desktop. Never start a daily
+        // catch-up on daytime login. Manual requests still run independently.
+        self.serve_contacts_sync_with(local_hour((self.clock)()) == 3)
+            .await?;
         if crate::core::friend_requests::promote_contacts_sync(
             &self.root,
             &self.config.account_id,
@@ -2138,7 +2378,10 @@ impl BotCoordinator {
                 )?;
                 return Ok(());
             }
-            if now - created_at > 600.0 {
+            let resume = read_json::<Value>(&checkpoint_path)
+                .ok()
+                .is_some_and(|v| v["account"] == self.config.account_id && v["request"] == req_id);
+            if !resume && now - created_at > 600.0 {
                 write_sync_result(
                     &self.root,
                     &self.config.account_id,
@@ -2196,6 +2439,12 @@ impl BotCoordinator {
             )
             .await
             {
+                Ok(report) if report.yielded && checkpoint_path.exists() && !should_yield() => {
+                    std::mem::forget(_cleanup_guard);
+                    self.close_connection().await?;
+                    self.next_audit = (self.clock)();
+                    return Ok(());
+                }
                 Ok(report) => {
                     let res_val = json!({
                         "id": req_id,
@@ -2270,33 +2519,12 @@ impl BotCoordinator {
                 &self.config.account_id,
                 now,
             )?;
-            let mode = crate::core::contacts::sync::SyncMode::Incremental;
-            let capture = self.capture.as_mut().unwrap().as_mut();
-            let store = &self.history;
-            let account_id = &self.config.account_id;
-            let now_ms = (now * 1000.0) as i64;
-            let stop_check =
-                contacts_sync_yield_check(self.stop.clone(), std::time::Instant::now());
-            let detect = self.account_detector.clone();
-            let expected_account = self.config.account_id.clone();
-            let should_yield = move || {
-                stop_check()
-                    || detect
-                        .as_ref()
-                        .is_some_and(|f| f().as_deref() != Some(expected_account.as_str()))
-            };
-            let _ = crate::core::contacts::sync::run_sync(
-                capture,
-                store,
-                account_id,
-                mode,
-                &checkpoint_path,
-                &should_yield,
-                now_ms,
-            )
-            .await;
-            // 同上：断开重连，下一轮重新打开目标会话
-            let _ = self.close_connection().await;
+            if !req_path.exists() {
+                write_private(
+                    &req_path,
+                    &json!({"id":uuid::Uuid::new_v4().to_string(),"mode":"incremental","account_id":self.config.account_id,"created_at":now,"origin":"daily"}),
+                )?;
+            }
         }
 
         Ok(())
@@ -2329,11 +2557,15 @@ pub fn should_daily_incremental_sync(is_idle: bool, now_secs: f64, last_sync_at:
     if now_secs - last_sync_at < 20.0 * 3600.0 {
         return false;
     }
+    local_hour(now_secs) >= 3
+}
+
+fn local_hour(now_secs: f64) -> i32 {
     let t = now_secs as i64;
     unsafe {
         let mut tm: SchedulerTm = std::mem::zeroed();
         localtime_r(&t, &mut tm);
-        tm.tm_hour >= 3
+        tm.tm_hour
     }
 }
 
@@ -2467,6 +2699,7 @@ mod tests {
                 bind: "127.0.0.1".to_string(),
                 port: 8765,
             },
+            model_providers: Default::default(),
             model_config: crate::core::config::ModelConfig {
                 backend: "codex-exec".to_string(),
                 base_url: None,
@@ -2478,6 +2711,7 @@ mod tests {
                 json_output: None,
             },
             brain: Default::default(),
+            execution_mode: Default::default(),
         };
         let cfg_path = dir.join("config.json");
         let content = serde_json::to_string_pretty(&cfg).unwrap();
@@ -2786,6 +3020,18 @@ mod tests {
             }),
         )
         .unwrap();
+        let stale = coord
+            .session(&AllowlistEntry {
+                recipient: "旧会话".to_string(),
+                kind: "private".to_string(),
+                aliases: None,
+            })
+            .unwrap();
+        write_private(
+            stale.root.join("health.json"),
+            &json!({"state": "ignored", "rule": "not_allowlisted"}),
+        )
+        .unwrap();
 
         let mut details = Map::new();
         details.insert("active_chat".to_string(), json!("alice"));
@@ -2803,6 +3049,19 @@ mod tests {
         assert_eq!(h["allowlist"], json!(["alice", "bob_group"]));
         assert_eq!(h["sessions"]["alice"]["state"], "watching");
         assert_eq!(h["sessions"]["alice"]["pid"], 1234);
+        assert!(h["sessions"].get("旧会话").is_none());
+        let marker = coord.sessions["alice"].root.join("handoff.json");
+        for manual in [true, false] {
+            if manual {
+                write_private(&marker, &json!({})).unwrap();
+            } else {
+                fs::remove_file(&marker).unwrap();
+            }
+            coord.health("watching", Map::new()).unwrap();
+            let h: Value = read_json(&health_path).unwrap();
+            assert_eq!(h["sessions"]["alice"]["state"], "watching");
+            assert_eq!(h["sessions"]["alice"]["handoff"], manual);
+        }
     }
 
     #[test]
@@ -2948,10 +3207,12 @@ mod tests {
     }
 
     #[test]
-    fn test_malformed_rules_never_become_empty_or_permissive() {
+    fn test_explicit_empty_allowlist_is_valid_but_never_permissive() {
         let td = TestDir::new();
-        let res = BotConfig::load(&create_test_config(td.path(), vec![]));
-        assert!(res.is_err());
+        let empty = BotConfig::load(&create_test_config(td.path(), vec![]))
+            .expect("cancelling the last auto-reply entry must be saveable");
+        assert!(empty.allowlist.is_empty());
+        assert_eq!(decision(&empty, "other", None), "not_allowlisted");
         let mut cfg = BotConfig::load(&create_test_config(
             td.path(),
             vec![AllowlistEntry {
@@ -3355,6 +3616,40 @@ mod tests {
         assert_eq!(*attempts.lock().unwrap(), 2 * per_round, "退避到期后再试");
     }
 
+    #[tokio::test]
+    async fn main_window_login_recovery_does_not_latch_session_pause() {
+        let td = TestDir::new();
+        let target = AllowlistEntry {
+            recipient: "a".to_string(),
+            kind: "private".to_string(),
+            aliases: None,
+        };
+        let cfg_path = create_test_config(td.path(), vec![target.clone()]);
+        let mut coord = BotCoordinator::new(&cfg_path).unwrap();
+        let mut login = MockCoordinatorCapture::new();
+        login.connected = false;
+        login.fail_start = true;
+        coord.capture = Some(Box::new(login));
+        coord.tool_client = Some(Arc::new(MockToolClient::default()));
+        coord.main_window_probe = Some(Arc::new(|| false));
+
+        // Exercise visit's error handling as well as the coordinator's cooldown.
+        coord.visit(&target).await.unwrap();
+        assert!(!coord.sessions["a"].paused);
+        assert!(coord.sessions["a"].pause_reason.is_none());
+        coord.sweep().await.unwrap();
+        let h: Value = read_json(&coord.root.join("health.json")).unwrap();
+        assert_eq!(h["reason"], "wechat_not_logged_in");
+
+        coord.main_window_probe = Some(Arc::new(|| true));
+        coord.capture = Some(Box::new(MockCoordinatorCapture::new()));
+        coord.sweep().await.unwrap();
+        coord.visit(&target).await.unwrap();
+        assert_eq!(coord.active_name.as_deref(), Some("a"));
+        assert!(coord.sessions["a"].cursor.is_some());
+        assert!(!coord.sessions["a"].paused);
+    }
+
     #[test]
     fn test_main_window_unavailable_pauses_sweep_until_window_back() {
         let td = TestDir::new();
@@ -3594,6 +3889,66 @@ mod tests {
         assert!(!c2.paused);
     }
 
+    #[tokio::test]
+    async fn blocked_inference_allows_collection_and_generation_for_another_contact() {
+        let td = TestDir::new();
+        let targets: Vec<_> = ["Alice", "Bob"]
+            .into_iter()
+            .map(|name| AllowlistEntry {
+                recipient: name.into(),
+                kind: "private".into(),
+                aliases: None,
+            })
+            .collect();
+        let cfg_path = create_test_config(td.path(), targets.clone());
+        let mut coord = BotCoordinator::new(&cfg_path).unwrap();
+        coord.model_pool = Some(crate::core::turns::ModelPool::new(2));
+        let mut capture = MockCoordinatorCapture::new();
+        let old = e2e_test_bubble("已读", "inbound_visual");
+        capture.frame_val = test_frame(
+            vec![old.clone(), e2e_test_bubble("在吗", "inbound_visual")],
+            "now",
+        );
+        coord.capture = Some(Box::new(capture));
+        let client = Arc::new(MockToolClient::default());
+        coord.tool_client = Some(client.clone());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let wait = gate.clone();
+        coord.default_brain = Some(Arc::new(move |turn| {
+            tx.send(turn.contact.name.clone()).unwrap();
+            let wait = wait.clone();
+            Box::pin(async move {
+                wait.notified().await;
+                Ok(crate::brain::BrainReply {
+                    reply: "好的".into(),
+                    metadata: HashMap::new(),
+                })
+            })
+        }));
+        for target in &targets {
+            let svc = coord.session(target).unwrap();
+            svc.config.turn_quiet_seconds = 0;
+            svc.advance(e2e_test_frame(vec![old.clone()], &target.recipient))
+                .unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(2), coord.visit(target))
+                .await
+                .unwrap()
+                .unwrap();
+            let seen = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap();
+            assert_eq!(seen.as_deref(), Some(target.recipient.as_str()));
+            let cid = coord.sessions[&target.recipient]
+                .contact_id
+                .as_deref()
+                .unwrap();
+            assert_eq!(coord.history.open_pending(cid, 10).unwrap().len(), 1);
+        }
+        assert!(client.calls.lock().unwrap().is_empty());
+        gate.notify_waiters();
+    }
+
     #[test]
     fn test_slots_are_serial_and_preserve_selection() {
         let td = TestDir::new();
@@ -3716,6 +4071,28 @@ mod tests {
     #[test]
     fn chat_without_baseline_is_opened_once() {
         assert!(due_after_restart(0, 0.0, false));
+    }
+
+    #[tokio::test]
+    async fn dialog_start_missing_row_returns_with_badge_only_for_allowed_friend() {
+        let td = TestDir::new();
+        let allow = vec![AllowlistEntry {
+            recipient: "c".into(),
+            kind: "private".into(),
+            aliases: None,
+        }];
+        let cfg = create_test_config(td.path(), allow);
+        let mut coord = BotCoordinator::new(&cfg).unwrap();
+        let mut cap = preview_rows();
+        cap.rows[0].name = "unlisted".into();
+        coord.capture = Some(Box::new(cap));
+        let names = ["c".to_string()];
+        assert!(coord.due_sessions(&names).await.unwrap().is_empty());
+        assert!(coord.sessions["c"].unread_hint.is_none());
+        assert!(!coord.sessions.contains_key("unlisted"));
+        coord.capture = Some(Box::new(preview_rows()));
+        assert!(coord.due_sessions(&names).await.unwrap().contains("c"));
+        assert!(coord.sessions["c"].unread_hint.is_some());
     }
 
     fn preview_rows() -> MockCoordinatorCapture {
@@ -3943,7 +4320,7 @@ mod tests {
     }
 
     #[test]
-    fn test_preview_change_or_unread_badge_triggers_switch() {
+    fn test_preview_change_without_badge_does_not_trigger_switch() {
         let td = TestDir::new();
         let allow = vec![AllowlistEntry {
             recipient: "c".to_string(),
@@ -3952,6 +4329,7 @@ mod tests {
         }];
         let cfg_path = create_test_config(td.path(), allow);
         let mut coord = BotCoordinator::new(&cfg_path).unwrap();
+        seed_baseline(&mut coord, "c");
         let now = (coord.clock)();
         coord.last_visit.insert("c".to_string(), now);
         coord.list_state.insert(
@@ -3971,14 +4349,121 @@ mod tests {
             preview_digest: "d2".to_string(),
             preview_key: Some("different_message".to_string()),
             preview_time: Some("12:01".to_string()),
-            red_pixels: 25,
+            red_pixels: 0,
             y: 100,
         }];
         coord.capture = Some(Box::new(cap));
 
         let rt = tokio::runtime::Runtime::new().unwrap();
         let due = rt.block_on(async { coord.due_sessions(&["c".to_string()]).await.unwrap() });
-        assert!(due.contains("c"));
+        assert!(
+            !due.contains("c"),
+            "preview text/time changes alone must not click a conversation"
+        );
+    }
+
+    #[tokio::test]
+    async fn watch_changes_handles_old_worker_pause_and_pixel_wakeup() {
+        let td = TestDir::new();
+        let allow = vec![AllowlistEntry {
+            recipient: "c".into(),
+            kind: "private".into(),
+            aliases: None,
+        }];
+        let mut coord = BotCoordinator::new(create_test_config(td.path(), allow)).unwrap();
+        seed_baseline(&mut coord, "c");
+        for (response, expected) in [
+            (json!({}), None),
+            (json!({"changed":false}), Some(false)),
+            (json!({"changed":true}), Some(true)),
+        ] {
+            let mut cap = MockCoordinatorCapture::new();
+            cap.call_responses.insert("watch_changes".into(), response);
+            let calls = cap.calls.clone();
+            coord.capture = Some(Box::new(cap));
+            assert_eq!(coord.watch_changes().await, expected);
+            assert_eq!(calls.lock().unwrap().len(), 1);
+            write_private(coord.root.join("admin-pause.json"), &json!({})).unwrap();
+            assert_eq!(coord.watch_changes().await, None);
+            assert_eq!(calls.lock().unwrap().len(), 1);
+            fs::remove_file(coord.root.join("admin-pause.json")).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn watch_changes_is_off_during_initialization_and_contacts_sync() {
+        let allow = vec![AllowlistEntry {
+            recipient: "c".into(),
+            kind: "private".into(),
+            aliases: None,
+        }];
+
+        // 初始化：会话已创建但第一条基线尚未建立，不能探听新消息。
+        let td = TestDir::new();
+        let mut coord = BotCoordinator::new(create_test_config(td.path(), allow.clone())).unwrap();
+        let child = coord.session(&allow[0]).unwrap();
+        let baseline_path = child.root.join("baseline-established.json");
+        let mut cap = MockCoordinatorCapture::new();
+        cap.call_responses
+            .insert("watch_changes".into(), json!({"changed":true}));
+        let calls = cap.calls.clone();
+        coord.capture = Some(Box::new(cap));
+        assert_eq!(coord.watch_changes().await, None);
+        assert!(calls.lock().unwrap().is_empty());
+        fs::write(baseline_path, b"{}").unwrap();
+        assert_eq!(coord.watch_changes().await, Some(true));
+        assert_eq!(calls.lock().unwrap().len(), 1);
+
+        // 通讯录同步：即使基线已就绪，有同步请求时监听也必须停止。
+        write_private(
+            coord.root.join("contacts-sync-request.json"),
+            &json!({"id":"sync","account_id":coord.config.account_id}),
+        )
+        .unwrap();
+        assert_eq!(coord.watch_changes().await, None);
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        fs::remove_file(coord.root.join("contacts-sync-request.json")).unwrap();
+        assert_eq!(coord.watch_changes().await, Some(true));
+        assert_eq!(calls.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn fresh_badge_on_just_left_chat_wakes_even_when_preview_is_identical() {
+        let td = TestDir::new();
+        let allow = vec![AllowlistEntry {
+            recipient: "c".into(),
+            kind: "private".into(),
+            aliases: None,
+        }];
+        let mut coord = BotCoordinator::new(create_test_config(td.path(), allow)).unwrap();
+        seed_baseline(&mut coord, "c");
+        coord.list_state.insert(
+            "c".into(),
+            ListState {
+                digest: Some("same".into()),
+                key: Some("seen".into()),
+                time: None,
+                min_red: 30,
+                left: true,
+            },
+        );
+        let mut cap = MockCoordinatorCapture::new();
+        cap.rows.push(SessionRow {
+            name: "c".into(),
+            preview_digest: "same".into(),
+            preview_key: Some("seen".into()),
+            preview_time: None,
+            red_pixels: 55,
+            y: 60,
+        });
+        coord.capture = Some(Box::new(cap));
+        assert!(
+            coord
+                .due_sessions(&["c".into()])
+                .await
+                .unwrap()
+                .contains("c")
+        );
     }
 
     #[test]
@@ -4070,6 +4555,30 @@ mod tests {
     }
 
     #[test]
+    fn check_visible_echo_before_switch_without_promoting_offscreen_echoes() {
+        let td = TestDir::new();
+        let mut order: Vec<_> = ["other", "new", "visible"].into_iter()
+            .map(|name| AllowlistEntry {
+                recipient: name.into(), kind: "private".into(), aliases: None,
+            }).collect();
+        let cfg = create_test_config(td.path(), order.clone());
+        let mut coord = BotCoordinator::new(&cfg).unwrap();
+        coord.active_name = Some("visible".into());
+        coord.pending.insert("new".into(), (10., -100));
+        for name in ["visible", "other"] {
+            seed_baseline(&mut coord, name);
+            let child = coord.sessions.get_mut(name).unwrap();
+            child.watch_echo("reply", (child.clock)() - 1.);
+            assert!(child.echo_due());
+        }
+        coord.order_visits(&mut order);
+        assert_eq!(order.iter().map(|e| e.recipient.as_str()).collect::<Vec<_>>(),
+                   ["visible", "new", "other"]);
+        assert!(coord.pending.contains_key("new"));
+        assert!(coord.sessions["other"].echo_due());
+    }
+
+    #[test]
     fn test_multiple_changed_sessions_are_visited_in_arrival_order() {
         let td = TestDir::new();
         let allow = vec![
@@ -4134,6 +4643,30 @@ mod tests {
         let due = rt.block_on(async { coord.due_sessions(&["hidden".to_string()]).await.unwrap() });
         assert!(!due.contains("hidden"));
         assert!(coord.hidden_rows.contains("hidden"));
+        let entry = coord.config.allowlist[0].clone();
+        coord.session(&entry).unwrap();
+        coord.next_audit = 1.0;
+        let names = vec![entry.recipient];
+        assert!(
+            !rt.block_on(coord.due_sessions(&names))
+                .unwrap()
+                .contains("hidden"),
+            "a hidden row without a visible badge must not be clicked"
+        );
+        coord.pending.insert("hidden".to_string(), (0.0, 0));
+        assert!(
+            rt.block_on(coord.due_sessions(&names))
+                .unwrap()
+                .contains("hidden")
+        );
+        coord
+            .last_visit
+            .insert("hidden".to_string(), (coord.clock)());
+        assert!(rt.block_on(coord.due_sessions(&names)).unwrap().is_empty());
+        assert!(is_window_unavailable("private bot worker disconnected"));
+        assert!(is_window_unavailable(
+            "private bot worker timeout after 35s"
+        ));
     }
 
     #[test]
@@ -4344,6 +4877,8 @@ mod tests {
 
     #[test]
     fn test_user_input_detected_is_retryable() {
+        assert!(is_window_unavailable("MCP tool failed: get_messages: 搜索结果无法唯一确认联系人，未点击搜索结果"));
+        assert!(!is_window_unavailable("MCP tool failed: send_message: 未点击"));
         let td = TestDir::new();
         let allow = vec![AllowlistEntry {
             recipient: "a".to_string(),
@@ -4362,6 +4897,10 @@ mod tests {
 
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
+            coord
+                .handle_visit_error("a", "MCP tool failed: get_messages: wechat_click 退出状态异常: Some(1): wechat_click: user_input_detected")
+                .await
+                .unwrap();
             coord
                 .handle_visit_error("a", "invalid(\"user_input_detected\")")
                 .await
@@ -4660,10 +5199,15 @@ mod tests {
                 })
                 .unwrap();
             fs::write(child.root.join("routing-disabled.json"), "{}").unwrap();
+            fs::write(child.root.join("baseline-established.json"), "{}").unwrap();
             child.cursor = Some(test_frame(vec![], "snap"));
             child.root.clone()
         };
 
+        let entries = HashMap::from([("a".to_owned(), AllowlistEntry {
+            recipient: "a".to_owned(), kind: "private".to_owned(), aliases: None,
+        })]);
+        assert!(!coord.has_baseline("a", &entries).unwrap());
         let rt = tokio::runtime::Runtime::new().unwrap();
         let cap = MockCoordinatorCapture::new();
         coord.capture = Some(Box::new(cap));
@@ -4679,6 +5223,7 @@ mod tests {
                 .unwrap();
         });
         assert!(!child_root.join("routing-disabled.json").exists());
+        assert!(coord.has_baseline("a", &entries).unwrap());
     }
 
     #[test]
@@ -4795,6 +5340,24 @@ mod tests {
             Some("示例群"),
             "start() must already know its target"
         );
+    }
+
+    #[test]
+    fn cached_chat_reconnects_when_transport_closed() {
+        let td = TestDir::new();
+        let path = create_test_config(td.path(), vec![AllowlistEntry {
+            recipient:"a".into(), kind:"private".into(), aliases:None,
+        }]);
+        let mut coord = BotCoordinator::new(&path).unwrap();
+        let mut cap = MockCoordinatorCapture::new();
+        cap.connected = false;
+        cap.require_target = true;
+        let attempts = cap.start_attempts.clone();
+        coord.active_name = Some("a".into());
+        coord.capture = Some(Box::new(cap));
+        tokio::runtime::Runtime::new().unwrap().block_on(coord.connect("a")).unwrap();
+        assert_eq!(*attempts.lock().unwrap(), 1);
+        assert!(coord.capture.as_ref().unwrap().is_connected());
     }
 
     #[test]

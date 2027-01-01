@@ -1,4 +1,5 @@
 pub mod builtin;
+pub(crate) mod clock;
 pub mod documents;
 pub mod model_api;
 pub mod model_probe;

@@ -208,51 +208,6 @@ private enum McpPageTokens {
     static let inactiveText = Theme.Colors.statusInactiveText
 }
 
-/// 次要按钮：白底、1px 描边、深色字。
-private final class McpSecondaryButton: NSButton {
-    public init(title: String, target: AnyObject? = nil, action: Selector? = nil) {
-        super.init(frame: .zero)
-        self.target = target
-        self.action = action
-        self.title = title
-        setup()
-    }
-
-    public required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    public override var title: String {
-        didSet { updateTitle() }
-    }
-
-    private func setup() {
-        isBordered = false
-        bezelStyle = .regularSquare
-        setButtonType(.momentaryPushIn)
-        focusRingType = .none
-        wantsLayer = true
-        layer?.cornerRadius = 6
-        layer?.borderWidth = 1
-        layer?.masksToBounds = true
-        updateTitle()
-    }
-
-    private func updateTitle() {
-        layer?.backgroundColor = McpPageTokens.cardBackground.cgColor
-        layer?.borderColor = Theme.Colors.inputBorder.cgColor
-        attributedTitle = NSAttributedString(string: title, attributes: [
-            .foregroundColor: McpPageTokens.textPrimary,
-            .font: NSFont.systemFont(ofSize: 13)
-        ])
-    }
-
-    public override var intrinsicContentSize: NSSize {
-        let base = super.intrinsicContentSize
-        return NSSize(width: max(base.width + 28, 64), height: 32)
-    }
-}
-
 /// 只读值框（URL / 令牌 / 技术文本的浅色底框）。
 private final class McpReadOnlyBox: NSView {
     private let label = NSTextField(labelWithString: "")
@@ -274,7 +229,7 @@ private final class McpReadOnlyBox: NSView {
         layer?.backgroundColor = McpPageTokens.cardBackground.cgColor
         label.font = monospaced
             ? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-            : NSFont.systemFont(ofSize: 13)
+            : ThemePageStyle.bodyFont
         label.textColor = McpPageTokens.textPrimary
         label.lineBreakMode = .byTruncatingTail
         label.isSelectable = true
@@ -295,10 +250,30 @@ private final class McpReadOnlyBox: NSView {
 
 // MARK: - Page Controller
 
-public final class McpPageController: NSViewController {
+public final class McpPageController: NSViewController, ShellPageActionProviding {
+    private let toolbar = NSStackView()
+    private lazy var tabs = WorkspaceTabBar(titles: [L10n.t(.workspaceReply), L10n.t(.workspaceTools)], target: self, action: #selector(selectSection(_:)))
+    private var sections: [[NSView]] = []
+
+    public func shellPageActionViews() -> [NSView] { toolbar.takeForToolbar() }
+
+    @objc private func selectSection(_ sender: NSButton) {
+        showSection(sender.tag)
+    }
+
+    private func showSection(_ index: Int) {
+        guard sections.indices.contains(index) else { return }
+        tabs.selectedIndex = index
+        for (i, cards) in sections.enumerated() {
+            for card in cards { card.isHidden = i != index }
+        }
+        toolbar.isHidden = index != 0
+    }
+
     private let context: StatusPanelController
 
     // UI - Brain route + timeout policy
+    private let paramsStack = WorkspaceOptions(frame: .zero)
     private let modeBuiltinRadio = NSButton(radioButtonWithTitle: L10n.t(.uiMcp115), target: nil, action: nil)
     private let modeExternalRadio = NSButton(radioButtonWithTitle: L10n.t(.uiMcp116), target: nil, action: nil)
     private let timeoutField = ThemeTextField(placeholder: nil)
@@ -308,28 +283,30 @@ public final class McpPageController: NSViewController {
     private let brainStatusMessageLabel = NSTextField(wrappingLabelWithString: "")
 
     // UI - Open API
-    private let openApiEnabledCheckbox = NSButton(checkboxWithTitle: L10n.t(.uiMcp118), target: nil, action: nil)
+    private let openApiEnabledCheckbox = WorkspaceSwitch()
     private let openApiStateTag = ThemeStatusTag(status: .inactive, customText: L10n.t(.mcpStatusDisabled))
     private let openApiUrlBox = McpReadOnlyBox(monospaced: true)
     private let openApiTokenBox = McpReadOnlyBox(monospaced: true)
-    private let copyTokenButton: McpSecondaryButton
-    private let rotateTokenButton: McpSecondaryButton
-    private let testOpenApiButton: McpSecondaryButton
+    private let copyTokenButton: BrainSecondaryButton
+    private let rotateTokenButton: BrainSecondaryButton
+    private let testOpenApiButton: BrainSecondaryButton
     private let openApiStatusLabel = NSTextField(wrappingLabelWithString: "")
     private var currentToken: String?
 
     // UI - Connection endpoints
     private let endpointsStack = NSStackView()
-    private let testConnButton: McpSecondaryButton
+    private let testConnButton: BrainSecondaryButton
     private let testConnStatusLabel = NSTextField(wrappingLabelWithString: "")
 
     // UI - Developer tools
+    private let exampleContainer = NSView()
+    private let techContainer = NSView()
     private let configExampleLabel = NSTextField(wrappingLabelWithString: L10n.t(.uiResidualMcpConfigExample))
-    private let copyOpsSshButton: McpSecondaryButton
-    private let copyOpenApiButton: McpSecondaryButton
+    private let copyOpsSshButton: BrainSecondaryButton
+    private let copyOpenApiButton: BrainSecondaryButton
     private let copyFeedbackLabel = NSTextField(wrappingLabelWithString: "")
     private let techDetailsLabel = NSTextField(wrappingLabelWithString: "")
-    private let copyTechDetailsButton: McpSecondaryButton
+    private let copyTechDetailsButton: BrainSecondaryButton
     private let techDetailsFeedbackLabel = NSTextField(wrappingLabelWithString: "")
 
     // UI - Tools
@@ -343,13 +320,13 @@ public final class McpPageController: NSViewController {
     public init(context: StatusPanelController) {
         self.context = context
         self.saveBrainButton = ThemePrimaryButton(title: L10n.t(.uiMcp117))
-        self.copyTokenButton = McpSecondaryButton(title: L10n.t(.actionCopy))
-        self.rotateTokenButton = McpSecondaryButton(title: L10n.t(.mcpRegenerate))
-        self.testOpenApiButton = McpSecondaryButton(title: L10n.t(.modelPageButtonTest))
-        self.testConnButton = McpSecondaryButton(title: L10n.t(.modelPageButtonTest))
-        self.copyOpsSshButton = McpSecondaryButton(title: L10n.t(.mcpCopyOpsSshBtn))
-        self.copyOpenApiButton = McpSecondaryButton(title: L10n.t(.mcpCopyOpenApiBtn))
-        self.copyTechDetailsButton = McpSecondaryButton(title: L10n.t(.mcpCopyTechDetails))
+        self.copyTokenButton = BrainSecondaryButton(title: L10n.t(.actionCopy))
+        self.rotateTokenButton = BrainSecondaryButton(title: L10n.t(.mcpRegenerate))
+        self.testOpenApiButton = BrainSecondaryButton(title: L10n.t(.modelPageButtonTest))
+        self.testConnButton = BrainSecondaryButton(title: L10n.t(.modelPageButtonTest))
+        self.copyOpsSshButton = BrainSecondaryButton(title: L10n.t(.mcpCopyOpsSshBtn))
+        self.copyOpenApiButton = BrainSecondaryButton(title: L10n.t(.mcpCopyOpenApiBtn))
+        self.copyTechDetailsButton = BrainSecondaryButton(title: L10n.t(.mcpCopyTechDetails))
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -373,7 +350,7 @@ public final class McpPageController: NSViewController {
 
     private func setupUI() {
         view.wantsLayer = true
-        view.layer?.backgroundColor = McpPageTokens.pageBackground.cgColor
+        view.layer?.backgroundColor = Theme.Colors.cardBackground.cgColor
 
         let scrollView = NSScrollView(frame: view.bounds)
         scrollView.autoresizingMask = [.width, .height]
@@ -383,9 +360,15 @@ public final class McpPageController: NSViewController {
         let contentStack = NSStackView()
         contentStack.orientation = .vertical
         contentStack.alignment = .leading
-        contentStack.spacing = 20
+        contentStack.spacing = ThemePageStyle.cardSpacing
         contentStack.translatesAutoresizingMaskIntoConstraints = false
 
+        tabs.identifier = NSUserInterfaceItemIdentifier("mcp.tabs")
+        contentStack.addArrangedSubview(tabs)
+        tabs.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+        toolbar.orientation = .horizontal
+        toolbar.spacing = 8
+        toolbar.alignment = .centerY
         let brainCard = makeBrainCard()
         contentStack.addArrangedSubview(brainCard)
 
@@ -401,6 +384,8 @@ public final class McpPageController: NSViewController {
         let toolsCard = makeToolsCard()
         contentStack.addArrangedSubview(toolsCard)
 
+        sections = [[brainCard, openApiCard], [endpointsCard, developerCard, toolsCard]]
+        showSection(0)
         let document = FlippedView()
         document.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(contentStack)
@@ -426,7 +411,7 @@ public final class McpPageController: NSViewController {
     private func makeCard(title: String) -> NSBox {
         let box = NSBox()
         box.title = title
-        box.titleFont = NSFont.systemFont(ofSize: 17, weight: .semibold)
+        box.titleFont = ThemePageStyle.sectionFont
         box.boxType = .primary
         box.translatesAutoresizingMaskIntoConstraints = false
         return box
@@ -435,13 +420,6 @@ public final class McpPageController: NSViewController {
     private func makeSectionLabel(_ text: String) -> NSTextField {
         let label = NSTextField(labelWithString: text)
         label.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        label.textColor = McpPageTokens.textPrimary
-        return label
-    }
-
-    private func makeFieldLabel(_ text: String) -> NSTextField {
-        let label = NSTextField(labelWithString: text)
-        label.font = NSFont.systemFont(ofSize: 13)
         label.textColor = McpPageTokens.textPrimary
         return label
     }
@@ -465,95 +443,67 @@ public final class McpPageController: NSViewController {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 12
+        stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
 
+        modeBuiltinRadio.identifier = NSUserInterfaceItemIdentifier("mcp.builtin")
+        modeExternalRadio.identifier = NSUserInterfaceItemIdentifier("mcp.external")
         modeBuiltinRadio.target = self
         modeBuiltinRadio.action = #selector(handleBrainModeChanged)
-        modeBuiltinRadio.font = NSFont.systemFont(ofSize: 13)
+        modeBuiltinRadio.font = ThemePageStyle.bodyFont
         modeExternalRadio.target = self
         modeExternalRadio.action = #selector(handleBrainModeChanged)
-        modeExternalRadio.font = NSFont.systemFont(ofSize: 13)
-        stack.addArrangedSubview(modeBuiltinRadio)
-        stack.addArrangedSubview(modeExternalRadio)
+        modeExternalRadio.font = ThemePageStyle.bodyFont
+        card.titlePosition = .noTitle
+        let modes = NSStackView(views: [agentIcon("bubble.left.and.bubble.right", color: Theme.Colors.brand, size: 30),
+                                       ThemePageStyle.body(L10n.t(.uiMcp119)), NSView(), modeBuiltinRadio, modeExternalRadio])
+        modes.spacing = 16
+        stack.addArrangedSubview(modes)
+        modes.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
         // 超时策略（字段旁标单位与范围）
-        stack.addArrangedSubview(makeSectionLabel(L10n.t(.mcpSectionTimeoutPolicy)))
 
         timeoutField.translatesAutoresizingMaskIntoConstraints = false
-        timeoutField.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        timeoutField.widthAnchor.constraint(equalToConstant: 84).isActive = true
         timeoutActionPopup.translatesAutoresizingMaskIntoConstraints = false
-        timeoutActionPopup.widthAnchor.constraint(equalToConstant: 140).isActive = true
+        timeoutActionPopup.widthAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
         timeoutActionPopup.controlSize = .regular
-        timeoutActionPopup.font = NSFont.systemFont(ofSize: 13)
-        timeoutActionPopup.addItems(withTitles: ["skip", "handoff", "builtin"])
+        timeoutActionPopup.font = ThemePageStyle.bodyFont
+        // 显示本地化操作名，保存时仍使用协议值。
+        for (value, title) in [("skip", L10n.t(.skipTurn)), ("handoff", L10n.t(.actionHandoff)),
+                               ("builtin", L10n.t(.fallbackToBuiltin, L10n.t(.replyModeBuiltin)))] {
+            timeoutActionPopup.addItem(withTitle: title)
+            timeoutActionPopup.lastItem?.representedObject = value
+        }
         queueMinutesField.translatesAutoresizingMaskIntoConstraints = false
-        queueMinutesField.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        queueMinutesField.widthAnchor.constraint(equalToConstant: 84).isActive = true
 
-        let paramsStack = NSStackView()
-        paramsStack.orientation = .vertical
-        paramsStack.alignment = .leading
-        paramsStack.spacing = 12
-        paramsStack.translatesAutoresizingMaskIntoConstraints = false
-        paramsStack.addArrangedSubview(makeParamRow(label: L10n.t(.uiMcp120), control: timeoutField, helper: L10n.t(.mcpFieldTimeoutHelper), labelWidth: 110))
-        paramsStack.addArrangedSubview(makeParamRow(label: L10n.t(.uiMcp121), control: timeoutActionPopup, helper: L10n.t(.mcpFieldTimeoutActionHelper), labelWidth: 110))
-        paramsStack.addArrangedSubview(makeParamRow(label: L10n.t(.uiMcp122), control: queueMinutesField, helper: L10n.t(.mcpFieldQueueMinutesHelper), labelWidth: 110))
+        timeoutField.textField.alignment = .center
+        queueMinutesField.textField.alignment = .center
+        timeoutField.textField.setAccessibilityLabel(L10n.t(.uiMcp120))
+        timeoutActionPopup.setAccessibilityLabel(L10n.t(.uiMcp121))
+        queueMinutesField.textField.setAccessibilityLabel(L10n.t(.uiMcp122))
+        paramsStack.addOption("timer", L10n.t(.uiMcp120), [makeHelperLabel(L10n.t(.mcpFieldTimeoutHelper)), timeoutField])
+        paramsStack.addOption("arrow.triangle.branch", L10n.t(.uiMcp121), [timeoutActionPopup])
+        paramsStack.addOption("clock", L10n.t(.uiMcp122), [makeHelperLabel(L10n.t(.mcpFieldQueueMinutesHelper)), queueMinutesField])
         stack.addArrangedSubview(paramsStack)
         paramsStack.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
         // 保存
-        let saveRow = NSStackView()
-        saveRow.orientation = .horizontal
-        saveRow.alignment = .centerY
-        saveRow.spacing = 12
         saveBrainButton.target = self
         saveBrainButton.action = #selector(handleSaveBrain)
-        saveBrainButton.heightAnchor.constraint(equalToConstant: 36).isActive = true
         brainStatusMessageLabel.font = NSFont.systemFont(ofSize: 12)
         brainStatusMessageLabel.textColor = McpPageTokens.textSecondary
         brainStatusMessageLabel.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
-        saveRow.addArrangedSubview(saveBrainButton)
-        saveRow.addArrangedSubview(brainStatusMessageLabel)
-        stack.addArrangedSubview(saveRow)
-
-        // 客服角色页面入口（不改原功能，改成次要按钮样式）
-        let pointerLabel = NSTextField(wrappingLabelWithString: McpPageLogic.brainPagePointerText())
-        pointerLabel.font = NSFont.systemFont(ofSize: 12)
-        pointerLabel.textColor = McpPageTokens.textSecondary
-        let goToBrainBtn = McpSecondaryButton(title: L10n.t(.uiMcp123), target: self, action: #selector(handleGoToBrain))
-        let pointerRow = NSStackView(views: [pointerLabel, goToBrainBtn])
-        pointerRow.orientation = .horizontal
-        pointerRow.alignment = .centerY
-        pointerRow.spacing = 12
-        pointerLabel.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
-        stack.addArrangedSubview(pointerRow)
-
-        card.setContent(stack, inset: 20)
+        let rolesButton = BrainSecondaryButton(title: L10n.t(.uiMcp123), target: self, action: #selector(handleGoToBrain))
+        rolesButton.toolTip = McpPageLogic.brainPagePointerText()
+        toolbar.addArrangedSubview(rolesButton)
+        toolbar.addArrangedSubview(saveBrainButton)
+        stack.addArrangedSubview(toolbar)
+        brainStatusMessageLabel.isHidden = true
+        stack.addArrangedSubview(brainStatusMessageLabel)
+        card.setContent(stack, inset: ThemePageStyle.cardInset)
         return card
-    }
-
-    /// 一行参数：标签（固定宽）+ 控件 + 单位/范围说明，说明紧跟控件，右侧留白。
-    private func makeParamRow(label: String, control: NSView, helper: String, labelWidth: CGFloat) -> NSView {
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 12
-        row.translatesAutoresizingMaskIntoConstraints = false
-
-        let title = makeFieldLabel(label)
-        title.widthAnchor.constraint(equalToConstant: labelWidth).isActive = true
-        let hint = makeHelperLabel(helper)
-        hint.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(200), for: .horizontal)
-        let spacer = NSView()
-        spacer.translatesAutoresizingMaskIntoConstraints = false
-        spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
-        spacer.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
-
-        row.addArrangedSubview(title)
-        row.addArrangedSubview(control)
-        row.addArrangedSubview(hint)
-        row.addArrangedSubview(spacer)
-        return row
     }
 
     private func makeOpenApiCard() -> NSBox {
@@ -561,56 +511,54 @@ public final class McpPageController: NSViewController {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 12
+        stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        openApiEnabledCheckbox.target = self
-        openApiEnabledCheckbox.action = #selector(handleOpenApiToggle)
-        openApiEnabledCheckbox.font = NSFont.systemFont(ofSize: 13)
-        stack.addArrangedSubview(openApiEnabledCheckbox)
-
-        // 状态行：状态标签
-        let stateRow = NSStackView()
-        stateRow.orientation = .horizontal
-        stateRow.alignment = .centerY
+        card.titlePosition = .noTitle
+        openApiEnabledCheckbox.configure(label: L10n.t(.uiMcp118), target: self, action: #selector(handleOpenApiToggle))
+        openApiEnabledCheckbox.toolTip = L10n.t(.mcpToggleHint)
+        let stateRow = NSStackView(views: [agentIcon("network", color: Theme.Colors.brand, size: 30),
+            ThemePageStyle.body(L10n.t(.uiMcp118)), openApiStateTag, NSView(), testOpenApiButton, openApiEnabledCheckbox])
         stateRow.spacing = 10
-        stateRow.addArrangedSubview(makeFieldLabel(L10n.t(.mcpLabelStatus)))
-        openApiStateTag.translatesAutoresizingMaskIntoConstraints = false
-        stateRow.addArrangedSubview(openApiStateTag)
+        stateRow.alignment = .centerY
         stack.addArrangedSubview(stateRow)
+        stateRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
         openApiUrlBox.translatesAutoresizingMaskIntoConstraints = false
         stack.addArrangedSubview(openApiUrlBox)
         openApiUrlBox.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
         let tokenRow = NSStackView()
+        tokenRow.distribution = .fill
         tokenRow.orientation = .horizontal
         tokenRow.alignment = .centerY
         tokenRow.spacing = 10
+        openApiTokenBox.setContentHuggingPriority(.init(1), for: .horizontal)
         openApiTokenBox.translatesAutoresizingMaskIntoConstraints = false
         openApiTokenBox.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
         copyTokenButton.target = self
         copyTokenButton.action = #selector(handleCopyToken)
         rotateTokenButton.target = self
         rotateTokenButton.action = #selector(handleRotateToken)
+        copyTokenButton.identifier = NSUserInterfaceItemIdentifier("mcp.copyToken")
+        for button in [copyTokenButton, rotateTokenButton] {
+            button.setContentHuggingPriority(.required, for: .horizontal)
+        }
         tokenRow.addArrangedSubview(openApiTokenBox)
         tokenRow.addArrangedSubview(copyTokenButton)
         tokenRow.addArrangedSubview(rotateTokenButton)
+        rotateTokenButton.trailingAnchor.constraint(equalTo: tokenRow.trailingAnchor).isActive = true
         stack.addArrangedSubview(tokenRow)
+        tokenRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
-        let testRow = NSStackView()
-        testRow.orientation = .horizontal
-        testRow.alignment = .centerY
-        testRow.spacing = 12
         testOpenApiButton.target = self
         testOpenApiButton.action = #selector(handleTestOpenApi)
         openApiStatusLabel.font = NSFont.systemFont(ofSize: 12)
         openApiStatusLabel.textColor = McpPageTokens.textSecondary
-        testRow.addArrangedSubview(testOpenApiButton)
-        testRow.addArrangedSubview(openApiStatusLabel)
-        stack.addArrangedSubview(testRow)
+        openApiStatusLabel.isHidden = true
+        stack.addArrangedSubview(openApiStatusLabel)
 
-        card.setContent(stack, inset: 20)
+        card.setContent(stack, inset: ThemePageStyle.cardInset)
         return card
     }
 
@@ -619,7 +567,7 @@ public final class McpPageController: NSViewController {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 12
+        stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         endpointsStack.orientation = .vertical
@@ -641,8 +589,25 @@ public final class McpPageController: NSViewController {
         testRow.addArrangedSubview(testConnStatusLabel)
         stack.addArrangedSubview(testRow)
 
-        card.setContent(stack, inset: 20)
+        card.setContent(stack, inset: ThemePageStyle.cardInset)
         return card
+    }
+
+    private func disclosure(_ title: String, for panel: NSView) -> NSButton {
+        let button = NSButton(title: title, target: self, action: #selector(toggleDetails(_:)))
+        button.bezelStyle = .disclosure
+        button.setButtonType(.onOff)
+        button.imagePosition = .imageOnly
+        button.setAccessibilityLabel(title)
+        button.toolTip = title
+        button.identifier = panel.identifier
+        panel.isHidden = true
+        return button
+    }
+
+    @objc private func toggleDetails(_ sender: NSButton) {
+        let panel = sender.identifier == exampleContainer.identifier ? exampleContainer : techContainer
+        panel.isHidden = sender.state != .on
     }
 
     private func makeDeveloperCard() -> NSBox {
@@ -650,18 +615,19 @@ public final class McpPageController: NSViewController {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 12
+        stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         // 客户端接入配置示例（可选中复制）
-        stack.addArrangedSubview(makeSectionLabel(L10n.t(.mcpBoxConfigExample)))
+        exampleContainer.identifier = NSUserInterfaceItemIdentifier("mcp.example")
+        let exampleTitle = L10n.t(.mcpBoxConfigExample)
+        stack.addArrangedSubview(NSStackView(views: [disclosure(exampleTitle, for: exampleContainer), makeSectionLabel(exampleTitle)]))
         configExampleLabel.stringValue = L10n.t(.uiResidualMcpConfigExample)
             .replacingOccurrences(of: "\\n", with: "\n")
         configExampleLabel.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         configExampleLabel.textColor = McpPageTokens.textPrimary
         configExampleLabel.isSelectable = true
         // 多行配置示例：可换行的等宽文本，可选中复制
-        let exampleContainer = NSView()
         exampleContainer.wantsLayer = true
         exampleContainer.layer?.cornerRadius = 8
         exampleContainer.layer?.backgroundColor = McpPageTokens.inactiveBg.cgColor
@@ -693,11 +659,12 @@ public final class McpPageController: NSViewController {
         stack.addArrangedSubview(copyRow)
 
         // 技术详情（原始参数名 / socket 路径 / 错误码，可复制）
-        stack.addArrangedSubview(makeSectionLabel(L10n.t(.mcpTechDetailsTitle)))
-        let techHint = makeHelperLabel(L10n.t(.mcpTechDetailsHint))
-        stack.addArrangedSubview(techHint)
+        techContainer.identifier = NSUserInterfaceItemIdentifier("mcp.technical")
+        let techTitle = L10n.t(.mcpTechDetailsTitle)
+        let techHeading = makeSectionLabel(techTitle)
+        techHeading.toolTip = L10n.t(.mcpTechDetailsHint)
+        stack.addArrangedSubview(NSStackView(views: [disclosure(techTitle, for: techContainer), techHeading]))
 
-        let techContainer = NSView()
         techContainer.wantsLayer = true
         techContainer.layer?.cornerRadius = 8
         techContainer.layer?.backgroundColor = McpPageTokens.inactiveBg.cgColor
@@ -728,7 +695,7 @@ public final class McpPageController: NSViewController {
         techCopyRow.addArrangedSubview(techDetailsFeedbackLabel)
         stack.addArrangedSubview(techCopyRow)
 
-        card.setContent(stack, inset: 20)
+        card.setContent(stack, inset: ThemePageStyle.cardInset)
         return card
     }
 
@@ -738,7 +705,7 @@ public final class McpPageController: NSViewController {
         toolsStack.alignment = .leading
         toolsStack.spacing = 12
         toolsStack.translatesAutoresizingMaskIntoConstraints = false
-        card.setContent(toolsStack, inset: 20)
+        card.setContent(toolsStack, inset: ThemePageStyle.cardInset)
         return card
     }
 
@@ -765,14 +732,14 @@ public final class McpPageController: NSViewController {
             let action = ext?["timeout_action"] as? String ?? "skip"
             let queue = ext?["queue_minutes"] as? Int ?? 30
             timeoutField.stringValue = "\(timeout)"
-            timeoutActionPopup.selectItem(withTitle: action)
+            timeoutActionPopup.selectItem(at: max(0, timeoutActionPopup.indexOfItem(withRepresentedObject: action)))
             queueMinutesField.stringValue = "\(queue)"
             setExternalInputsEnabled(true)
         } else {
             modeBuiltinRadio.state = .on
             modeExternalRadio.state = .off
             timeoutField.stringValue = "120"
-            timeoutActionPopup.selectItem(withTitle: "skip")
+            timeoutActionPopup.selectItem(at: 0)
             queueMinutesField.stringValue = "30"
             setExternalInputsEnabled(false)
         }
@@ -800,12 +767,14 @@ public final class McpPageController: NSViewController {
     }
 
     private func setExternalInputsEnabled(_ enabled: Bool) {
+        paramsStack.isHidden = !enabled
         timeoutField.isEditable = enabled
         timeoutActionPopup.isEnabled = enabled
         queueMinutesField.isEditable = enabled
     }
 
     private func setStatus(_ label: NSTextField, text: String, color: NSColor) {
+        label.isHidden = text.isEmpty
         label.stringValue = text
         label.textColor = color
     }
@@ -815,6 +784,7 @@ public final class McpPageController: NSViewController {
     @objc private func handleBrainModeChanged() {
         let isExternal = (modeExternalRadio.state == .on)
         setExternalInputsEnabled(isExternal)
+        brainStatusMessageLabel.isHidden = true
     }
 
     @objc private func handleSaveBrain() {
@@ -830,7 +800,7 @@ public final class McpPageController: NSViewController {
                 setStatus(brainStatusMessageLabel, text: L10n.t(.mcpErrorQueueInt), color: McpPageTokens.errorText)
                 return
             }
-            let action = timeoutActionPopup.titleOfSelectedItem ?? "skip"
+            let action = timeoutActionPopup.selectedItem?.representedObject as? String ?? "skip"
             res = McpPageLogic.updateBrainSettings(
                 config: context.currentRawConfig,
                 timeoutSeconds: timeout,
@@ -879,7 +849,7 @@ public final class McpPageController: NSViewController {
 
     @objc private func handleTestConnection() {
         setStatus(testConnStatusLabel, text: L10n.t(.mcpTestingConnection), color: McpPageTokens.textSecondary)
-        loadMcpInfo()
+        requestMcpInfo(showResult: true)
     }
 
     public func loadOpenApiToken() {
@@ -1021,6 +991,10 @@ public final class McpPageController: NSViewController {
     // MARK: - MCP info
 
     public func loadMcpInfo() {
+        requestMcpInfo(showResult: false)
+    }
+
+    private func requestMcpInfo(showResult: Bool) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let run = runControlCommand(executable: controlBinaryPath(), arguments: ["control", "mcp-info", "--json"], timeout: 20)
             do {
@@ -1030,7 +1004,11 @@ public final class McpPageController: NSViewController {
                         guard let self = self else { return }
                         self.currentMcpRawJSON = jsonStr
                         self.applyMcpInfo(payload)
-                        self.setStatus(self.testConnStatusLabel, text: L10n.t(.mcpTestConnComplete), color: McpPageTokens.normalText)
+                        if showResult {
+                            let empty = payload.endpoints?.isEmpty ?? true
+                            self.setStatus(self.testConnStatusLabel, text: L10n.t(empty ? .mcpPageEmptyEndpoints : .mcpTestConnComplete),
+                                           color: empty ? McpPageTokens.textSecondary : McpPageTokens.normalText)
+                        }
                         self.updateTechDetails()
                     }
                     return
@@ -1057,9 +1035,6 @@ public final class McpPageController: NSViewController {
         for view in endpointsStack.arrangedSubviews {
             view.removeFromSuperview()
         }
-        let header = makeEndpointHeaderRow()
-        endpointsStack.addArrangedSubview(header)
-        header.widthAnchor.constraint(equalTo: endpointsStack.widthAnchor).isActive = true
         if endpoints.isEmpty {
             let empty = NSTextField(labelWithString: L10n.t(.mcpPageEmptyEndpoints))
             empty.font = NSFont.systemFont(ofSize: 12)
@@ -1067,6 +1042,9 @@ public final class McpPageController: NSViewController {
             endpointsStack.addArrangedSubview(empty)
             return
         }
+        let header = makeEndpointHeaderRow()
+        endpointsStack.addArrangedSubview(header)
+        header.widthAnchor.constraint(equalTo: endpointsStack.widthAnchor).isActive = true
         for endpoint in endpoints {
             let row = NSStackView()
             row.orientation = .horizontal
@@ -1075,7 +1053,7 @@ public final class McpPageController: NSViewController {
             row.translatesAutoresizingMaskIntoConstraints = false
 
             let name = NSTextField(labelWithString: endpoint.label)
-            name.font = NSFont.systemFont(ofSize: 13)
+            name.font = ThemePageStyle.bodyFont
             name.textColor = McpPageTokens.textPrimary
             name.lineBreakMode = .byTruncatingTail
             name.widthAnchor.constraint(equalToConstant: 140).isActive = true

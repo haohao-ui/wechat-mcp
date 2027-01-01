@@ -11,6 +11,7 @@ pub(crate) enum Region {
     Chat,
     Title,
     Search,
+    SearchPanel,
 }
 
 #[derive(Deserialize)]

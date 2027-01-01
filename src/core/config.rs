@@ -44,6 +44,57 @@ pub struct ModelConfig {
     pub json_output: Option<bool>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProviderConfig {
+    pub model_config: ModelConfig,
+    pub images_per_model_call: usize,
+}
+
+pub(crate) type Providers = HashMap<String, ProviderConfig>;
+
+fn provider_id(value: &str) -> bool {
+    value == "legacy" || uuid::Uuid::parse_str(value).is_ok()
+}
+
+fn provider_ref(value: &str) -> Option<(&str, &str)> {
+    let (id, model) = value.strip_prefix("provider:")?.split_once(':')?;
+    (provider_id(id) && !model.is_empty() && model.trim() == model
+        && model.len() <= 256 && !model.chars().any(char::is_control)).then_some((id, model))
+}
+
+pub(crate) fn valid_model_ref(value: &str) -> bool {
+    matches!(value, "config.model_config" | "codex-exec") || provider_ref(value).is_some()
+}
+
+// Only a provider ID and a model name may come from a versioned role. Endpoints,
+// credentials and transport options always come from locally validated config.
+pub(crate) fn resolve_model(
+    providers: &Providers, reference: &str,
+) -> Result<Option<ProviderConfig>> {
+    match reference {
+        "config.model_config" => Ok(None),
+        "codex-exec" => Ok(Some(ProviderConfig {
+            model_config: validate_model_config(&serde_json::json!({"backend":"codex-exec"}))?,
+            images_per_model_call: 4,
+        })),
+        reference => {
+            let (id, model) = provider_ref(reference).context("invalid model selection")?;
+            let mut selected = providers.get(id).context("model provider unavailable")?.clone();
+            selected.model_config.model = Some(model.to_owned());
+            Ok(Some(selected))
+        }
+    }
+}
+
+pub(crate) fn snapshot_model(
+    providers: &Providers, snapshot: Option<&Value>,
+) -> Result<Option<ProviderConfig>> {
+    match snapshot.and_then(|s| s.get("model_ref")) {
+        None => Ok(None),
+        Some(value) => resolve_model(providers, value.as_str().context("invalid model selection")?),
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum BrainMode {
@@ -132,9 +183,14 @@ pub struct BotConfig {
     #[serde(default)]
     pub open_api: OpenApiConfig,
     pub model_config: ModelConfig,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub model_providers: HashMap<String, ProviderConfig>,
     pub brain: BrainConfig,
     #[serde(default)]
     pub friend_requests: crate::core::friend_requests::Config,
+    /// 运行模式：autonomous=全自动客服；copilot=销售助手（暂停自动回复并启动右侧吸附面板）。
+    #[serde(default)]
+    pub execution_mode: crate::foundation::ExecutionMode,
 }
 
 const INVISIBLE_CHARS: &[char] = &[
@@ -236,10 +292,6 @@ fn validate_rules(value: &Value) -> Result<()> {
                 list_name
             );
         }
-        if list_name == "allowlist" && entries.is_empty() {
-            bail!("at least one explicitly allowlisted conversation required");
-        }
-
         let mut seen = HashSet::new();
 
         for (idx, entry) in entries.iter().enumerate() {
@@ -583,6 +635,7 @@ impl BotConfig {
             "max_replies_per_hour",
             "capture_backend",
             "model_config",
+            "model_providers",
             "ignorelist",
             "idle_check_seconds",
             "context_messages",
@@ -595,6 +648,7 @@ impl BotConfig {
             "max_attachment_mb",
             "brain",
             "friend_requests",
+            "execution_mode",
         ];
 
         for k in map.keys() {
@@ -738,8 +792,39 @@ impl BotConfig {
             })
         });
         let model_config = validate_model_config(&model_config_val)?;
+        let mut model_providers = Providers::new();
+        if let Some(raw) = map.get("model_providers") {
+            let entries = raw.as_object().context("invalid model providers")?;
+            for (id, value) in entries {
+                let obj = value.as_object().context("invalid model provider")?;
+                if !provider_id(id) || obj.keys().any(|k| !matches!(k.as_str(), "model_config" | "images_per_model_call")) {
+                    bail!("invalid model provider");
+                }
+                let profile = validate_model_config(&value["model_config"])?;
+                if profile.backend != "openai-compatible" {
+                    bail!("invalid provider backend");
+                }
+                model_providers.insert(id.clone(), ProviderConfig {
+                    model_config: profile,
+                    images_per_model_call: check_num(obj, "images_per_model_call", 4, 1, 16)?,
+                });
+            }
+        } else if model_config.backend == "openai-compatible" {
+            model_providers.insert("legacy".into(), ProviderConfig {
+                model_config: model_config.clone(), images_per_model_call,
+            });
+        }
 
         let brain = validate_brain_config(map.get("brain"))?;
+
+        let execution_mode = match map.get("execution_mode") {
+            None => crate::foundation::ExecutionMode::Autonomous,
+            Some(value) => match value.as_str() {
+                Some("autonomous") => crate::foundation::ExecutionMode::Autonomous,
+                Some("copilot") => crate::foundation::ExecutionMode::Copilot,
+                _ => bail!("invalid execution_mode"),
+            },
+        };
 
         let allowlist: Vec<AllowlistEntry> =
             serde_json::from_value(map["allowlist"].clone()).context("invalid allowlist")?;
@@ -793,6 +878,7 @@ impl BotConfig {
             history_http,
             open_api,
             model_config,
+            model_providers,
             friend_requests: serde_json::from_value(
                 map.get("friend_requests")
                     .cloned()
@@ -800,6 +886,7 @@ impl BotConfig {
             )
             .context("invalid friend_requests")?,
             brain,
+            execution_mode,
         })
     }
 }
@@ -825,6 +912,35 @@ mod tests {
             "allowlist": [{"recipient": "示例联系人甲", "kind": "private"}],
             "state_dir": dir.join("state").to_str().unwrap()
         })
+    }
+
+    #[test]
+    fn provider_registry_is_strict_and_preserves_legacy_models() {
+        let td = temp_dir();
+        let path = td.join("config.json");
+        let mut value = base_config(&td);
+        let api = json!({"backend":"openai-compatible","model":"m",
+                         "base_url":"https://example.com/v1","api_key_env":"FIXTURE_ENV"});
+        value["model_config"] = api.clone();
+        fs::write(&path, value.to_string()).unwrap();
+        let cfg = BotConfig::load(&path).unwrap();
+        let routes = &cfg.model_providers;
+        assert!(resolve_model(routes, "config.model_config").unwrap().is_none());
+        assert_eq!(resolve_model(routes,"provider:legacy:x").unwrap().unwrap().model_config.model.as_deref(), Some("x"));
+        assert_eq!(resolve_model(routes,"codex-exec").unwrap().unwrap().model_config.backend, "codex-exec");
+        for bad in ["provider:legacy:", "provider:bad:id", "provider:legacy:\\n\n", "https://example.com"] {
+            assert!(resolve_model(routes,bad).is_err());
+        }
+        for bad in [
+            json!([]), json!({"legacy":{"model_config":api,"api_key":"plaintext"}}),
+            json!({"legacy":{"model_config":api,"images_per_model_call":17}}),
+            json!({"legacy":{"model_config":{"backend":"codex-exec"}}}),
+            json!({"legacy":{"model_config":{"backend":"openai-compatible","base_url":"http://invalid.com","model":"m"}}}),
+        ] {
+            value["model_providers"] = bad;
+            fs::write(&path, value.to_string()).unwrap();
+            assert!(BotConfig::load(&path).is_err());
+        }
     }
 
     #[test]
@@ -954,7 +1070,6 @@ mod tests {
         let base = base_config(&td);
 
         let invalid_allowlists = [
-            json!([]),
             json!([{"recipient": "群", "kind": "channel"}]),
             json!([
                 {"recipient": "示例联系人甲", "kind": "private"},
@@ -968,6 +1083,19 @@ mod tests {
             fs::write(&path, serde_json::to_string(&val).unwrap()).unwrap();
             assert!(BotConfig::load(&path).is_err());
         }
+        let _ = fs::remove_dir_all(td);
+    }
+
+    #[test]
+    fn test_config_accepts_explicit_empty_allowlist() {
+        let td = temp_dir();
+        let path = td.join("config.json");
+        let mut val = base_config(&td);
+        val["allowlist"] = json!([]);
+        fs::write(&path, serde_json::to_string(&val).unwrap()).unwrap();
+        let cfg = BotConfig::load(&path)
+            .expect("record-only handling may remove the last auto-reply entry");
+        assert!(cfg.allowlist.is_empty());
         let _ = fs::remove_dir_all(td);
     }
 
@@ -1228,6 +1356,29 @@ mod tests {
         unknown_ext_field["brain"] =
             json!({"mode": "external", "external": {"unknown_field": true}});
         fs::write(&path, serde_json::to_string(&unknown_ext_field).unwrap()).unwrap();
+        assert!(BotConfig::load(&path).is_err());
+
+        let _ = fs::remove_dir_all(td);
+    }
+
+    #[test]
+    fn execution_mode_defaults_to_autonomous_and_accepts_copilot() {
+        let td = temp_dir();
+        let path = td.join("config.json");
+        let base = base_config(&td);
+        fs::write(&path, base.to_string()).unwrap();
+        let cfg = BotConfig::load(&path).unwrap();
+        assert_eq!(cfg.execution_mode, crate::foundation::ExecutionMode::Autonomous);
+
+        let mut copilot = base.clone();
+        copilot["execution_mode"] = json!("copilot");
+        fs::write(&path, copilot.to_string()).unwrap();
+        let cfg = BotConfig::load(&path).unwrap();
+        assert_eq!(cfg.execution_mode, crate::foundation::ExecutionMode::Copilot);
+
+        let mut bad = base.clone();
+        bad["execution_mode"] = json!("sales");
+        fs::write(&path, bad.to_string()).unwrap();
         assert!(BotConfig::load(&path).is_err());
 
         let _ = fs::remove_dir_all(td);

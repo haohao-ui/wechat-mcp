@@ -464,10 +464,11 @@ fn worker_supports_exclusive_desktop_lease() {
         "withDesktop 在持有租约时不再加锁"
     );
     let dispatch = src
-        .find("let result=try withDesktop")
-        .or_else(|| src.find("withDesktop { try worker.request"))
+        .find(r#"withDesktop(wait: op != "watch_changes") { try worker.request(request) }"#)
         .unwrap();
-    let lease = src.find("handleDesktopLease(").expect("租约请求单独处理");
+    let lease = src
+        .find("result = try handleDesktopLease(op)")
+        .expect("租约请求单独处理");
     assert!(lease < dispatch, "租约请求必须在 withDesktop 之前处理");
 }
 

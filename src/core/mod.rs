@@ -1,3 +1,4 @@
+pub(crate) mod agent;
 pub mod backup;
 pub mod brain_profiles;
 pub mod brain_tools;
@@ -6,6 +7,7 @@ pub mod contacts;
 pub mod control;
 pub mod delivery;
 pub mod external_brain;
+pub mod friend_memory;
 pub mod friend_requests;
 pub mod history;
 pub mod mcp_client;

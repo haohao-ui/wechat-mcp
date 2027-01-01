@@ -342,6 +342,101 @@ CREATE UNIQUE INDEX IF NOT EXISTS pending_open_once ON pending_replies(contact_i
 CREATE INDEX IF NOT EXISTS pending_open_idx ON pending_replies(contact_id, status, first_seen_at);
 "#,
     ),
+    (
+        8,
+        r#"
+CREATE TABLE IF NOT EXISTS friend_memory_entries (
+  entry_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  role_id TEXT NOT NULL,
+  contact_id TEXT NOT NULL REFERENCES contacts(contact_id),
+  category TEXT NOT NULL CHECK(category IN ('preference','fact','agreement','communication','follow_up')),
+  content TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  origin TEXT NOT NULL CHECK(origin IN ('auto','manual')),
+  locked INTEGER NOT NULL DEFAULT 0 CHECK(locked IN (0,1)),
+  confidence TEXT NOT NULL CHECK(confidence IN ('high','medium','low')),
+  source_turn_ids TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(source_turn_ids)),
+  source_message_ids TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(source_message_ids)),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  last_used_at INTEGER,
+  version INTEGER NOT NULL DEFAULT 1,
+  UNIQUE(account_id, role_id, contact_id, content_hash)
+);
+CREATE INDEX IF NOT EXISTS friend_memory_scope ON friend_memory_entries(account_id, role_id, contact_id, updated_at);
+
+CREATE TABLE IF NOT EXISTS friend_memory_state (
+  account_id TEXT NOT NULL,
+  role_id TEXT NOT NULL,
+  contact_id TEXT NOT NULL,
+  paused INTEGER NOT NULL DEFAULT 0 CHECK(paused IN (0,1)),
+  epoch INTEGER NOT NULL DEFAULT 1,
+  summarized_through_seq INTEGER NOT NULL DEFAULT 0,
+  last_summary_at INTEGER,
+  last_error TEXT,
+  PRIMARY KEY(account_id, role_id, contact_id)
+);
+
+CREATE TABLE IF NOT EXISTS friend_memory_jobs (
+  job_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  role_id TEXT NOT NULL,
+  contact_id TEXT NOT NULL,
+  epoch INTEGER NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('pending','running','done','failed','discarded')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  available_at INTEGER NOT NULL,
+  lease_until INTEGER,
+  from_seq INTEGER NOT NULL,
+  to_seq INTEGER NOT NULL,
+  last_error TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS friend_memory_one_open_job ON friend_memory_jobs(account_id, role_id, contact_id) WHERE state IN ('pending','running');
+CREATE INDEX IF NOT EXISTS friend_memory_jobs_due ON friend_memory_jobs(state, available_at);
+
+CREATE TABLE IF NOT EXISTS friend_memory_suppressions (
+  account_id TEXT NOT NULL,
+  role_id TEXT NOT NULL,
+  contact_id TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  mode TEXT NOT NULL CHECK(mode IN ('before_seq','permanent')),
+  cutoff_seq INTEGER,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(account_id, role_id, contact_id, content_hash)
+);
+
+CREATE TABLE IF NOT EXISTS friend_memory_audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id TEXT NOT NULL,
+  role_id TEXT NOT NULL,
+  contact_id TEXT NOT NULL,
+  entry_id TEXT,
+  operation TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS friend_memory_agents (
+  account_id TEXT NOT NULL,
+  role_id TEXT NOT NULL,
+  auto_summarize INTEGER NOT NULL DEFAULT 0 CHECK(auto_summarize IN (0,1)),
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY(account_id, role_id)
+);
+
+CREATE TABLE IF NOT EXISTS friend_memory_moves (
+  merge_id INTEGER NOT NULL,
+  entry_id TEXT NOT NULL,
+  from_contact TEXT NOT NULL,
+  into_contact TEXT NOT NULL,
+  PRIMARY KEY(merge_id, entry_id)
+);
+"#,
+    ),
 ];
 
 fn connect(path: &Path) -> Result<Connection> {
@@ -349,7 +444,8 @@ fn connect(path: &Path) -> Result<Connection> {
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
          PRAGMA foreign_keys=ON;
-         PRAGMA busy_timeout=5000;",
+         PRAGMA busy_timeout=5000;
+         PRAGMA secure_delete=ON;",
     )?;
     Ok(conn)
 }
@@ -654,8 +750,10 @@ impl HistoryStore {
         let stamp = now_ms();
         let contact_id = if let Some(existing) = owners.into_iter().next() {
             conn.execute(
-                "UPDATE contacts SET display_name=?, updated_at=? WHERE contact_id=?",
-                params![recipient, stamp, existing],
+                "UPDATE contacts SET display_name=?, updated_at=? WHERE contact_id=?
+                 AND display_name<>? AND NOT EXISTS (SELECT 1 FROM contact_profiles p
+                 WHERE p.contact_id=contacts.contact_id AND p.identity='strong')",
+                params![recipient, stamp, existing, recipient],
             )?;
             existing
         } else {
@@ -673,6 +771,47 @@ impl HistoryStore {
         }
 
         Ok(contact_id)
+    }
+
+    /// None means that a known identity cannot safely be targeted. Never search
+    /// a stale remark after a strong profile has acquired a new display name.
+    pub(crate) fn chat_titles(
+        &self,
+        account: &str,
+        cid: &str,
+        configured: Vec<String>,
+    ) -> Result<Option<Vec<String>>> {
+        let conn = self.conn.lock().unwrap();
+        let profile: Option<(String, bool)> = conn
+            .query_row(
+                "SELECT COALESCE(NULLIF(trim(remark),''),nickname), removed_at IS NOT NULL
+             FROM contact_profiles WHERE account_id=? AND contact_id=? AND identity='strong'
+             AND category='personal' AND length(trim(wechat_id))>0",
+                params![account, cid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((title, removed)) = profile else {
+            return Ok(Some(configured));
+        };
+        if removed
+            || title.trim().is_empty()
+            || title.chars().count() > 64
+            || title.chars().any(char::is_control)
+        {
+            return Ok(None);
+        }
+        let owners = _owners_conn(
+            &conn,
+            account,
+            &name_key(&title),
+            &["addressbook", "config", "alias"],
+            true,
+        )?;
+        if owners.len() != 1 || !owners.contains(cid) {
+            return Ok(None);
+        }
+        Ok(Some(vec![title]))
     }
 
     pub fn resolve(&self, account_id: &str, raw_name: &str) -> Result<Option<String>> {
@@ -715,44 +854,158 @@ impl HistoryStore {
     }
 
     pub fn merge(&self, from_id: &str, into_id: &str, note: &str) -> Result<i64> {
-        let conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock().unwrap();
         if canonical_conn(&conn, into_id.to_string())? == from_id || from_id == into_id {
             bail!("cannot merge a contact into itself");
         }
+        let tx = rusqlite::Transaction::new_unchecked(
+            &mut conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         let stamp = now_ms();
-        conn.execute(
+        tx.execute(
             "UPDATE contacts SET merged_into=?, updated_at=? WHERE contact_id=?",
             params![into_id, stamp, from_id],
         )?;
-        conn.execute(
+        tx.execute(
             "INSERT INTO merges(from_contact,into_contact,operator_note,created_at) VALUES(?,?,?,?)",
             params![from_id, into_id, note, stamp],
         )?;
-        Ok(conn.last_insert_rowid())
+        let merge_id = tx.last_insert_rowid();
+        // Friend memory follows the merged contact; duplicate facts stay once on the target.
+        let entries: Vec<(String, String, String, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT entry_id, account_id, role_id, content_hash FROM friend_memory_entries WHERE contact_id=?",
+            )?;
+            let rows = stmt.query_map(params![from_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for (entry_id, account, role, hash) in entries {
+            let duplicate: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM friend_memory_entries WHERE account_id=? AND role_id=? AND contact_id=? AND content_hash=?)",
+                    params![account, role, into_id, hash],
+                    |r| r.get(0),
+                )?;
+            if duplicate {
+                tx.execute(
+                    "DELETE FROM friend_memory_entries WHERE entry_id=?",
+                    params![entry_id],
+                )?;
+            } else {
+                tx.execute(
+                    "UPDATE friend_memory_entries SET contact_id=? WHERE entry_id=?",
+                    params![into_id, entry_id],
+                )?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO friend_memory_moves(merge_id, entry_id, from_contact, into_contact) VALUES(?,?,?,?)",
+                    params![merge_id, entry_id, from_id, into_id],
+                )?;
+            }
+        }
+        let states: Vec<(String, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT account_id, role_id FROM friend_memory_state WHERE contact_id=?",
+            )?;
+            let rows = stmt.query_map(params![from_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for (account, role) in states {
+            let target: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM friend_memory_state WHERE account_id=? AND role_id=? AND contact_id=?)",
+                params![account, role, into_id],
+                |r| r.get(0),
+            )?;
+            if target {
+                tx.execute(
+                    "DELETE FROM friend_memory_state WHERE account_id=? AND role_id=? AND contact_id=?",
+                    params![account, role, from_id],
+                )?;
+            } else {
+                tx.execute(
+                    "UPDATE friend_memory_state SET contact_id=? WHERE account_id=? AND role_id=? AND contact_id=?",
+                    params![into_id, account, role, from_id],
+                )?;
+            }
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO friend_memory_suppressions(account_id, role_id, contact_id, content_hash, mode, cutoff_seq, created_at)
+             SELECT account_id, role_id, ?, content_hash, mode, cutoff_seq, created_at
+             FROM friend_memory_suppressions WHERE contact_id=?",
+            params![into_id, from_id],
+        )?;
+        tx.execute(
+            "DELETE FROM friend_memory_suppressions WHERE contact_id=?",
+            params![from_id],
+        )?;
+        tx.execute(
+            "UPDATE friend_memory_jobs SET state='discarded', lease_until=NULL, updated_at=? WHERE contact_id=? AND state IN ('pending','running')",
+            params![stamp, from_id],
+        )?;
+        tx.commit()?;
+        Ok(merge_id)
     }
 
     pub fn unmerge(&self, merge_id: i64) -> Result<()> {
         let stamp = now_ms();
-        let conn = self.conn.lock().unwrap();
-        let from_contact: Option<String> = conn
+        let mut conn = self.conn.lock().unwrap();
+        let row: Option<(String, String)> = conn
             .query_row(
-                "SELECT from_contact FROM merges WHERE id=? AND undone_at IS NULL",
+                "SELECT from_contact, into_contact FROM merges WHERE id=? AND undone_at IS NULL",
                 params![merge_id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        let from = match from_contact {
-            Some(f) => f,
+        let (from, into) = match row {
+            Some(v) => v,
             None => bail!("unknown or already undone merge"),
         };
-        conn.execute(
+        let tx = rusqlite::Transaction::new_unchecked(
+            &mut conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        tx.execute(
             "UPDATE contacts SET merged_into=NULL, updated_at=? WHERE contact_id=?",
             params![stamp, from],
         )?;
-        conn.execute(
+        tx.execute(
             "UPDATE merges SET undone_at=? WHERE id=?",
             params![stamp, merge_id],
         )?;
+        let moved: Vec<(String, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT m.entry_id, e.account_id FROM friend_memory_moves m
+                 JOIN friend_memory_entries e ON e.entry_id=m.entry_id
+                 WHERE m.merge_id=? AND e.contact_id=?",
+            )?;
+            let rows = stmt.query_map(params![merge_id, into], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for (entry_id, _account) in moved {
+            let conflict: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM friend_memory_entries e1 JOIN friend_memory_entries e2 ON e1.account_id=e2.account_id AND e1.role_id=e2.role_id AND e1.content_hash=e2.content_hash WHERE e1.entry_id=? AND e2.contact_id=?)",
+                params![entry_id, from],
+                |r| r.get(0),
+            )?;
+            if conflict {
+                tx.execute(
+                    "DELETE FROM friend_memory_entries WHERE entry_id=?",
+                    params![entry_id],
+                )?;
+            } else {
+                tx.execute(
+                    "UPDATE friend_memory_entries SET contact_id=? WHERE entry_id=?",
+                    params![from, entry_id],
+                )?;
+            }
+        }
+        tx.execute(
+            "DELETE FROM friend_memory_moves WHERE merge_id=?",
+            params![merge_id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -1377,11 +1630,32 @@ impl HistoryStore {
 
     // Pending Replies ----------------------------------------------------------
 
+    // Scope the pending index to individual local messages. The original visual digest
+    // remains in bubbles_json. Legacy batches without local IDs retain occurrence order.
+    pub(crate) fn pending_keys(bubbles: &[Bubble]) -> Vec<String> {
+        let mut counts = std::collections::HashMap::new();
+        bubbles
+            .iter()
+            .map(|b| {
+                if let Some(id) = b.extra.get("_local_message_id").and_then(Value::as_str) {
+                    return format!("message:{id}");
+                }
+                let count = counts.entry((&b.digest, &b.text)).or_insert(0usize);
+                *count += 1;
+                if *count == 1 {
+                    b.digest.clone()
+                } else {
+                    format!("repeat:{}:{}", *count, b.digest)
+                }
+            })
+            .collect()
+    }
+
     /// 把一批入站气泡落进待回复队列（“不漏回” P0 的持久化半边）。
     ///
     /// 每条 bubble 单独一行，`bubbles_json` 保存该单条的 JSON 数组，进程重启后
     /// 由 [`HistoryStore::open_pending`] 原样取回。`pending_id` 形如 `p_...`。
-    /// 同一 contact 已有同 `(bubble_digest, bubble_text)` 的 pending 行时忽略该
+    /// 新消息用历史实例标识区分同文气泡，旧数据仍可按原摘要恢复。已有相同键时忽略该
     /// 条（唯一索引 `pending_open_once` + `INSERT OR IGNORE`），因此重复处理同一
     /// 帧是幂等的；返回实际新建的 `pending_id`（按输入顺序）。
     ///
@@ -1414,7 +1688,7 @@ impl HistoryStore {
         }
 
         let mut created = Vec::new();
-        for bubble in bubbles {
+        for (bubble, key) in bubbles.iter().zip(Self::pending_keys(bubbles)) {
             let pending_id = new_id("p_");
             // 单条存成数组：恢复时可直接反序列化成 Vec<Bubble>，调用方不需要
             // 知道“单条为什么也是数组”。
@@ -1428,7 +1702,7 @@ impl HistoryStore {
                     pending_id,
                     contact_id,
                     account_id,
-                    bubble.digest,
+                    key,
                     bubble.text,
                     bubbles_json,
                     first_seen_at
@@ -1440,6 +1714,20 @@ impl HistoryStore {
         }
         conn.commit()?;
         Ok(created)
+    }
+
+    // A later verified echo can settle only this dispatch's original input IDs.
+    pub(crate) fn confirm_late_echo(&self, cid: &str, key: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE pending_replies SET status='replied',last_error=NULL,updated_at=?
+             WHERE contact_id=? AND status='unresolved'
+               AND json_extract(bubbles_json,'$[0]._local_message_id') IN (
+                SELECT i.value FROM sends s, json_each(s.input_message_ids) i
+                WHERE s.contact_id=? AND s.send_key=? AND s.echo_observed=1
+                  AND s.status='triggered')",
+            params![now_ms(),cid,cid,key],
+        )?;
+        Ok(())
     }
 
     /// 把该 contact 下 digest 命中且仍为 `pending` 的行置为终态。
@@ -1480,7 +1768,7 @@ impl HistoryStore {
     }
 
     /// 取该 contact 未结项（`status='pending'`）的气泡，按
-    /// `(first_seen_at, pending_id)` 升序，最多 `limit` 行。
+    /// 同毫秒按插入顺序，避免随机 UUID 打乱连续消息。按首次观察时间升序，最多 `limit` 行。
     ///
     /// 每项含 `pending_id`、`bubbles`（解析后的 [`Bubble`] 数组，
     /// 通常只有一条）、`first_seen_at`、`attempts`，另附 `contact_id`、
@@ -1497,7 +1785,7 @@ impl HistoryStore {
                     status, attempts, last_error, first_seen_at, updated_at
                FROM pending_replies
               WHERE contact_id=? AND status='pending'
-              ORDER BY first_seen_at, pending_id
+              ORDER BY first_seen_at, rowid
               LIMIT ?",
         )?;
         let mut rows = stmt.query(params![contact_id, limit])?;
@@ -1512,7 +1800,7 @@ impl HistoryStore {
                 "pending_id": pending_id,
                 "contact_id": contact_id,
                 "account_id": row.get::<_, String>(1)?,
-                "bubble_digest": row.get::<_, String>(2)?,
+                "bubble_digest": bubbles.first().map(|b| &b.digest),
                 "bubble_text": row.get::<_, String>(3)?,
                 "bubbles": serde_json::to_value(&bubbles)?,
                 "status": row.get::<_, String>(5)?,
@@ -3813,7 +4101,8 @@ mod tests {
 
     #[test]
     fn echo_with_ocr_confusions_is_claimed_as_bot() {
-        let observed = "◎示例联系人甲 看到这款「海带丝（香辣味）」，包装配料写\n着海带、饮用水、食用盐";
+        let observed =
+            "◎示例联系人甲 看到这款「海带丝（香辣味）」，包装配料写\n着海带、饮用水、食用盐";
         let f = observed_reply_fixture(
             "@示例联系人甲 看到这款「海带丝（香辣味）」，包装配料写着海带、饮用水、食用盐",
             observed,
@@ -4724,9 +5013,31 @@ mod tests {
             tags: vec![],
             friend_permission: None,
         };
+        let entry = json!({"recipient":"甲备注","kind":"private"});
+        assert_eq!(f.store.ensure_contact("acct", &entry, false).unwrap(), cid);
         let outcome2 = f.store.upsert_profile("acct", &input2, 2000).unwrap();
         assert_eq!(outcome2, UpsertOutcome::Updated(cid.clone()));
-        assert_eq!(f.store.resolve("acct", "新甲备注").unwrap(), Some(cid));
+        assert_eq!(f.store.ensure_contact("acct", &entry, false).unwrap(), cid);
+        assert_eq!(
+            f.store
+                .chat_titles("acct", &cid, vec!["甲备注".into()])
+                .unwrap(),
+            Some(vec!["新甲备注".into()])
+        );
+        assert_eq!(
+            f.store.resolve("acct", "新甲备注").unwrap(),
+            Some(cid.clone())
+        );
+        let mut other = input2;
+        other.wechat_id = Some("entirely_different_id".into());
+        other.nickname = "另一人".into();
+        f.store.upsert_profile("acct", &other, 3000).unwrap();
+        assert_eq!(
+            f.store
+                .chat_titles("acct", &cid, vec!["甲备注".into()])
+                .unwrap(),
+            None
+        );
     }
 
     #[test]
@@ -5933,12 +6244,12 @@ mod tests {
                 }
                 let count: i64 = conn
                     .query_row(
-                        "SELECT COUNT(*) FROM schema_migrations WHERE version BETWEEN 1 AND 7",
+                        "SELECT COUNT(*) FROM schema_migrations WHERE version BETWEEN 1 AND 8",
                         [],
                         |r| r.get(0),
                     )
                     .unwrap();
-                assert_eq!(count, 7, "{flavor}");
+                assert_eq!(count, 8, "{flavor}");
                 for index in [
                     "brain_turns_contact_time",
                     "pending_open_once",

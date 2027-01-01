@@ -57,12 +57,30 @@ public struct SettingsFormLogic {
     }
 }
 
-public final class SettingsPageController: NSViewController {
+public final class SettingsPageController: NSViewController, ShellPageActionProviding {
+    private let toolbar = NSStackView()
+    private lazy var tabs = WorkspaceTabBar(titles: [L10n.t(.uiSettings049), L10n.t(.uiSettings047), L10n.t(.workspaceGeneral)], target: self, action: #selector(selectSection(_:)))
+    private var sections: [[NSView]] = []
+
+    public func shellPageActionViews() -> [NSView] { toolbar.takeForToolbar() }
+
+    @objc private func selectSection(_ sender: NSButton) {
+        showSection(sender.tag)
+    }
+
+    private func showSection(_ index: Int) {
+        guard sections.indices.contains(index) else { return }
+        tabs.selectedIndex = index
+        for (i, cards) in sections.enumerated() {
+            for card in cards { card.isHidden = i != index }
+        }
+        toolbar.isHidden = index != 0
+    }
+
     private let context: StatusPanelController
 
     /// 统一的字段标签列宽（设计稿：标签左、控件右，标签列 180）。
     private static let labelColumnWidth: CGFloat = 180
-    private static let cardInset: CGFloat = 20
 
     // UI Fields
     private let accountLabel = NSTextField(labelWithString: "-")
@@ -76,10 +94,10 @@ public final class SettingsPageController: NSViewController {
     private let maxSecField = NSTextField()
     private let contextMsgField = NSTextField()
     private let maxAttachmentField = NSTextField()
-    private let manageWindowCheck = NSButton(checkboxWithTitle: L10n.t(.manageWindow), target: nil, action: nil)
+    private let manageWindowCheck = WorkspaceSwitch()
 
     private let saveButton = ThemePrimaryButton(title: L10n.t(.actionSaveConfig), target: nil, action: nil)
-    private let restoreDefaultsButton = NSButton(title: L10n.t(.actionRestoreDefaults), target: nil, action: nil)
+    private let restoreDefaultsButton = BrainSecondaryButton(title: L10n.t(.actionRestoreDefaults), target: nil, action: nil)
     private let statusMessageLabel = NSTextField(wrappingLabelWithString: "")
 
     // Permission rows
@@ -87,7 +105,7 @@ public final class SettingsPageController: NSViewController {
 
     // Update navigation
     public var onNavigateToUpdate: (() -> Void)?
-    private let jumpToUpdateButton = NSButton(title: L10n.t(.actionGotoUpdate), target: nil, action: nil)
+    private let jumpToUpdateButton = BrainSecondaryButton(title: L10n.t(.actionGotoUpdate), target: nil, action: nil)
 
     public init(context: StatusPanelController) {
         self.context = context
@@ -113,7 +131,7 @@ public final class SettingsPageController: NSViewController {
 
     // MARK: - Shared visual helpers (令牌全部来自 Theme.Colors)
 
-    private func makePrimaryLabel(_ text: String, size: CGFloat = 13) -> NSTextField {
+    private func makePrimaryLabel(_ text: String, size: CGFloat = 12) -> NSTextField {
         let label = NSTextField(labelWithString: text)
         label.font = NSFont.systemFont(ofSize: size)
         label.textColor = Theme.Colors.textPrimary
@@ -137,7 +155,7 @@ public final class SettingsPageController: NSViewController {
     }
 
     private func styleValueLabel(_ label: NSTextField) {
-        label.font = NSFont.systemFont(ofSize: 13)
+        label.font = ThemePageStyle.bodyFont
         label.textColor = Theme.Colors.textPrimary
         label.lineBreakMode = .byTruncatingTail
         label.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -153,18 +171,7 @@ public final class SettingsPageController: NSViewController {
         return label
     }
 
-    private func makeWrappingHintLabel(_ text: String) -> NSTextField {
-        let label = NSTextField(wrappingLabelWithString: text)
-        label.font = NSFont.systemFont(ofSize: 12)
-        label.textColor = Theme.Colors.textSecondary
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return label
-    }
-
     private func styleSecondaryButton(_ button: NSButton) {
-        button.bezelStyle = .rounded
-        button.controlSize = .regular
-        button.font = NSFont.systemFont(ofSize: 13)
         button.setContentHuggingPriority(.required, for: .horizontal)
     }
 
@@ -193,7 +200,7 @@ public final class SettingsPageController: NSViewController {
         return stack
     }
 
-    /// 白卡片：标题 17 semibold + 内边距 20（NSBox.setContent 由 Shell 统一提供白底/圆角/描边）。
+    /// 白卡片：标题和内边距由主题统一控制（NSBox.setContent 由 Shell 统一提供白底/圆角/描边）。
     private func createSectionBox(title: String) -> NSBox {
         let box = NSBox()
         box.title = title
@@ -207,27 +214,18 @@ public final class SettingsPageController: NSViewController {
         row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
 
-    private func makeDivider() -> NSView {
-        let divider = NSView()
-        divider.wantsLayer = true
-        divider.layer?.backgroundColor = Theme.Colors.cardBorder.cgColor
-        divider.translatesAutoresizingMaskIntoConstraints = false
-        divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
-        return divider
-    }
-
     private func makeStyleField(_ field: NSTextField) {
-        field.font = NSFont.systemFont(ofSize: 13)
+        field.font = ThemePageStyle.bodyFont
         field.alignment = .center
         field.textColor = Theme.Colors.textPrimary
-        field.widthAnchor.constraint(equalToConstant: 100).isActive = true
+        field.widthAnchor.constraint(equalToConstant: 64).isActive = true
     }
 
     // MARK: - Layout
 
     private func setupUI() {
         view.wantsLayer = true
-        view.layer?.backgroundColor = Theme.Colors.pageBackground.cgColor
+        view.layer?.backgroundColor = Theme.Colors.cardBackground.cgColor
 
         let scrollView = NSScrollView(frame: view.bounds)
         scrollView.autoresizingMask = [.width, .height]
@@ -235,11 +233,17 @@ public final class SettingsPageController: NSViewController {
         scrollView.drawsBackground = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
-        let contentStack = makeVerticalStack(spacing: 20)
+        let contentStack = makeVerticalStack(spacing: ThemePageStyle.cardSpacing)
+        tabs.identifier = NSUserInterfaceItemIdentifier("settings.tabs")
+        contentStack.addArrangedSubview(tabs)
+        tabs.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+        toolbar.orientation = .horizontal
+        toolbar.spacing = 8
+        toolbar.alignment = .centerY
 
         // 1. 系统权限
         let permBox = createSectionBox(title: L10n.t(.uiSettings047))
-        let permStack = makeVerticalStack(spacing: 12)
+        let permStack = makeVerticalStack(spacing: 8)
 
         let perms: [(PermissionKind, String)] = [
             (.screen, L10n.t(.uiSettings024)),
@@ -251,6 +255,8 @@ public final class SettingsPageController: NSViewController {
 
         for (kind, title) in perms {
             let nameLbl = makePrimaryLabel(title)
+            nameLbl.widthAnchor.constraint(equalToConstant: Self.labelColumnWidth).isActive = true
+            nameLbl.toolTip = title
             nameLbl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
             let stLbl = NSTextField(labelWithString: L10n.t(.statusChecking))
@@ -260,57 +266,51 @@ public final class SettingsPageController: NSViewController {
             stLbl.widthAnchor.constraint(equalToConstant: 96).isActive = true
             stLbl.setContentHuggingPriority(.required, for: .horizontal)
 
-            let reqBtn = NSButton(title: L10n.t(.uiSettings029), target: self, action: #selector(handleRequestPermission(_:)))
+            let reqBtn = BrainSecondaryButton(title: L10n.t(.uiSettings029), target: self, action: #selector(handleRequestPermission(_:)))
             reqBtn.identifier = NSUserInterfaceItemIdentifier(kind.rawValue)
             styleSecondaryButton(reqBtn)
 
-            let setBtn = NSButton(title: L10n.t(.actionOpenSystemSettings), target: self, action: #selector(handleOpenSettings(_:)))
+            let hint = L10n.t(.actionOpenSystemSettings)
+            let setBtn = NSButton(image: NSImage(systemSymbolName: "arrow.up.right.square", accessibilityDescription: hint) ?? NSImage(), target: self, action: #selector(handleOpenSettings(_:)))
+            setBtn.isBordered = false
+            setBtn.toolTip = hint
+            setBtn.contentTintColor = Theme.Colors.textSecondary
+            setBtn.widthAnchor.constraint(equalToConstant: 28).isActive = true
             setBtn.identifier = NSUserInterfaceItemIdentifier(kind.rawValue)
-            styleSecondaryButton(setBtn)
 
             let row = makeRow([nameLbl, stLbl, makeSpacer(), reqBtn, setBtn])
             addFullWidthRow(row, to: permStack)
             permissionViews[kind] = (stLbl, reqBtn, setBtn)
         }
 
-        let recheckBtn = NSButton(title: L10n.t(.uiSettings030), target: self, action: #selector(handleRecheckPermissions))
+        let recheckBtn = BrainSecondaryButton(title: L10n.t(.uiSettings030), target: self, action: #selector(handleRecheckPermissions))
         styleSecondaryButton(recheckBtn)
-        addFullWidthRow(makeRow([recheckBtn, makeSpacer()]), to: permStack)
+        addFullWidthRow(makeRow([makeSpacer(), recheckBtn]), to: permStack)
 
-        permBox.setContent(permStack, inset: Self.cardInset)
+        permBox.titlePosition = .noTitle
+        permBox.setContent(permStack, inset: ThemePageStyle.cardInset)
         contentStack.addArrangedSubview(permBox)
 
         // 2. 运行规则（回复节奏与运行参数）
         let paceBox = createSectionBox(title: L10n.t(.uiSettings049))
-        let paceStack = makeVerticalStack(spacing: 12)
-
-        for f in [cooldownField, maxRepliesField, quietSecField, maxSecField, contextMsgField, maxAttachmentField] {
-            makeStyleField(f)
-        }
-
-        let paceRows: [(NSTextField, NSTextField)] = [
-            (makeFieldLabel(L10n.t(.uiSettings031)), makeHintLabel(L10n.t(.uiSettings032))),
-            (makeFieldLabel(L10n.t(.uiSettings033)), makeHintLabel(L10n.t(.uiSettings034))),
-            (makeFieldLabel(L10n.t(.uiSettings035)), makeHintLabel(L10n.t(.uiSettings036))),
-            (makeFieldLabel(L10n.t(.uiSettings037)), makeHintLabel(L10n.t(.uiSettings038))),
-            (makeFieldLabel(L10n.t(.uiSettings039)), makeHintLabel(L10n.t(.uiSettings040))),
-            (makeFieldLabel(L10n.t(.uiSettings041)), makeHintLabel(L10n.t(.uiSettings042)))
+        let paceStack = makeVerticalStack(spacing: 8)
+        let options = WorkspaceOptions(frame: .zero)
+        let rules = [
+            ("timer", cooldownField, L10n.t(.uiSettings031), L10n.t(.uiSettings032)),
+            ("clock", maxRepliesField, L10n.t(.uiSettings033), L10n.t(.uiSettings034)),
+            ("pause.circle", quietSecField, L10n.t(.uiSettings035), L10n.t(.uiSettings036)),
+            ("hourglass", maxSecField, L10n.t(.uiSettings037), L10n.t(.uiSettings038)),
+            ("bubble.left.and.bubble.right", contextMsgField, L10n.t(.uiSettings039), L10n.t(.uiSettings040)),
+            ("paperclip", maxAttachmentField, L10n.t(.uiSettings041), L10n.t(.uiSettings042))
         ]
-        let paceFields = [cooldownField, maxRepliesField, quietSecField, maxSecField, contextMsgField, maxAttachmentField]
-        for (idx, pair) in paceRows.enumerated() {
-            let row = makeRow([pair.0, paceFields[idx], pair.1, makeSpacer()])
-            addFullWidthRow(row, to: paceStack)
+        for (symbol, input, title, range) in rules {
+            makeStyleField(input)
+            input.setAccessibilityLabel(title)
+            options.addOption(symbol, title, [makeHintLabel(range), agentInput(input)])
         }
-
-        manageWindowCheck.font = NSFont.systemFont(ofSize: 13)
-        manageWindowCheck.contentTintColor = Theme.Colors.brand
-        paceStack.addArrangedSubview(manageWindowCheck)
-
-        let noteLbl = makeWrappingHintLabel(L10n.t(.uiSettings043))
-        addFullWidthRow(noteLbl, to: paceStack)
-
-        let divider = makeDivider()
-        addFullWidthRow(divider, to: paceStack)
+        manageWindowCheck.configure(label: L10n.t(.manageWindow))
+        options.addOption("macwindow", L10n.t(.manageWindow), [manageWindowCheck])
+        addFullWidthRow(options, to: paceStack)
 
         restoreDefaultsButton.target = self
         restoreDefaultsButton.action = #selector(handleRestoreDefaults)
@@ -322,16 +322,20 @@ public final class SettingsPageController: NSViewController {
         statusMessageLabel.textColor = Theme.Colors.textSecondary
         statusMessageLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let actionsRow = makeRow([saveButton, restoreDefaultsButton, makeSpacer()])
-        addFullWidthRow(actionsRow, to: paceStack)
+        toolbar.addArrangedSubview(restoreDefaultsButton)
+        toolbar.addArrangedSubview(saveButton)
+        paceStack.addArrangedSubview(toolbar)
+        statusMessageLabel.isHidden = true
         statusMessageLabel.maximumNumberOfLines = 2
         addFullWidthRow(statusMessageLabel, to: paceStack)
 
-        paceBox.setContent(paceStack, inset: Self.cardInset)
+        paceBox.titlePosition = .noTitle
+        paceBox.setContent(paceStack, inset: ThemePageStyle.cardInset)
         contentStack.addArrangedSubview(paceBox)
 
         // 3. 界面语言（五语）：切换后由宿主重建侧栏，导航与页面文案一起更新。
         let langBox = createSectionBox(title: L10n.t(.uiSettings050))
+        langBox.titlePosition = .noTitle
         let langStack = makeVerticalStack(spacing: 8)
         languagePopup.addItems(withTitles: AppLanguage.allCases.map { $0.displayName })
         if let idx = AppLanguage.allCases.firstIndex(of: L10n.language) {
@@ -339,16 +343,15 @@ public final class SettingsPageController: NSViewController {
         }
         languagePopup.target = self
         languagePopup.action = #selector(handleLanguageChange)
-        let langRow = makeRow([makeFieldLabel(L10n.t(.languageLabel)), languagePopup, makeSpacer()])
+        let langRow = makeRow([makeFieldLabel(L10n.t(.uiSettings050)), languagePopup,
+                               makeHintLabel(L10n.t(.languageNote)), makeSpacer()])
         addFullWidthRow(langRow, to: langStack)
-        let langNote = makeWrappingHintLabel(L10n.t(.languageNote))
-        addFullWidthRow(langNote, to: langStack)
-        langBox.setContent(langStack, inset: Self.cardInset)
+        langBox.setContent(langStack, inset: ThemePageStyle.cardInset)
         contentStack.addArrangedSubview(langBox)
 
         // 4. 账号与模型
         let accountBox = createSectionBox(title: L10n.t(.uiSettings051))
-        let accountStack = makeVerticalStack(spacing: 12)
+        let accountStack = makeVerticalStack(spacing: 8)
         let accountRows: [(String, NSTextField)] = [
             (L10n.t(.labelAccount), accountLabel),
             (L10n.t(.labelBackend), backendLabel),
@@ -359,11 +362,12 @@ public final class SettingsPageController: NSViewController {
             styleValueLabel(value)
             addFullWidthRow(makeRow([makeFieldLabel(title), value]), to: accountStack)
         }
-        accountBox.setContent(accountStack, inset: Self.cardInset)
+        accountBox.setContent(accountStack, inset: ThemePageStyle.cardInset)
         contentStack.addArrangedSubview(accountBox)
 
         // 5. 应用与更新
         let updateBox = createSectionBox(title: L10n.t(.uiSettings052))
+        updateBox.titlePosition = .noTitle
         let updateStack = makeVerticalStack(spacing: 10)
         let verRow = makeRow([
             makeFieldLabel(L10n.t(.hostVersion)),
@@ -371,16 +375,15 @@ public final class SettingsPageController: NSViewController {
             makeSpacer()
         ])
         addFullWidthRow(verRow, to: updateStack)
-        let updateIntro = makeWrappingHintLabel(L10n.t(.updateIntro))
-        addFullWidthRow(updateIntro, to: updateStack)
         jumpToUpdateButton.target = self
         jumpToUpdateButton.action = #selector(handleJumpToUpdate)
         styleSecondaryButton(jumpToUpdateButton)
-        let jumpRow = makeRow([jumpToUpdateButton, makeSpacer()])
-        addFullWidthRow(jumpRow, to: updateStack)
-        updateBox.setContent(updateStack, inset: Self.cardInset)
+        verRow.addArrangedSubview(jumpToUpdateButton)
+        updateBox.setContent(updateStack, inset: ThemePageStyle.cardInset)
         contentStack.addArrangedSubview(updateBox)
 
+        sections = [[paceBox], [permBox], [langBox, accountBox, updateBox]]
+        showSection(0)
         let document = FlippedView()
         document.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(contentStack)
@@ -420,6 +423,10 @@ public final class SettingsPageController: NSViewController {
         modelLabel.stringValue = masked["model_name"] as? String ?? "-"
         keyStatusLabel.stringValue = masked["api_key_status"] as? String ?? "-"
 
+        for field in [accountLabel, backendLabel, modelLabel] where field.stringValue.isEmpty {
+            field.stringValue = "—"
+        }
+
         let editable = masked["editable"] as? [String: Any] ?? [:]
         if let cd = editable["cooldown_seconds"] { cooldownField.stringValue = "\(cd)" } else { cooldownField.stringValue = "15" }
         if let mr = editable["max_replies_per_hour"] { maxRepliesField.stringValue = "\(mr)" } else { maxRepliesField.stringValue = "20" }
@@ -439,15 +446,15 @@ public final class SettingsPageController: NSViewController {
             case .some(true):
                 views.status.stringValue = L10n.t(.uiSettings044)
                 views.status.textColor = Theme.Colors.statusNormalText
-                views.reqBtn.isEnabled = false
+                views.reqBtn.isHidden = true
             case .some(false):
                 views.status.stringValue = L10n.t(.uiSettings048)
                 views.status.textColor = Theme.Colors.statusWarningText
-                views.reqBtn.isEnabled = true
+                views.reqBtn.isHidden = false
             case .none:
                 views.status.stringValue = L10n.t(.uiResidualUnknown)
                 views.status.textColor = Theme.Colors.statusInactiveText
-                views.reqBtn.isEnabled = true
+                views.reqBtn.isHidden = false
             }
         }
     }
@@ -470,6 +477,7 @@ public final class SettingsPageController: NSViewController {
     }
 
     @objc private func handleSaveConfig() {
+        statusMessageLabel.isHidden = false
         var formInputs: [String: Any] = [:]
         formInputs["cooldown_seconds"] = cooldownField.stringValue
         formInputs["max_replies_per_hour"] = maxRepliesField.stringValue
@@ -504,6 +512,7 @@ public final class SettingsPageController: NSViewController {
         contextMsgField.stringValue = "5"
         maxAttachmentField.stringValue = "50"
         manageWindowCheck.state = .on
+        statusMessageLabel.isHidden = false
         statusMessageLabel.stringValue = L10n.t(.uiSettings046)
         statusMessageLabel.textColor = Theme.Colors.textSecondary
     }

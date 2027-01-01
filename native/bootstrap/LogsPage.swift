@@ -11,27 +11,22 @@ public final class LogsPageController: NSViewController, ShellPageActionProvidin
     private let context: StatusPanelController
 
     private static let pageMargin: CGFloat = 24
-    private static let labelColumnWidth: CGFloat = 70
+    private let emptyLabel = ThemePageStyle.caption(L10n.t(.logsPageEmptyLogsTitle))
 
     // Top action bar（无 Shell 时在本页顶部；接入 Shell 时移到页标题行右侧）
     private var topBar: NSStackView!
     private var topBarCollapsed = false
-    private let openLogsButton = NSButton(title: L10n.t(.openLogs), target: nil, action: nil)
-    private let openAttachmentsButton = NSButton(title: L10n.t(.openAttachments), target: nil, action: nil)
-    private let copyDiagnosticsButton = NSButton(title: L10n.t(.copyDiagnostics), target: nil, action: nil)
+    private let openLogsButton = BrainSecondaryButton(title: L10n.t(.openLogs), target: nil, action: nil)
+    private let openAttachmentsButton = BrainSecondaryButton(title: L10n.t(.openAttachments), target: nil, action: nil)
+    private let copyDiagnosticsButton = BrainSecondaryButton(title: L10n.t(.copyDiagnostics), target: nil, action: nil)
     private let copyStatusTag = ThemeStatusTag(status: .normal, customText: L10n.t(.copiedDiagnostics))
 
     // Controls
     private let logSourcePopup = NSPopUpButton()
-    private let levelControl = NSSegmentedControl(
-        labels: [L10n.t(.logsLevelAll), L10n.t(.logsLevelWarnAndAbove), L10n.t(.logsLevelErrorOnly)],
-        trackingMode: .selectOne,
-        target: nil,
-        action: nil
-    )
+    private lazy var levels = WorkspaceTabBar(titles: [L10n.t(.logsLevelAll), L10n.t(.logsLevelWarnAndAbove), L10n.t(.logsLevelErrorOnly)], target: self, action: #selector(handleLevelChanged(_:)))
     private let searchField = NSSearchField()
-    private let pauseTailButton = NSButton(title: L10n.t(.actionPause), target: nil, action: nil)
-    private let clearButton = NSButton(title: L10n.t(.logsClear), target: nil, action: nil)
+    private let pauseTailButton = BrainSecondaryButton(title: L10n.t(.actionPause), target: nil, action: nil)
+    private let clearButton = BrainSecondaryButton(title: L10n.t(.logsClear), target: nil, action: nil)
 
     // Log display
     private let textView = NSTextView()
@@ -66,23 +61,6 @@ public final class LogsPageController: NSViewController, ShellPageActionProvidin
 
     // MARK: - Shared visual helpers (令牌全部来自 Theme.Colors)
 
-    private func styleSecondaryButton(_ button: NSButton) {
-        button.bezelStyle = .rounded
-        button.controlSize = .regular
-        button.font = NSFont.systemFont(ofSize: 13)
-        button.setContentHuggingPriority(.required, for: .horizontal)
-    }
-
-    private func makeFieldLabel(_ text: String) -> NSTextField {
-        let label = NSTextField(labelWithString: text)
-        label.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        label.textColor = Theme.Colors.textPrimary
-        label.setContentHuggingPriority(.required, for: .horizontal)
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
-        label.widthAnchor.constraint(equalToConstant: Self.labelColumnWidth).isActive = true
-        return label
-    }
-
     private func makeSpacer() -> NSView {
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -99,20 +77,11 @@ public final class LogsPageController: NSViewController, ShellPageActionProvidin
         return row
     }
 
-    private func makeDivider() -> NSView {
-        let divider = NSView()
-        divider.wantsLayer = true
-        divider.layer?.backgroundColor = Theme.Colors.cardBorder.cgColor
-        divider.translatesAutoresizingMaskIntoConstraints = false
-        divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
-        return divider
-    }
-
     // MARK: - Layout
 
     private func setupUI() {
         view.wantsLayer = true
-        view.layer?.backgroundColor = Theme.Colors.pageBackground.cgColor
+        view.layer?.backgroundColor = Theme.Colors.cardBackground.cgColor
 
         // 1. 顶部操作行：次要按钮 + 复制成功状态
         openLogsButton.target = self
@@ -121,31 +90,18 @@ public final class LogsPageController: NSViewController, ShellPageActionProvidin
         openAttachmentsButton.action = #selector(handleOpenAttachments)
         copyDiagnosticsButton.target = self
         copyDiagnosticsButton.action = #selector(handleCopyDiagnostics)
-        for button in [openLogsButton, openAttachmentsButton, copyDiagnosticsButton] {
-            styleSecondaryButton(button)
-        }
         copyStatusTag.isHidden = true
         copyStatusTag.setContentHuggingPriority(.required, for: .horizontal)
         topBar = makeRow([openLogsButton, openAttachmentsButton, copyDiagnosticsButton, copyStatusTag, makeSpacer()])
         view.addSubview(topBar)
-
-        let divider = makeDivider()
-        view.addSubview(divider)
 
         // 2. 筛选与搜索
         logSourcePopup.addItems(withTitles: ["core.log", "bot-worker.log", "host.log"])
         logSourcePopup.target = self
         logSourcePopup.action = #selector(handleSourceChanged)
 
-        levelControl.selectedSegment = 0
-        levelControl.segmentStyle = .rounded
-        levelControl.font = NSFont.systemFont(ofSize: 12)
-        levelControl.target = self
-        levelControl.action = #selector(handleLevelChanged)
-        levelControl.widthAnchor.constraint(equalToConstant: 240).isActive = true
-
         searchField.placeholderString = L10n.t(.logsSearchPlaceholder)
-        searchField.font = NSFont.systemFont(ofSize: 13)
+        searchField.font = ThemePageStyle.bodyFont
         searchField.target = self
         searchField.action = #selector(handleFilterChanged)
         searchField.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -153,20 +109,12 @@ public final class LogsPageController: NSViewController, ShellPageActionProvidin
 
         pauseTailButton.target = self
         pauseTailButton.action = #selector(handlePauseResumeTail)
-        styleSecondaryButton(pauseTailButton)
         clearButton.target = self
         clearButton.action = #selector(handleClear)
-        styleSecondaryButton(clearButton)
-
-        let sourceRow = makeRow([makeFieldLabel(L10n.t(.logsSourceLabel)), logSourcePopup, makeSpacer()])
-        let levelRow = makeRow([
-            makeFieldLabel(L10n.t(.logsLevelLabel)),
-            levelControl,
-            searchField,
-            pauseTailButton,
-            clearButton
-        ])
-        let filterStack = NSStackView(views: [sourceRow, levelRow])
+        logSourcePopup.setAccessibilityLabel(L10n.t(.logsSourceLabel))
+        levels.setAccessibilityLabel(L10n.t(.logsLevelLabel))
+        let sourceRow = makeRow([logSourcePopup, agentInput(searchField), pauseTailButton, clearButton])
+        let filterStack = NSStackView(views: [levels, sourceRow])
         filterStack.orientation = .vertical
         filterStack.alignment = .leading
         filterStack.spacing = 10
@@ -204,26 +152,26 @@ public final class LogsPageController: NSViewController, ShellPageActionProvidin
         scrollView.documentView = textView
         logCard.setContent(scrollView, inset: 8)
         view.addSubview(logCard)
+        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        logCard.addSubview(emptyLabel)
+        emptyLabel.centerXAnchor.constraint(equalTo: logCard.centerXAnchor).isActive = true
+        emptyLabel.centerYAnchor.constraint(equalTo: logCard.centerYAnchor).isActive = true
 
         NSLayoutConstraint.activate([
             topBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Self.pageMargin),
             topBar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Self.pageMargin),
             topBar.topAnchor.constraint(equalTo: view.topAnchor, constant: 8),
 
-            divider.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Self.pageMargin),
-            divider.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Self.pageMargin),
-            divider.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 14),
-
             filterStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Self.pageMargin),
             filterStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Self.pageMargin),
-            filterStack.topAnchor.constraint(equalTo: divider.bottomAnchor, constant: 12),
+            filterStack.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 4),
 
             sourceRow.widthAnchor.constraint(equalTo: filterStack.widthAnchor),
-            levelRow.widthAnchor.constraint(equalTo: filterStack.widthAnchor),
+            levels.widthAnchor.constraint(equalTo: filterStack.widthAnchor),
 
             logCard.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Self.pageMargin),
             logCard.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Self.pageMargin),
-            logCard.topAnchor.constraint(equalTo: filterStack.bottomAnchor, constant: 16),
+            logCard.topAnchor.constraint(equalTo: filterStack.bottomAnchor, constant: 12),
             logCard.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -16),
             logCard.heightAnchor.constraint(greaterThanOrEqualToConstant: 200)
         ])
@@ -243,6 +191,7 @@ public final class LogsPageController: NSViewController, ShellPageActionProvidin
         let fileURL = logDir.appendingPathComponent(source)
         currentTail = LogTail(url: fileURL, maxLines: 500)
         allLines.removeAll()
+        applyFilterAndRender()
         pollLogs()
     }
 
@@ -310,7 +259,7 @@ public final class LogsPageController: NSViewController, ShellPageActionProvidin
     }
 
     private func applyFilterAndRender() {
-        let levelFilter = levelControl.selectedSegment
+        let levelFilter = levels.selectedIndex
         let keyword = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         let filtered = allLines.filter { line in
@@ -326,6 +275,8 @@ public final class LogsPageController: NSViewController, ShellPageActionProvidin
             return true
         }
 
+        emptyLabel.stringValue = L10n.t(allLines.isEmpty ? .logsPageEmptyLogsTitle : .logsPageEmptyFilterTitle)
+        emptyLabel.isHidden = !filtered.isEmpty
         textView.textStorage?.setAttributedString(attributedLogText(filtered))
         textView.scrollToEndOfDocument(nil)
     }
@@ -336,7 +287,8 @@ public final class LogsPageController: NSViewController, ShellPageActionProvidin
         switchLogSource()
     }
 
-    @objc private func handleLevelChanged() {
+    @objc private func handleLevelChanged(_ sender: NSButton) {
+        levels.selectedIndex = sender.tag
         applyFilterAndRender()
     }
 
@@ -351,7 +303,7 @@ public final class LogsPageController: NSViewController, ShellPageActionProvidin
 
     @objc private func handleClear() {
         allLines.removeAll()
-        textView.textStorage?.setAttributedString(NSAttributedString())
+        applyFilterAndRender()
     }
 
     @objc private func handleOpenLogs() {

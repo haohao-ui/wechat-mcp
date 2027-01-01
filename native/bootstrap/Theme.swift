@@ -298,7 +298,104 @@ public final class ThemePrimaryButton: NSButton {
 
     public override var intrinsicContentSize: NSSize {
         let base = super.intrinsicContentSize
-        return NSSize(width: max(base.width + 24, 76), height: max(base.height + 14, 36))
+        return NSSize(width: max(base.width + 24, 76), height: 32)
+    }
+}
+
+// 1b. 次要按钮 (Secondary Button)：白底描边圆角 8，危险操作红字
+public final class ThemeSecondaryButton: NSButton {
+    public var isDestructive: Bool = false {
+        didSet { updateAppearance() }
+    }
+
+    public override var isEnabled: Bool {
+        didSet { updateAppearance() }
+    }
+
+    public override var title: String {
+        didSet { updateAppearance() }
+    }
+
+    public init(title: String, target: AnyObject? = nil, action: Selector? = nil, isDestructive: Bool = false) {
+        self.isDestructive = isDestructive
+        super.init(frame: .zero)
+        self.target = target
+        self.action = action
+        self.title = title
+        setup()
+    }
+
+    public required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        setup()
+    }
+
+    private func setup() {
+        wantsLayer = true
+        isBordered = false
+        bezelStyle = .regularSquare
+        setButtonType(.momentaryPushIn)
+        focusRingType = .none
+        updateAppearance()
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        Theme.Colors.cardBackground.setFill()
+        path.fill()
+        Theme.Colors.cardBorder.setStroke()
+        path.lineWidth = 1
+        path.stroke()
+
+        let textColor: NSColor
+        if isDestructive {
+            textColor = Theme.Colors.inputErrorText
+        } else if !isEnabled {
+            textColor = Theme.Colors.inputDisabledText
+        } else {
+            textColor = Theme.Colors.textPrimary
+        }
+
+        let p = NSMutableParagraphStyle()
+        p.alignment = .center
+        let attr = NSAttributedString(string: title, attributes: [
+            .foregroundColor: textColor,
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+            .paragraphStyle: p
+        ])
+        let size = attr.size()
+        let rect = NSRect(x: 0, y: (bounds.height - size.height) / 2, width: bounds.width, height: size.height)
+        attr.draw(in: rect)
+    }
+
+    private func updateAppearance() {
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.borderWidth = 1
+        layer?.masksToBounds = true
+        layer?.backgroundColor = Theme.Colors.cardBackground.cgColor
+        layer?.borderColor = Theme.Colors.cardBorder.cgColor
+        let textColor: NSColor
+        if isDestructive {
+            textColor = Theme.Colors.inputErrorText
+        } else if !isEnabled {
+            textColor = Theme.Colors.inputDisabledText
+        } else {
+            textColor = Theme.Colors.textPrimary
+        }
+        let p = NSMutableParagraphStyle()
+        p.alignment = .center
+        attributedTitle = NSAttributedString(string: title, attributes: [
+            .foregroundColor: textColor,
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+            .paragraphStyle: p
+        ])
+        needsDisplay = true
+    }
+
+    public override var intrinsicContentSize: NSSize {
+        let base = super.intrinsicContentSize
+        return NSSize(width: max(base.width + 24, 76), height: 32)
     }
 }
 
@@ -433,7 +530,7 @@ public final class ThemeStatusBanner: NSView {
         indicatorDot.layer?.cornerRadius = 4
         indicatorDot.translatesAutoresizingMaskIntoConstraints = false
 
-        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .bold)
+        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         titleLabel.isEditable = false
         titleLabel.isBezeled = false
         titleLabel.drawsBackground = false
@@ -559,6 +656,29 @@ public final class ThemeConfirmDialog: NSObject {
     }
 }
 
+// Keep the field editor, placeholder and inactive title on the same baseline.
+// The outer border owns the padding. Never compress a native single-line cell.
+extension NSTextField {
+    func preserveSingleLineHeight() {
+        usesSingleLineMode = true
+        setContentHuggingPriority(.required, for: .vertical)
+        setContentCompressionResistancePriority(.required, for: .vertical)
+    }
+
+    func embedSingleLine(in host: NSView, inset: CGFloat, leading: CGFloat? = nil) {
+        preserveSingleLineHeight()
+        translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(self)
+        NSLayoutConstraint.activate([
+            leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: leading ?? inset),
+            trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -inset),
+            centerYAnchor.constraint(equalTo: host.centerYAnchor),
+            topAnchor.constraint(greaterThanOrEqualTo: host.topAnchor, constant: 3),
+            host.heightAnchor.constraint(greaterThanOrEqualToConstant: 32)
+        ])
+    }
+}
+
 // 5. 自绘描边输入框 (ThemeTextField - 自绘描边与状态切换)
 public final class ThemeTextField: NSView {
     public enum State {
@@ -571,7 +691,47 @@ public final class ThemeTextField: NSView {
         didSet { updateAppearance() }
     }
 
-    public let textField = NSTextField()
+    public let textField: NSTextField
+    private var showsFocus = false
+
+    // AppKit installs a shared field editor for clicks and keyboard navigation.
+    // Observe the actual first responder, including focus before any keystroke.
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: NSWindow.didUpdateNotification, object: nil)
+        if let window {
+            center.addObserver(self, selector: #selector(syncFocus), name: NSWindow.didUpdateNotification, object: window)
+        }
+        syncFocus()
+    }
+
+    @objc private func syncFocus() {
+        let focused = textField.currentEditor().map { $0 === window?.firstResponder } ?? false
+        guard focused != showsFocus else { return }
+        showsFocus = focused
+        updateBorder()
+    }
+
+    private func updateBorder() {
+        let color: NSColor
+        switch state {
+        case .normal: color = showsFocus ? Theme.Colors.brand : Theme.Colors.inputBorder
+        case .disabled: color = Theme.Colors.inputBorder
+        case .error: color = Theme.Colors.inputErrorBorder
+        }
+        layer?.borderColor = color.cgColor
+    }
+
+    public override func mouseDown(with event: NSEvent) {
+        // Padding is part of the click target. The native field still owns
+        // text selection, IME input, search clear and combo-box interactions.
+        if textField.isEnabled && textField.isEditable {
+            window?.makeFirstResponder(textField)
+        } else {
+            super.mouseDown(with: event)
+        }
+    }
 
     public var stringValue: String {
         get { textField.stringValue }
@@ -607,13 +767,19 @@ public final class ThemeTextField: NSView {
         }
     }
 
-    public init(placeholder: String? = nil) {
+    public convenience init(placeholder: String? = nil) {
+        self.init(placeholder: placeholder, field: NSTextField())
+    }
+
+    init(placeholder: String?, field: NSTextField) {
+        self.textField = field
         super.init(frame: .zero)
         self.placeholderString = placeholder
         setup()
     }
 
     public required init?(coder: NSCoder) {
+        self.textField = NSTextField()
         super.init(coder: coder)
         setup()
     }
@@ -624,40 +790,47 @@ public final class ThemeTextField: NSView {
         layer?.borderWidth = 1.0
         layer?.masksToBounds = true
 
+        textField.isBordered = false
         textField.isBezeled = false
         textField.drawsBackground = false
         textField.focusRingType = .none
         textField.font = NSFont.systemFont(ofSize: 13)
         textField.textColor = Theme.Colors.textPrimary
-        textField.translatesAutoresizingMaskIntoConstraints = false
-
-        addSubview(textField)
-
-        NSLayoutConstraint.activate([
-            textField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            textField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            textField.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            textField.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 32)
-        ])
+        if let search = textField as? NSSearchField {
+            // On Monterey a borderless search cell paints its magnifier at
+            // the same origin as the field editor. Reserve a separate slot.
+            (search.cell as? NSSearchFieldCell)?.searchButtonCell = nil
+            let icon = NSImageView()
+            icon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+            icon.contentTintColor = Theme.Colors.textSecondary
+            icon.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(icon)
+            NSLayoutConstraint.activate([
+                icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+                icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+                icon.widthAnchor.constraint(equalToConstant: 14),
+                icon.heightAnchor.constraint(equalToConstant: 14)
+            ])
+            search.embedSingleLine(in: self, inset: 6, leading: 29)
+        } else {
+            textField.embedSingleLine(in: self, inset: 9)
+        }
 
         updateAppearance()
     }
 
     private func updateAppearance() {
+        updateBorder()
         switch state {
         case .normal:
-            layer?.borderColor = Theme.Colors.inputBorder.cgColor
             layer?.backgroundColor = Theme.Colors.inputBackground.cgColor
             textField.textColor = Theme.Colors.textPrimary
             textField.isEditable = true
         case .error:
-            layer?.borderColor = Theme.Colors.inputErrorBorder.cgColor
             layer?.backgroundColor = Theme.Colors.inputBackground.cgColor
             textField.textColor = Theme.Colors.inputErrorText
             textField.isEditable = true
         case .disabled:
-            layer?.borderColor = Theme.Colors.inputBorder.cgColor
             layer?.backgroundColor = Theme.Colors.inputDisabledBackground.cgColor
             textField.textColor = Theme.Colors.inputDisabledText
             textField.isEditable = false
@@ -672,8 +845,12 @@ public final class ThemeFormField: NSView {
     public let helperLabel = NSTextField(wrappingLabelWithString: "")
     public let errorLabel = NSTextField(wrappingLabelWithString: "")
 
-    public init(label title: String, placeholder: String? = nil, helper: String? = nil) {
-        self.input = ThemeTextField(placeholder: placeholder)
+    public convenience init(label title: String, placeholder: String? = nil, helper: String? = nil) {
+        self.init(label: title, placeholder: placeholder, helper: helper, field: NSTextField())
+    }
+
+    init(label title: String, placeholder: String?, helper: String? = nil, field: NSTextField) {
+        self.input = ThemeTextField(placeholder: placeholder, field: field)
         super.init(frame: .zero)
         self.label.stringValue = title
         if let helper = helper {
@@ -687,7 +864,7 @@ public final class ThemeFormField: NSView {
     }
 
     private func setup() {
-        label.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        label.font = NSFont.systemFont(ofSize: 12, weight: .medium)
         label.textColor = Theme.Colors.textPrimary
         label.translatesAutoresizingMaskIntoConstraints = false
 
@@ -746,7 +923,7 @@ public final class ThemeFormField: NSView {
 }
 
 
-// 7. 自定义绘制分段单元（选中绿底白字，未选中白底深字，高 28，圆角 8）
+// 7. 自定义绘制分段单元（选中浅绿底绿字，未选中白底深字，高 28，圆角 8）
 public final class ThemeSegmentedCell: NSSegmentedCell {
     public override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
         Theme.Colors.cardBackground.setFill()
@@ -756,7 +933,7 @@ public final class ThemeSegmentedCell: NSSegmentedCell {
 
     public override func drawSegment(_ segment: Int, inFrame frame: NSRect, with controlView: NSView) {
         let isSel = isSelected(forSegment: segment)
-        let bg = isSel ? Theme.Colors.primaryButtonDefault : Theme.Colors.cardBackground
+        let bg = isSel ? Theme.Colors.brandLight : Theme.Colors.cardBackground
         bg.setFill()
         frame.fill()
 
@@ -768,8 +945,8 @@ public final class ThemeSegmentedCell: NSSegmentedCell {
 
         let segImage = image(forSegment: segment)
         let labelText = label(forSegment: segment) ?? ""
-        let textColor = isSel ? NSColor.white : Theme.Colors.textPrimary
-        let font = self.font ?? NSFont.systemFont(ofSize: 13, weight: .medium)
+        let textColor = isSel ? Theme.Colors.brand : Theme.Colors.textPrimary
+        let font = self.font ?? NSFont.systemFont(ofSize: 12, weight: .medium)
 
         let hasImage = (segImage != nil)
         let hasText = !labelText.isEmpty
@@ -793,7 +970,7 @@ public final class ThemeSegmentedCell: NSSegmentedCell {
             if img.isTemplate {
                 if let tinted = img.copy() as? NSImage {
                     tinted.lockFocus()
-                    (isSel ? NSColor.white : Theme.Colors.textPrimary).set()
+                    (isSel ? Theme.Colors.brand : Theme.Colors.textPrimary).set()
                     NSRect(origin: .zero, size: tinted.size).fill(using: .sourceAtop)
                     tinted.unlockFocus()
                     tinted.isTemplate = false
@@ -854,22 +1031,28 @@ public final class ThemeSegmentedCell: NSSegmentedCell {
 // MARK: - 页面级复用样式（客服角色/模型等页共享）
 
 public enum ThemePageStyle {
+    static let pageTitleFont = NSFont.systemFont(ofSize: 15, weight: .semibold)
+    static let sectionFont = NSFont.systemFont(ofSize: 14, weight: .semibold)
+    static let bodyFont = NSFont.systemFont(ofSize: 12)
+    static let cardInset: CGFloat = 14
+    static let cardSpacing: CGFloat = 12
+
     /// 页面根视图背景 + 浅色底
     public static func applyPageBackground(_ view: NSView) {
         view.wantsLayer = true
-        view.layer?.backgroundColor = Theme.Colors.pageBackground.cgColor
+        view.layer?.backgroundColor = Theme.Colors.cardBackground.cgColor
     }
 
     public static func sectionTitle(_ text: String) -> NSTextField {
         let label = NSTextField(labelWithString: text)
-        label.font = NSFont.systemFont(ofSize: 17, weight: .semibold)
+        label.font = sectionFont
         label.textColor = Theme.Colors.textPrimary
         return label
     }
 
     public static func body(_ text: String) -> NSTextField {
         let label = NSTextField(labelWithString: text)
-        label.font = NSFont.systemFont(ofSize: 13)
+        label.font = bodyFont
         label.textColor = Theme.Colors.textPrimary
         return label
     }
@@ -883,19 +1066,8 @@ public enum ThemePageStyle {
 
     /// 白底 1px 描边的次要按钮
     public static func secondaryButton(title: String, target: AnyObject?, action: Selector?) -> NSButton {
-        let button = NSButton(title: title, target: target, action: action)
-        button.bezelStyle = .regularSquare
-        button.isBordered = false
-        button.wantsLayer = true
-        button.layer?.backgroundColor = Theme.Colors.cardBackground.cgColor
-        button.layer?.borderColor = Theme.Colors.cardBorder.cgColor
-        button.layer?.borderWidth = 1
-        button.layer?.cornerRadius = 8
-        button.attributedTitle = NSAttributedString(string: title, attributes: [
-            .foregroundColor: Theme.Colors.textPrimary,
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-        ])
-        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true
+        let button = ThemeSecondaryButton(title: title, target: target, action: action)
+        button.setAccessibilityLabel(title)
         return button
     }
 
@@ -924,7 +1096,7 @@ public enum ThemePageStyle {
         }
         control.segmentStyle = .separated
         control.selectedSegmentBezelColor = Theme.Colors.primaryButtonDefault
-        control.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        control.font = NSFont.systemFont(ofSize: 12, weight: .medium)
         control.wantsLayer = true
         control.layer?.cornerRadius = 8
         control.layer?.masksToBounds = true
@@ -940,14 +1112,224 @@ public enum ThemePageStyle {
         }
     }
 
-    /// 卡片盒子统一：白底/12 圆角/1px 描边（内容请用 NSBox.setContent 装入）
+    /// 卡片盒子统一：白底/10 圆角/1px 描边（内容请用 NSBox.setContent 装入）
     public static func styleCard(_ box: NSBox, title: String? = nil) {
         box.boxType = .custom
         box.titlePosition = .noTitle
         box.fillColor = Theme.Colors.cardBackground
         box.borderColor = Theme.Colors.cardBorder
         box.borderWidth = 1
-        box.cornerRadius = 12
+        box.cornerRadius = 10
         if let title = title { box.title = title }
+    }
+}
+
+private final class WorkspaceTabButton: NSButton {
+    public var isSelectedTab: Bool = false {
+        didSet { updateAppearance() }
+    }
+
+    public init(title: String, tag: Int, target: AnyObject?, action: Selector?) {
+        super.init(frame: .zero)
+        self.title = title
+        self.tag = tag
+        self.target = target
+        self.action = action
+        isBordered = false
+        bezelStyle = .regularSquare
+        setButtonType(.momentaryChange)
+        focusRingType = .none
+        wantsLayer = true
+        layer?.cornerRadius = 0
+        layer?.masksToBounds = true
+        updateAppearance()
+    }
+
+    public required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public override var title: String {
+        didSet { updateAppearance() }
+    }
+
+    private func updateAppearance() {
+        setAccessibilityValue(isSelectedTab ? 1 : 0)
+        toolTip = title
+        needsDisplay = true
+        attributedTitle = NSAttributedString(string: title, attributes: [
+            .foregroundColor: isSelectedTab ? Theme.Colors.brand : Theme.Colors.textSecondary,
+            .font: NSFont.systemFont(ofSize: 13, weight: isSelectedTab ? .semibold : .regular)
+        ])
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard isSelectedTab else { return }
+        Theme.Colors.brand.setFill()
+        NSRect(x: 0, y: isFlipped ? bounds.maxY - 2 : 0, width: bounds.width, height: 2).fill()
+    }
+
+    public override var intrinsicContentSize: NSSize {
+        return NSSize(width: super.intrinsicContentSize.width, height: 39)
+    }
+}
+
+/// Page-level text tabs. Buttons keep their original target, tag and keyboard handling.
+final class WorkspaceTabBar: NSView {
+    private var buttons: [WorkspaceTabButton] = []
+    private let stack = NSStackView()
+
+    public var selectedIndex: Int {
+        get { buttons.firstIndex(where: { $0.isSelectedTab }) ?? 0 }
+        set {
+            for (index, button) in buttons.enumerated() {
+                button.isSelectedTab = (index == newValue)
+            }
+        }
+    }
+
+    func setTrailingView(_ view: NSView) {
+        view.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(view)
+        NSLayoutConstraint.activate([
+            view.centerYAnchor.constraint(equalTo: centerYAnchor),
+            view.trailingAnchor.constraint(equalTo: trailingAnchor),
+            view.leadingAnchor.constraint(greaterThanOrEqualTo: stack.trailingAnchor, constant: 12)
+        ])
+    }
+
+    public init(titles: [String], target: AnyObject?, action: Selector?) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+        let line = NSView()
+        line.translatesAutoresizingMaskIntoConstraints = false
+        line.wantsLayer = true
+        line.layer?.backgroundColor = Theme.Colors.cardBorder.cgColor
+        addSubview(line)
+        NSLayoutConstraint.activate([
+            line.leadingAnchor.constraint(equalTo: leadingAnchor),
+            line.trailingAnchor.constraint(equalTo: trailingAnchor),
+            line.bottomAnchor.constraint(equalTo: bottomAnchor),
+            line.heightAnchor.constraint(equalToConstant: 1)
+        ])
+
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.distribution = .fill
+        stack.spacing = 22
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        for (index, title) in titles.enumerated() {
+            let button = WorkspaceTabButton(title: title, tag: index, target: target, action: action)
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.cell?.lineBreakMode = .byTruncatingTail
+            buttons.append(button)
+            stack.addArrangedSubview(button)
+        }
+        buttons.first?.isSelectedTab = true
+
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            heightAnchor.constraint(equalToConstant: 39)
+        ])
+    }
+
+    public required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public func setTitles(_ titles: [String]) {
+        for (index, title) in titles.enumerated() where index < buttons.count {
+            buttons[index].title = title
+        }
+    }
+}
+
+func agentIcon(_ symbol: String, color: NSColor, size: CGFloat) -> NSView {
+    let box = NSView()
+    box.wantsLayer = true
+    box.layer?.backgroundColor = color.withAlphaComponent(0.10).cgColor
+    box.layer?.cornerRadius = size * 0.26
+    let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
+    icon.symbolConfiguration = .init(pointSize: size * 0.47, weight: .medium)
+    icon.contentTintColor = color
+    icon.translatesAutoresizingMaskIntoConstraints = false
+    box.addSubview(icon)
+    NSLayoutConstraint.activate([
+        box.widthAnchor.constraint(equalToConstant: size),
+        box.heightAnchor.constraint(equalToConstant: size),
+        icon.centerXAnchor.constraint(equalTo: box.centerXAnchor),
+        icon.centerYAnchor.constraint(equalTo: box.centerYAnchor)
+    ])
+    return box
+}
+
+// Preserve standard keyboard and accessibility behavior while matching the editor palette.
+final class WorkspaceSwitch: NSButton {
+    func configure(label: String, target: AnyObject? = nil, action: Selector? = nil) {
+        setButtonType(.switch)
+        title = ""
+        isBordered = false
+        self.target = target
+        self.action = action
+        setAccessibilityLabel(label)
+        setContentHuggingPriority(.required, for: .horizontal)
+    }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 36, height: 24) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let enabled = state == .on
+        let track = NSRect(x: bounds.midX - 17, y: bounds.midY - 10, width: 34, height: 20)
+        let color = enabled ? Theme.Colors.brand : NSColor(hex: "#C5CDD2")
+        color.withAlphaComponent(isEnabled ? (isHighlighted ? 0.8 : 1) : 0.48).setFill()
+        NSBezierPath(roundedRect: track, xRadius: 10, yRadius: 10).fill()
+        NSColor.white.setFill()
+        NSBezierPath(ovalIn: NSRect(x: enabled ? track.maxX - 18 : track.minX + 2,
+                                   y: track.minY + 2, width: 16, height: 16)).fill()
+    }
+}
+
+/// Settings rows keep their control on the trailing edge at every window size.
+final class WorkspaceOptions: NSStackView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        orientation = .vertical
+        alignment = .leading
+        spacing = 0
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func addFullWidth(_ view: NSView) {
+        addArrangedSubview(view)
+        view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+    }
+    func addOption(_ symbol: String, _ title: String, _ controls: [NSView]) {
+        if !arrangedSubviews.isEmpty {
+            let line = NSView()
+            line.wantsLayer = true
+            line.layer?.backgroundColor = Theme.Colors.cardBorder.cgColor
+            line.heightAnchor.constraint(equalToConstant: 1).isActive = true
+            addFullWidth(line)
+        }
+        let label = ThemePageStyle.body(title)
+        label.lineBreakMode = .byTruncatingTail
+        label.toolTip = title
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let icon = agentIcon(symbol, color: Theme.Colors.brand, size: 30)
+        let item = NSStackView(views: [icon, label, spacer] + controls)
+        item.spacing = 10
+        item.alignment = .centerY
+        item.edgeInsets = NSEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
+        item.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
+        addFullWidth(item)
     }
 }

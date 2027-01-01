@@ -7,6 +7,7 @@ pub mod core;
 mod crm;
 mod desktop;
 mod domain;
+pub mod foundation;
 mod gateway;
 mod interaction;
 mod listeners;
@@ -23,7 +24,7 @@ mod wechat;
 
 use std::{collections::HashMap, sync::Arc};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use gateway::Gateway;
 use mcp::{JsonRpcRequest, JsonRpcResponse};
 use serde_json::{Value, json};
@@ -190,6 +191,194 @@ async fn async_main() -> Result<()> {
                     std::process::exit(2);
                 }
             },
+            "ingest-knowledge" => {
+                let mut dir: Option<std::path::PathBuf> = None;
+                let mut db_path: Option<std::path::PathBuf> = None;
+                let mut workspace: Option<String> = None;
+                let mut i = 2;
+                while i < args.len() {
+                    if args[i] == "--dir" && i + 1 < args.len() {
+                        dir = Some(std::path::PathBuf::from(&args[i + 1]));
+                        i += 2;
+                    } else if args[i] == "--db" && i + 1 < args.len() {
+                        db_path = Some(std::path::PathBuf::from(&args[i + 1]));
+                        i += 2;
+                    } else if args[i] == "--workspace" && i + 1 < args.len() {
+                        workspace = Some(args[i + 1].clone());
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                let Some(dir_path) = dir else {
+                    eprintln!("error: ingest-knowledge requires --dir <path>");
+                    std::process::exit(2);
+                };
+                let resolved_db = db_path
+                    .or_else(|| std::env::var_os("MESSAGE_GATEWAY_DB").map(std::path::PathBuf::from))
+                    .unwrap_or_else(|| {
+                        std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                            .join("Library/Application Support/message-gateway/service.sqlite3")
+                    });
+                let store = storage::Store::open(&resolved_db)?;
+                // 未显式指定 --workspace 时默认导入到当前激活账号+智能体对应的工作区，
+                // 否则手工导入的资料不会出现在销售助手按智能体隔离后的检索范围内。
+                let workspace = match workspace {
+                    Some(explicit) => explicit,
+                    None => {
+                        let cfg_path = core::control::locations().1;
+                        match core::config::BotConfig::load(&cfg_path) {
+                            Ok(config) => {
+                                foundation::bridge::active_copilot_workspace(&config.state_dir)
+                            }
+                            Err(_) => "default".to_string(),
+                        }
+                    }
+                };
+                let ingestor = foundation::knowledge::KnowledgeIngestor::new(store, workspace);
+                let report = ingestor.ingest_directory(&dir_path).await?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                return Ok(());
+            }
+            "copilot-status" => {
+                let mut db_path: Option<std::path::PathBuf> = None;
+                let mut i = 2;
+                while i < args.len() {
+                    if args[i] == "--db" && i + 1 < args.len() {
+                        db_path = Some(std::path::PathBuf::from(&args[i + 1]));
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                let resolved_db = db_path
+                    .or_else(|| std::env::var_os("MESSAGE_GATEWAY_DB").map(std::path::PathBuf::from))
+                    .unwrap_or_else(|| {
+                        std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                            .join("Library/Application Support/message-gateway/service.sqlite3")
+                    });
+                let store = storage::Store::open(&resolved_db)?;
+                let mut tools = foundation::tools::ToolRegistry::default();
+                let mut plugins = foundation::plugin::PluginHost::default();
+                plugins.register(
+                    Arc::new(foundation::rag_plugin::KnowledgeRagPlugin::new(store)),
+                    &mut tools,
+                )?;
+                let export_root =
+                    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                        .join("Documents/微信销售助手导出");
+                tools.register(Arc::new(foundation::copilot::ExportOrderTableTool::new(
+                    export_root,
+                )))?;
+                let skill_roots = vec![
+                    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skills"),
+                    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                        .join(".wechat-mcp/skills"),
+                    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                        .join(".wechat-rpa/src/skills"),
+                ];
+                let skills = foundation::skills::SkillLoader::new(skill_roots).discover()?;
+                let summary = json!({
+                    "mode": foundation::ExecutionMode::Copilot,
+                    "plugins": plugins.list(),
+                    "tools": tools.list_for_mode(foundation::ExecutionMode::Copilot),
+                    "skills": skills,
+                });
+                println!("{}", serde_json::to_string_pretty(&summary)?);
+                return Ok(());
+            }
+            "copilot-check" => {
+                let mut config_path: Option<std::path::PathBuf> = None;
+                let mut db_path: Option<std::path::PathBuf> = None;
+                let mut action = "suggest".to_string();
+                let mut directive: Option<String> = None;
+                let mut recipient: Option<String> = None;
+                let mut i = 2;
+                while i < args.len() {
+                    match args[i].as_str() {
+                        "--config" if i + 1 < args.len() => {
+                            config_path = Some(std::path::PathBuf::from(&args[i + 1]));
+                            i += 2;
+                        }
+                        "--db" if i + 1 < args.len() => {
+                            db_path = Some(std::path::PathBuf::from(&args[i + 1]));
+                            i += 2;
+                        }
+                        "--action" if i + 1 < args.len() => {
+                            action = args[i + 1].clone();
+                            i += 2;
+                        }
+                        "--text" if i + 1 < args.len() => {
+                            directive = Some(args[i + 1].clone());
+                            i += 2;
+                        }
+                        "--recipient" if i + 1 < args.len() => {
+                            recipient = Some(args[i + 1].clone());
+                            i += 2;
+                        }
+                        _ => i += 1,
+                    }
+                }
+                let cfg_path = config_path.unwrap_or_else(|| core::control::locations().1);
+                let config = core::config::BotConfig::load(&cfg_path).with_context(|| {
+                    format!("configuration error in {}", cfg_path.display())
+                })?;
+                let gateway_db = db_path
+                    .or_else(|| std::env::var_os("MESSAGE_GATEWAY_DB").map(std::path::PathBuf::from))
+                    .unwrap_or_else(foundation::bridge::resolve_gateway_db);
+                let runtime = foundation::bridge::build_copilot_runtime(&config, &gateway_db)?;
+                let synced = foundation::bridge::sync_agent_knowledge(&config, &runtime.store).await;
+                eprintln!("knowledge_roots_synced={}", synced.len());
+                let key = accounts::AccountKey {
+                    platform: "wechat".into(),
+                    account_id: config.account_id.clone(),
+                };
+                let connector = runtime.connectors.get(&key)?;
+                let active = connector
+                    .perform(foundation::connector::ConnectorAction::InspectActiveChat)
+                    .await?;
+                let active_data = active.get("data").cloned().unwrap_or(active);
+                let resolved_recipient = recipient
+                    .or_else(|| {
+                        active_data
+                            .get("recipient")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_default();
+                let ctx = foundation::ToolContext {
+                    mode: foundation::ExecutionMode::Copilot,
+                    workspace_id: foundation::bridge::active_copilot_workspace(&config.state_dir),
+                    platform: "wechat".into(),
+                    account_id: config.account_id.clone(),
+                    active_recipient: (!resolved_recipient.is_empty())
+                        .then_some(resolved_recipient.clone()),
+                };
+                let event = if let Some(text) = directive {
+                    foundation::copilot::PanelInboundEvent::CustomTask {
+                        recipient: resolved_recipient,
+                        text,
+                    }
+                } else {
+                    foundation::copilot::PanelInboundEvent::QuickAction {
+                        recipient: resolved_recipient,
+                        action,
+                    }
+                };
+                let date = foundation::bridge::current_usage_date();
+                let result = runtime.handle_panel_event(&ctx, event, &date).await?;
+                let output = json!({
+                    "active_chat": {
+                        "recipient": active_data.get("recipient"),
+                        "title": active_data.get("title"),
+                        "window": active_data.get("window"),
+                        "text_lines": active_data.get("text_lines"),
+                    },
+                    "result": result,
+                });
+                println!("{}", serde_json::to_string_pretty(&output)?);
+                return Ok(());
+            }
             _ => {}
         }
     }

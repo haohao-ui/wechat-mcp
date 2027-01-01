@@ -337,3 +337,63 @@ fn test_popup_over_divider_fails() {
     let failures = res["failures"].as_array().unwrap();
     assert!(failures.iter().any(|v| v.as_str() == Some("input_divider")));
 }
+
+#[test]
+fn long_green_reply_requires_matching_background_margins() {
+    for (frame, theme) in get_fixtures() {
+        let Some(report) = run_anchors(frame, Some(&["--patch", "450,80,350,380,128,230,108"])) else {
+            return;
+        };
+        assert_eq!(report["theme"], theme, "{frame} {report}");
+        assert_eq!(report["passed"], true, "{frame} {report}");
+    }
+    for patch in [
+        "315,60,555,436,128,230,108",
+        "315,60,460,436,128,230,108",
+        "425,60,420,436,140,140,140",
+        // Leaves only a single clean column on the left: one-sided background
+        // evidence must not confirm the theme behind a wide green overlay.
+        "318,100,482,300,128,230,108",
+    ] {
+        let report = run_anchors("r1-light-bottom", Some(&["--patch", patch])).unwrap();
+        assert!(report["theme"].is_null(), "{patch} {report}");
+    }
+}
+
+#[test]
+fn long_green_reply_ignores_avatar_lanes_and_scrollbar_strip() {
+    // The frames already contain avatars and a scrollbar. Paint the scrollbar
+    // strip and the right avatar lane with non-background colours: multi-column
+    // sampling must still find clean background margins on both sides.
+    for (frame, theme) in get_fixtures() {
+        let Some(report) = run_anchors(
+            frame,
+            Some(&[
+                "--patch", "450,80,350,380,128,230,108",
+                "--patch", "864,60,12,436,128,230,108",
+                "--patch", "819,60,34,436,140,140,140",
+            ]),
+        ) else {
+            return;
+        };
+        assert_eq!(report["theme"], theme, "{frame} {report}");
+        assert_eq!(report["passed"], true, "{frame} {report}");
+    }
+}
+
+#[test]
+fn long_green_reply_rejects_occluded_margin() {
+    // Occluding the whole right margin leaves the left margin clean, but a
+    // single one-sided strip of background must not confirm the theme.
+    let report = run_anchors(
+        "r1-light-bottom",
+        Some(&[
+            "--patch",
+            "450,80,350,380,128,230,108",
+            "--patch",
+            "801,60,66,436,140,140,140",
+        ]),
+    )
+    .unwrap();
+    assert!(report["theme"].is_null(), "{report}");
+}

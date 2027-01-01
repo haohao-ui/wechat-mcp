@@ -91,8 +91,8 @@ if ! echo "$DRY_RUN_OUTPUT" | grep -q 'sign_file.*wechat-mcp'; then
   exit 1
 fi
 
-if ! echo "$DRY_RUN_OUTPUT" | grep -q 'sign_file.*微信客服助手\.app'; then
-  echo "FAIL: deploy_host.sh must sign 微信客服助手.app" >&2
+if ! grep -Fq 'sign_file "$HOME/Applications/Wbot.app"' <<<"$DRY_RUN_OUTPUT"; then
+  echo "FAIL: deploy_host.sh must sign Wbot.app" >&2
   exit 1
 fi
 

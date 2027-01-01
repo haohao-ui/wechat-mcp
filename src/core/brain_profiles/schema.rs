@@ -301,6 +301,31 @@ impl RoleRevision {
             revision_id: self.revision_id.clone(),
         }
     }
+    /// Project this revision (possibly a legacy one) into the seven canonical
+    /// Markdown documents, folding tone/goals/rules into their matching files.
+    pub fn documents(&self) -> super::documents::AgentDocuments {
+        super::documents::AgentDocuments::migrating(
+            &self.persona,
+            &self.tone,
+            &self.goals,
+            &self.business_rules,
+        )
+    }
+    /// Normalize a new revision before sealing: legacy editable fields are
+    /// folded into the canonical documents and cleared. A plain persona with
+    /// no legacy fields is kept byte-for-byte for backward compatibility.
+    pub fn normalize_documents(&mut self) -> Result<()> {
+        if self.tone.trim().is_empty() && self.goals.is_empty() && self.business_rules.is_empty() {
+            return Ok(());
+        }
+        let docs = self.documents();
+        docs.ensure_within_limit()?;
+        self.persona = docs.persona();
+        self.tone.clear();
+        self.goals.clear();
+        self.business_rules.clear();
+        Ok(())
+    }
     pub fn validate(&self) -> Result<()> {
         require(self.schema_version == 1, "schema_unsupported")?;
         require(
@@ -313,7 +338,7 @@ impl RoleRevision {
         )?;
         require(
             ["user", "legacy_builtin_v1"].contains(&self.origin.as_str())
-                && self.model_ref == "config.model_config",
+                && crate::core::config::valid_model_ref(&self.model_ref),
             "invalid_arguments",
         )?;
         require(

@@ -6,7 +6,7 @@
     <string>local.wechat-mcp.host</string>
     <key>ProgramArguments</key>
     <array>
-        <string>__HOME__/Applications/微信客服助手.app/Contents/MacOS/wechat-cs-host</string>
+        <string>__HOME__/Applications/Wbot.app/Contents/MacOS/wechat-cs-host</string>
     </array>
     <key>RunAtLoad</key>
     <true/>

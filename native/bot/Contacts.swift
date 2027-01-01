@@ -120,7 +120,7 @@ public func filterProfileForbiddenLines(lines: [[String: Any]], forbiddenRect: W
 }
 
 /// Performs on-device Vision text recognition returning lines in window/crop coordinates.
-public func recognizeContactLines(image: CGImage, offsetX: Double = 0, offsetY: Double = 0, timeout: Double = 12) throws -> [[String: Any]] {
+public func recognizeContactLines(image: CGImage, offsetX: Double = 0, offsetY: Double = 0, timeout: Double = 12, languageCorrection: Bool = true) throws -> [[String: Any]] {
     let semaphore = DispatchSemaphore(value: 0)
     var lines: [[String: Any]] = []
     var failure: Error?
@@ -129,7 +129,7 @@ public func recognizeContactLines(image: CGImage, offsetX: Double = 0, offsetY: 
         let request = VNRecognizeTextRequest()
         request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
         request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
+        request.usesLanguageCorrection = languageCorrection
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
         do {
             try handler.perform([request])
@@ -340,7 +340,7 @@ func executeContactsOperation(operation: String, params: [String: Any], manage: 
         guard let y = (params["y"] as? NSNumber)?.doubleValue else {
             throw Failure.invalid("invalid_row_coordinate")
         }
-        let point = WindowPoint(x: 180.0, y: y)
+        let point = WindowPoint(x: spec.list.x + spec.list.w / 2, y: y)
         if spec.profileForbidden.contains(point) {
             throw Failure.invalid("contacts_forbidden_click")
         }
@@ -358,7 +358,7 @@ func executeContactsOperation(operation: String, params: [String: Any], manage: 
         }
         // 点击前记下资料卡画面；点击后等它真的换成新联系人再识别（实机：立刻截图读到的是上一个人）
         let before = profileSignature(try profileImage())
-        try act { try botActions.click(CGRect(x: wx + 180.0 - 10, y: wy + y - 5, width: 20, height: 10)) }
+        try act { try botActions.click(CGRect(x: wx + point.x - 10, y: wy + y - 5, width: 20, height: 10)) }
         var cropped = try profileImage()
         let deadline = Date().addingTimeInterval(2.0)
         var changed = profileChanged(before, profileSignature(cropped))
@@ -369,7 +369,7 @@ func executeContactsOperation(operation: String, params: [String: Any], manage: 
         }
         pauseUI(0.25)  // 资料卡切换有过渡，稍等稳定后再识别
         cropped = try profileImage()
-        let rawLines = try recognizeContactLines(image: cropped, offsetX: spec.profile.x, offsetY: spec.profile.y)
+        let rawLines = try recognizeContactLines(image: cropped, offsetX: spec.profile.x, offsetY: spec.profile.y, languageCorrection: params["verbatim"] as? Bool != true)
         let safeLines = filterProfileForbiddenLines(lines: rawLines, forbiddenRect: spec.profileForbidden)
         return ["lines": safeLines, "changed": changed]
     }

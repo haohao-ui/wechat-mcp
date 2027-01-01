@@ -1421,8 +1421,8 @@ fn test_info_plist_names() {
         .join("Info.plist");
     assert!(plist_path.exists(), "Info.plist must exist");
     let data = read_plist_as_json(&plist_path);
-    assert_eq!(data["CFBundleName"], "微信客服助手");
-    assert_eq!(data["CFBundleDisplayName"], "微信客服助手");
+    assert_eq!(data["CFBundleName"], "Wbot");
+    assert_eq!(data["CFBundleDisplayName"], "Wbot");
     assert_eq!(data["CFBundleIdentifier"], "local.wechat-mcp.host");
     assert_eq!(data["CFBundleExecutable"], "wechat-cs-host");
 }
@@ -1445,7 +1445,7 @@ fn test_launchagent_keepalive_only_on_crash() {
         args[0]
             .as_str()
             .unwrap()
-            .ends_with("微信客服助手.app/Contents/MacOS/wechat-cs-host")
+            .ends_with("Wbot.app/Contents/MacOS/wechat-cs-host")
     );
 }
 

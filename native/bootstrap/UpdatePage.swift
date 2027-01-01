@@ -805,6 +805,7 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
 
     // UI - 当前版本卡片
     private let currentReleaseLabel = NSTextField(wrappingLabelWithString: L10n.t(.uiUpdate155))
+    private let packageVersionLabel = NSTextField(wrappingLabelWithString: L10n.t(.statusUnknown))
     private let coreVersionLabel = NSTextField(wrappingLabelWithString: L10n.t(.statusUnknown))
     private let currentSeqLabel = NSTextField(wrappingLabelWithString: L10n.t(.updateSeqUnknown))
     private let guardSeqLabel = NSTextField(wrappingLabelWithString: L10n.t(.updateNullValue))
@@ -837,9 +838,11 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
     private let drainWarningLabel = NSTextField(wrappingLabelWithString: "")
     private let permissionsNoteLabel = NSTextField(wrappingLabelWithString: L10n.t(.updatePermissionsNotice))
     private var progressCard: NSBox?
+    private var rollbackCardView: NSBox?
+    private var downloadActions: NSStackView?
 
     // UI - 操作按钮 (只读阶段全部禁用写操作，分行排布)
-    private let checkButton = NSButton(title: L10n.t(.uiUpdate160), target: nil, action: nil)
+    private let checkButton = ThemePrimaryButton(title: L10n.t(.uiUpdate160), target: nil, action: nil)
     private let refreshStatusButton = NSButton(title: L10n.t(.uiUpdate161), target: nil, action: nil)
     /// 顶部操作行：无 Shell 时右对齐显示；接入 Shell 时两个按钮移到页标题行。
     private var topActionRow: NSStackView?
@@ -847,7 +850,7 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
     private let installButton = NSButton(title: L10n.t(.uiUpdate163), target: nil, action: nil)
     private let deferButton = NSButton(title: L10n.t(.uiUpdate164), target: nil, action: nil)
     private let writeControlsNote = NSTextField(wrappingLabelWithString: L10n.t(.uiUpdate165))
-    private let actionFeedbackLabel = NSTextField(wrappingLabelWithString: L10n.t(.uiUpdate166))
+    private let actionFeedbackLabel = NSTextField(wrappingLabelWithString: "")
 
     // UI - 回滚到上一版本（整包换回上一个 .app，无可用备份时禁用并写明原因）
     private let rollbackSection = NSStackView()
@@ -969,7 +972,7 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
 
     private func setupUI() {
         view.wantsLayer = true
-        view.layer?.backgroundColor = Theme.Colors.pageBackground.cgColor
+        view.layer?.backgroundColor = Theme.Colors.cardBackground.cgColor
 
         let scroll = NSScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -979,7 +982,7 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
         document.translatesAutoresizingMaskIntoConstraints = false
         contentStack.orientation = .vertical
         contentStack.alignment = .leading
-        contentStack.spacing = 20
+        contentStack.spacing = ThemePageStyle.cardSpacing
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(contentStack)
         scroll.documentView = document
@@ -990,19 +993,20 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
         checkButton.action = #selector(handleCheckUpdate)
         refreshStatusButton.target = self
         refreshStatusButton.action = #selector(handleRefreshStatus)
-        styleSecondaryButton(checkButton)
+        checkButton.setContentHuggingPriority(.required, for: .horizontal)
         styleSecondaryButton(refreshStatusButton)
-        let actionRow = makeRow([makeSpacer(), refreshStatusButton, checkButton])
+        let actionRow = makeRow([makeSpacer(), checkButton])
         topActionRow = actionRow
         addFullWidthRow(actionRow, to: contentStack)
 
         // 1. 当前版本
         let currentCard = createSectionBox(title: L10n.t(.uiUpdate168))
-        let currentBody = makeVerticalStack(spacing: 14)
-        currentReleaseLabel.font = NSFont.systemFont(ofSize: 22, weight: .semibold)
+        currentCard.titlePosition = .noTitle
+        let currentBody = makeVerticalStack(spacing: 10)
+        currentReleaseLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
         currentReleaseLabel.textColor = Theme.Colors.textPrimary
         currentReleaseLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        addFullWidthRow(makeRow([currentReleaseLabel, trustStatusTag, makeSpacer()]), to: currentBody)
+        addFullWidthRow(makeRow([agentIcon("arrow.down.circle.fill", color: Theme.Colors.brand, size: 38), currentReleaseLabel, trustStatusTag, makeSpacer()]), to: currentBody)
         let currentRows: [(String, NSTextField)] = [
             (L10n.t(.uiUpdate173), coreVersionLabel),
             (L10n.t(.uiUpdate174), currentSeqLabel),
@@ -1011,19 +1015,15 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
             (L10n.t(.uiUpdate178), consistencyBadge),
             (L10n.t(.uiUpdate179), supervisorStatusLabel)
         ]
-        for (title, value) in currentRows {
-            addFieldRow(title: title, value: value, to: currentBody)
-        }
-        currentCard.setContent(currentBody, inset: 20)
-        contentStack.addArrangedSubview(currentCard)
+        addFullWidthRow(makeDivider(), to: currentBody)
 
         // 2. 候选版本与发布说明
-        let candidateCard = createSectionBox(title: L10n.t(.updateSectionCandidate))
-        let candidateBody = makeVerticalStack(spacing: 14)
-        candidateStatusLabel.font = NSFont.systemFont(ofSize: 17, weight: .semibold)
+        let candidateBody = currentBody
+        candidateStatusLabel.font = ThemePageStyle.sectionFont
         candidateStatusLabel.textColor = Theme.Colors.textPrimary
         candidateStatusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        addFullWidthRow(makeRow([candidateStatusTag, candidateStatusLabel, makeSpacer()]), to: candidateBody)
+        addFullWidthRow(makeRow([candidateStatusLabel, makeSpacer()]), to: candidateBody)
+        candidateEmptyLabel.isHidden = true
         styleHintLabel(candidateEmptyLabel)
         addFullWidthRow(candidateEmptyLabel, to: candidateBody)
 
@@ -1070,11 +1070,20 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
         downloadButton.target = self
         downloadButton.action = #selector(handleDownloadUpdate)
         downloadStatusTag.setContentHuggingPriority(.required, for: .horizontal)
-        addFullWidthRow(makeRow([downloadButton, installButton, deferButton, downloadStatusTag, makeSpacer()]), to: candidateBody)
+        let actions = makeRow([downloadButton, makeSpacer()])
+        downloadActions = actions
+        actions.isHidden = true
+        addFullWidthRow(actions, to: candidateBody)
+        installButton.isHidden = true
+        deferButton.isHidden = true
+        downloadStatusTag.isHidden = true
 
         styleHintLabel(actionFeedbackLabel)
         addFullWidthRow(actionFeedbackLabel, to: candidateBody)
 
+        detailsButton.contentTintColor = Theme.Colors.textSecondary
+        detailsButton.attributedTitle = NSAttributedString(string: detailsButton.title,
+            attributes: [.foregroundColor: Theme.Colors.textSecondary, .font: NSFont.systemFont(ofSize: 13)])
         detailsButton.target = self
         detailsButton.action = #selector(toggleTechnicalDetails)
         addFullWidthRow(makeRow([detailsButton, makeSpacer()]), to: candidateBody)
@@ -1082,6 +1091,11 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
         technicalDetails.orientation = .vertical
         technicalDetails.alignment = .leading
         technicalDetails.spacing = 12
+        addFullWidthRow(makeRow([refreshStatusButton, downloadStatusTag, installButton, deferButton, makeSpacer()]), to: technicalDetails)
+        for (title, value) in currentRows {
+            addFieldRow(title: title, value: value, to: technicalDetails)
+        }
+        addFieldRow(title: L10n.t(.updatePackageVersion), value: packageVersionLabel, to: technicalDetails)
         addFieldRow(title: L10n.t(.uiUpdate175), value: guardSeqLabel, to: technicalDetails)
         addFieldRow(title: L10n.t(.uiUpdate180), value: candidateSizeLabel, to: technicalDetails)
         addFieldRow(title: L10n.t(.uiUpdate181), value: publisherVerificationBadge, to: technicalDetails)
@@ -1096,8 +1110,8 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
         candidateBody.addArrangedSubview(technicalDetails)
         technicalDetails.widthAnchor.constraint(equalTo: candidateBody.widthAnchor).isActive = true
 
-        candidateCard.setContent(candidateBody, inset: 20)
-        contentStack.addArrangedSubview(candidateCard)
+        currentCard.setContent(currentBody, inset: ThemePageStyle.cardInset)
+        contentStack.addArrangedSubview(currentCard)
 
         // 3. 更新阶段与进度（空闲时整卡隐藏）
         let progressBox = createSectionBox(title: L10n.t(.updateSectionProgress))
@@ -1137,7 +1151,7 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
         progressBody.addArrangedSubview(recoveryBox)
         recoveryBox.widthAnchor.constraint(equalTo: progressBody.widthAnchor).isActive = true
 
-        progressBox.setContent(progressBody, inset: 20)
+        progressBox.setContent(progressBody, inset: ThemePageStyle.cardInset)
         progressBox.isHidden = true
         contentStack.addArrangedSubview(progressBox)
 
@@ -1163,7 +1177,9 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
         rollbackReasonSideLabel.maximumNumberOfLines = 1
         rollbackStatusTag.setContentHuggingPriority(.required, for: .horizontal)
         addFullWidthRow(makeRow([rollbackStatusTag, rollbackButton, rollbackReasonSideLabel, makeSpacer()]), to: rollbackSection)
-        rollbackCard.setContent(rollbackSection, inset: 20)
+        rollbackCard.setContent(rollbackSection, inset: ThemePageStyle.cardInset)
+        rollbackCardView = rollbackCard
+        rollbackCard.isHidden = true
         contentStack.addArrangedSubview(rollbackCard)
 
         NSLayoutConstraint.activate([
@@ -1176,10 +1192,9 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
             document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
             contentStack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 24),
             contentStack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -24),
-            contentStack.topAnchor.constraint(equalTo: document.topAnchor, constant: 8),
+            contentStack.topAnchor.constraint(equalTo: document.topAnchor, constant: 18),
             contentStack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -24),
             currentCard.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-            candidateCard.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
             progressBox.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
             rollbackCard.widthAnchor.constraint(equalTo: contentStack.widthAnchor)
         ])
@@ -1187,6 +1202,7 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
 
     @objc private func toggleTechnicalDetails() {
         technicalDetails.isHidden = detailsButton.state != .on
+        rollbackCardView?.isHidden = technicalDetails.isHidden
     }
 
     private func createSectionBox(title: String) -> NSBox {
@@ -1199,27 +1215,40 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
 
     // MARK: - Status Loading & Presentation
 
+    private var runningAppTitle: String {
+        guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              !version.isEmpty else { return "Wbot" }
+        return "Wbot " + version
+    }
+
     public func loadInitialStatus() {
         do {
             let payload = try client.fetchStatus()
             applyStatusPayload(payload)
         } catch {
-            actionFeedbackLabel.stringValue = L10n.t(.updateStatusFetchNoticeFmt, String(describing: error.localizedDescription))
+            currentReleaseLabel.stringValue = runningAppTitle
+            actionFeedbackLabel.stringValue = L10n.t(.updateReadRetry)
             actionFeedbackLabel.textColor = Theme.Colors.textSecondary
         }
     }
 
     public func applyStatusPayload(_ payload: UpdateStatusPayload) {
         self.currentStatusPayload = payload
+        if actionFeedbackLabel.stringValue == L10n.t(.updateReadRetry) {
+            actionFeedbackLabel.stringValue = ""
+        }
 
         // 当前版本信息：严格展示实际读模型，不臆造，不用 core_version 或 guard 高水位填补 installed 字段
-        currentReleaseLabel.stringValue = payload.currentRelease.userFacingReleaseDescription
+        // The running app version is independent of the signed release record.
+        currentReleaseLabel.stringValue = payload.currentRelease.isTrustedInstalledRelease
+            ? "Wbot " + payload.currentRelease.userFacingReleaseDescription : runningAppTitle
         if payload.currentRelease.releaseId == nil || payload.currentRelease.releaseId?.isEmpty == true {
             currentReleaseLabel.textColor = Theme.Colors.statusWarningText
         } else {
             currentReleaseLabel.textColor = Theme.Colors.textPrimary
         }
 
+        packageVersionLabel.stringValue = payload.currentRelease.userFacingReleaseDescription
         coreVersionLabel.stringValue = payload.currentRelease.userFacingCoreVersionDescription
         currentSeqLabel.stringValue = payload.currentRelease.userFacingSequenceDescription
         guardSeqLabel.stringValue = payload.guardInfo.userFacingGuardDescription
@@ -1273,10 +1302,13 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
             return
         }
         self.currentCheckResult = result
+        if actionFeedbackLabel.stringValue == L10n.t(.updateReadRetry) {
+            actionFeedbackLabel.stringValue = ""
+        }
 
-        let showsCandidateDetails = result.status != .unconfigured
+        let showsCandidateDetails = result.candidate != nil && result.status != .alreadyInstalled
         candidateDetailsContainer.isHidden = !showsCandidateDetails
-        candidateEmptyLabel.isHidden = showsCandidateDetails
+        candidateEmptyLabel.isHidden = result.status != .unconfigured
         let friendlyReason = friendlyCheckReason(result.reason)
         if case .unconfigured = result.status {
             candidateEmptyLabel.stringValue = friendlyReason
@@ -1334,8 +1366,8 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
             releaseNotesView.string = L10n.t(.updateNoCandidateNotes)
 
         case .incompatible:
-            candidateStatusLabel.stringValue = L10n.t(.uiUpdate189)
-            candidateStatusLabel.textColor = Theme.Colors.statusErrorText
+            candidateStatusLabel.stringValue = result.reason == "stable_only" ? L10n.t(.updateNoStableRelease) : L10n.t(.uiUpdate189)
+            candidateStatusLabel.textColor = result.reason == "stable_only" ? Theme.Colors.textPrimary : Theme.Colors.statusErrorText
             candidateStatusTag.status = .error
             candidateStatusTag.customText = L10n.t(.tagError)
             candidateVersionLabel.stringValue = "-"
@@ -1378,6 +1410,7 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
         let validDigest = digest?.count == 64 && digest?.allSatisfy({ $0.isHexDigit }) == true
         let downloaded = downloadedReceipt != nil && downloadedReceipt?.manifestSha256 == digest
         let cached = currentStatusPayload?.downloadCache?.status == "cached_not_revalidated" && currentStatusPayload?.downloadCache?.candidates.contains(where: { $0.manifestSha256 == digest }) == true
+        downloadActions?.isHidden = !verified && !isDownloading
         downloadButton.isEnabled = downloadSupported && safeStatus && verified && validDigest && !isChecking && !isDownloading && !downloaded
         downloadButton.title = isDownloading ? L10n.t(.uiUpdate194) : downloaded ? L10n.t(.uiUpdate195) : (cached && verified) ? L10n.t(.uiUpdate196) : L10n.t(.uiUpdate162)
         if downloaded && currentCheckResult?.status == .available {
@@ -1665,7 +1698,7 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
                     self.isChecking = false
                     self.checkButton.isEnabled = true
                     self.applyCheckResult(res)
-                    self.actionFeedbackLabel.stringValue = res.status == .incompatible ? L10n.t(.uiUpdate213) : L10n.t(.uiUpdate214)
+                    self.actionFeedbackLabel.stringValue = res.status == .incompatible && res.reason != "stable_only" ? L10n.t(.uiUpdate213) : ""
                     self.actionFeedbackLabel.textColor = res.status == .incompatible ? Theme.Colors.statusErrorText : Theme.Colors.textSecondary
                 }
             } catch {
@@ -1673,7 +1706,7 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
                     self.isChecking = false
                     self.downloadSupported = false
                     self.refreshDownloadState()
-                    self.actionFeedbackLabel.stringValue = L10n.t(.updateCheckFailedFmt, String(describing: error.localizedDescription))
+                    self.actionFeedbackLabel.stringValue = L10n.t(.updateReadRetry)
                     self.actionFeedbackLabel.textColor = Theme.Colors.statusErrorText
                 }
             }
@@ -1705,7 +1738,7 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
             } catch {
                 DispatchQueue.main.async {
                     self.isDownloading = false
-                    self.actionFeedbackLabel.stringValue = L10n.t(.uiUpdate218, String(describing: error.localizedDescription))
+                    self.actionFeedbackLabel.stringValue = L10n.t(.uiUpdate153)
                     self.actionFeedbackLabel.textColor = Theme.Colors.statusErrorText
                     self.refreshDownloadState()
                 }
@@ -1721,11 +1754,10 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
 
     // MARK: - ShellPageActionProviding
 
-    /// 「刷新状态 / 检查更新」交给 Shell 标题行右侧；页面内动作行保留空容器，
-    /// 无 Shell 的单页测试仍能遍历到这两个按钮（内容区不再有空白行）。
+    /// 标题栏只保留检查更新，刷新状态放在技术详情。
     public func shellPageActionViews() -> [NSView] {
         guard let topActionRow else { return [] }
-        let actionViews: [NSView] = [refreshStatusButton, checkButton]
+        let actionViews: [NSView] = [checkButton]
         for actionView in actionViews {
             if topActionRow.arrangedSubviews.contains(actionView) {
                 topActionRow.removeArrangedSubview(actionView)
@@ -1755,7 +1787,7 @@ public final class UpdatePageController: NSViewController, ShellPageActionProvid
             } catch {
                 DispatchQueue.main.async {
                     self.refreshStatusButton.isEnabled = true
-                    self.actionFeedbackLabel.stringValue = L10n.t(.updateStatusRefreshFailedFmt, String(describing: error.localizedDescription))
+                    self.actionFeedbackLabel.stringValue = L10n.t(.updateReadRetry)
                     self.actionFeedbackLabel.textColor = Theme.Colors.statusErrorText
                     self.loadRollbackStatus()
                 }

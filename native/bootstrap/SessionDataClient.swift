@@ -95,7 +95,18 @@ public final class SessionDataClient {
         enum CodingKeys: String, CodingKey { case sessionID = "session_id", handoff }
     }
     public func handoff(sessionID: String, toHuman: Bool) throws -> HandoffState {
-        let state: HandoffState = try payload("session-handoff", request: ["session_id": sessionID, "to": toHuman ? "human" : "bot"])
+        try setHandoff(sessionID: sessionID, toHuman: toHuman, accountID: nil)
+    }
+
+    func resumeContact(id: String, accountID: String) throws {
+        guard !id.isEmpty, !accountID.isEmpty else { throw SessionDataError.unavailable }
+        _ = try setHandoff(sessionID: id, toHuman: false, accountID: accountID)
+    }
+
+    private func setHandoff(sessionID: String, toHuman: Bool, accountID: String?) throws -> HandoffState {
+        var request = ["session_id": sessionID, "to": toHuman ? "human" : "bot"]
+        request["account_id"] = accountID
+        let state: HandoffState = try payload("session-handoff", request: request)
         guard state.sessionID == sessionID, state.handoff == toHuman else { throw SessionDataError.unavailable }
         return state
     }

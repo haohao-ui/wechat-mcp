@@ -39,6 +39,35 @@ fn read_manifest(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+// A signed test package can still be labelled "stable".
+pub(crate) fn production_version(channel: &str, id: &str) -> bool {
+    let parts: Vec<_> = id.split('.').collect();
+    channel == "stable"
+        && parts.len() == 3
+        && parts.iter().all(|v| {
+            !v.is_empty()
+                && (v.len() == 1 || !v.starts_with('0'))
+                && v.bytes().all(|b| b.is_ascii_digit())
+                && v.parse::<u64>().is_ok()
+        })
+}
+
+#[test]
+fn production_feed_excludes_prereleases_even_when_signed_as_stable() {
+    assert!(production_version("stable", "1.12.0"));
+    assert!(!production_version("beta", "1.12.0"));
+    for id in [
+        "0.2.0-test",
+        "1.2.3-rc.2",
+        "1.0",
+        "01.2.0",
+        "1..0",
+        "1.2.3+dev",
+    ] {
+        assert!(!production_version("stable", id));
+    }
+}
+
 fn unconfigured() -> Value {
     json!({"status":"unconfigured","reason":"distribution_source_not_configured","candidate":null})
 }
@@ -74,6 +103,9 @@ pub async fn check_release(
         return Ok(
             json!({"status":"unverified_trust_root","candidate":candidate,"verification":{"publisher_verified":false,"key_id":envelope.key_id}}),
         );
+    }
+    if !production_version(&manifest.channel, &manifest.release_id) {
+        return Ok(json!({"status":"incompatible","reason":"stable_only","candidate":null}));
     }
     validate_complete_payload(manifest)?;
     // Check state inputs with bounded, descriptor-anchored reads before using

@@ -1,5 +1,10 @@
 //! Optional visual feedback. Its failure must never change a desktop action's result.
-use std::{path::PathBuf, process::Stdio, sync::OnceLock, time::Duration};
+use std::{
+    path::PathBuf,
+    process::Stdio,
+    sync::{OnceLock, atomic::{AtomicBool, Ordering}},
+    time::Duration,
+};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -9,6 +14,17 @@ use tokio::{
     sync::Mutex,
 };
 
+/// 销售助手模式下，微信右上角状态浮层统一使用自动模式的 Wbot 图标（--status-only）。
+static STATUS_ONLY: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_status_only(enabled: bool) {
+    STATUS_ONLY.store(enabled, Ordering::SeqCst);
+}
+
+fn status_only_enabled() -> bool {
+    STATUS_ONLY.load(Ordering::SeqCst)
+}
+
 struct Session {
     _child: Child,
     input: ChildStdin,
@@ -17,7 +33,11 @@ struct Session {
 
 impl Session {
     fn spawn(path: PathBuf) -> Result<Self> {
-        let mut child = Command::new(path)
+        let mut command = Command::new(path);
+        if status_only_enabled() {
+            command.arg("--status-only");
+        }
+        let mut child = command
             .kill_on_drop(true)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

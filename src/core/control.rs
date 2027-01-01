@@ -1838,6 +1838,20 @@ pub fn execute_control_full_with_paths<W1: std::io::Write, W2: std::io::Write>(
                 }
             };
 
+            // Config names remain bound to a contact after a verified remark change.
+            let mut bound_names = std::collections::HashMap::<String, Vec<String>>::new();
+            if let Ok(mut names) = guard.prepare(
+                "SELECT contact_id, raw_name FROM contact_names WHERE account_id=? AND source='config'",
+            ) {
+                if let Ok(rows) = names.query_map([&account_id], |r| {
+                    Ok((r.get::<_,String>(0)?, r.get::<_,String>(1)?))
+                }) {
+                    for (id,name) in rows.flatten() {
+                        bound_names.entry(id).or_default().push(name);
+                    }
+                }
+            }
+
             let mut contacts_out = Vec::new();
             for (
                 cid,
@@ -1865,6 +1879,9 @@ pub fn execute_control_full_with_paths<W1: std::io::Write, W2: std::io::Write>(
                 }
 
                 let mut contact_all_names = vec![disp_name.clone()];
+                if identity == "strong" && removed_at.is_none() {
+                    contact_all_names.extend(bound_names.remove(&cid).unwrap_or_default());
+                }
                 if let Some(ref nk) = nickname {
                     contact_all_names.push(nk.clone());
                 }
@@ -1886,7 +1903,15 @@ pub fn execute_control_full_with_paths<W1: std::io::Write, W2: std::io::Write>(
                 let handling = if is_ignored {
                     "ignored"
                 } else if is_allowed {
-                    "auto_reply"
+                    // A configured contact can be under manual control even while
+                    // the watcher reports a healthy connection.
+                    if crate::core::state::safe_session_id(&cid)
+                        && crate::core::state::handoff_marker(&cfg.state_dir.join("sessions").join(&cid)) == Some(false)
+                    {
+                        "auto_reply"
+                    } else {
+                        "handoff"
+                    }
                 } else {
                     "record_only"
                 };
@@ -2676,6 +2701,79 @@ pub(crate) fn compute_allowlist_contacts_projection(
     (json!(list), "ready", None)
 }
 
+fn memory_failure<W: std::io::Write>(stdout: &mut W, err: &anyhow::Error) -> i32 {
+    let raw = err.to_string();
+    let code = match raw.as_str() {
+        "not_found"
+        | "stale_entry"
+        | "sensitive_content"
+        | "invalid_content"
+        | "duplicate_content"
+        | "storage_capacity_exceeded"
+        | "invalid_arguments" => raw.as_str(),
+        _ => "store_unavailable",
+    };
+    let exit = if code == "store_unavailable" { 1 } else { 2 };
+    emit_brain_error(stdout, code, &raw, code == "store_unavailable", None, exit)
+}
+
+fn memory_store(cfg: &BotConfig) -> Result<crate::core::history::store::HistoryStore, anyhow::Error> {
+    crate::core::history::store::HistoryStore::open(&cfg.state_dir)
+}
+
+fn memory_role_exists(
+    store: &crate::core::brain_profiles::Store,
+    ctx: &crate::core::brain_profiles::AccountContext,
+    role_id: &str,
+) -> bool {
+    store
+        .list(ctx)
+        .map(|(_, roles, _)| roles.iter().any(|r| r.role_id == role_id))
+        .unwrap_or(false)
+}
+
+fn run_learning_future<F: std::future::Future + Send>(future: F) -> F::Output
+where
+    F::Output: Send,
+{
+    std::thread::scope(|scope| {
+        scope
+            .spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("learning runtime");
+                runtime.block_on(future)
+            })
+            .join()
+            .expect("learning worker panicked")
+    })
+}
+
+fn learning_control_identity(cfg: &BotConfig, request: &Value) -> (String, String, String) {
+    let active = crate::foundation::bridge::active_agent_identity(&cfg.state_dir);
+    let account = active
+        .as_ref()
+        .map(|identity| identity.0.clone())
+        .unwrap_or_else(|| cfg.account_id.clone());
+    let role = request
+        .get("role_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .or_else(|| active.as_ref().map(|identity| identity.1.clone()))
+        .unwrap_or_default();
+    let workspace = if role.is_empty() {
+        crate::foundation::bridge::active_copilot_workspace(&cfg.state_dir)
+    } else {
+        crate::core::brain_profiles::canonical(&(account.as_str(), role.as_str()))
+            .map(|bytes| crate::core::brain_profiles::sha256(&bytes))
+            .unwrap_or_else(|_| "default".to_string())
+    };
+    (workspace, account, role)
+}
+
 fn execute_brain_control<W1: std::io::Write, W2: std::io::Write>(
     action: &str,
     args: &[String],
@@ -2691,6 +2789,7 @@ fn execute_brain_control<W1: std::io::Write, W2: std::io::Write>(
     );
     let mut config_file: Option<PathBuf> = None;
     let mut request_json: Option<String> = None;
+    let mut local_workspace = false;
     let mut idx = 1;
     while idx < args.len() {
         if args[idx] == "--config" && idx + 1 < args.len() {
@@ -2699,9 +2798,20 @@ fn execute_brain_control<W1: std::io::Write, W2: std::io::Write>(
         } else if args[idx] == "--request-json" && idx + 1 < args.len() {
             request_json = Some(args[idx + 1].clone());
             idx += 2;
+        } else if action == "brain-agent" && args[idx] == "--workspace-stdin" {
+            local_workspace = true;
+            idx += 1;
         } else {
             idx += 1;
         }
+    }
+    if local_workspace {
+        use std::io::Read;
+        let mut input = String::new();
+        if request_json.is_some() || std::io::stdin().take(524289).read_to_string(&mut input).is_err() || input.len() > 524288 {
+            return emit_brain_error(stdout, "invalid_arguments", "invalid workspace input", false, None, 2);
+        }
+        request_json = Some(input);
     }
     let config_path = config_file.unwrap_or(default_config_path);
     let readonly_action = matches!(action, "brain-history" | "sessions-list" | "session-detail");
@@ -2820,6 +2930,17 @@ fn execute_brain_control<W1: std::io::Write, W2: std::io::Write>(
         }
     };
 
+    // Operator-only input. Never route workspace operations through skill dispatch.
+    if local_workspace {
+        return match crate::core::agent::workspace::control(&store, &ctx, &req_val, &paths.home) {
+            Ok(data) => {
+                let _ = writeln!(stdout, "{}", json!({"ok":true,"data":data}));
+                0
+            }
+            Err(e) => emit_brain_error(stdout, e.0, e.0, false, None, 2),
+        };
+    }
+
     let db_path = cfg.state_dir.join("history/history.sqlite3");
     let (conn, brain_access) = if db_path.exists() {
         if let Ok(c) = rusqlite::Connection::open_with_flags(
@@ -2841,6 +2962,241 @@ fn execute_brain_control<W1: std::io::Write, W2: std::io::Write>(
     };
 
     match action {
+        action if action.starts_with("brain-learning-") => {
+            let gateway_db = crate::foundation::bridge::resolve_gateway_db();
+            let store = match crate::storage::Store::open(&gateway_db) {
+                Ok(store) => store,
+                Err(error) => {
+                    return emit_brain_error(stdout, "store_unavailable", &format!("{error:#}"), true, None, 1);
+                }
+            };
+            let (workspace, account, role) = learning_control_identity(&cfg, &req_val);
+            let result = run_learning_future(crate::foundation::learning::handle_action(
+                &store,
+                &workspace,
+                &account,
+                Some(role.as_str()),
+                action,
+                &req_val,
+            ));
+            return match result {
+                Ok(data) => {
+                    let _ = writeln!(stdout, "{}", json!({"ok": true, "data": data}));
+                    0
+                }
+                Err(error) => {
+                    let message = format!("{error:#}");
+                    let candidate = message.split(':').next().unwrap_or("learning_error").trim();
+                    let code = match candidate {
+                        "invalid_arguments" | "not_found" | "import_empty" | "import_too_large" | "stale_candidate" => candidate,
+                        _ => "learning_error",
+                    };
+                    emit_brain_error(stdout, code, &message, false, None, 2)
+                }
+            };
+        }
+        "brain-agent" => match crate::core::agent::control(&store,&ctx,&req_val){
+            Ok(data)=>{let _=writeln!(stdout,"{}",json!({"ok":true,"data":data}));0},
+            Err(e)=>emit_brain_error(stdout,e.0,e.0,false,None,2)
+        },
+        "brain-memory-friends" => {
+            let Some(role_id) = req_val.get("role_id").and_then(Value::as_str) else {
+                return emit_brain_error(stdout, "invalid_arguments", "missing role_id", false, None, 2);
+            };
+            if !memory_role_exists(&store, &ctx, role_id) {
+                return emit_brain_error(stdout, "not_found", "role not found", false, None, 2);
+            }
+            let history = match memory_store(&cfg) {
+                Ok(h) => h,
+                Err(e) => return memory_failure(stdout, &e),
+            };
+            match crate::core::friend_memory::list_friends(&history, &cfg.account_id, role_id) {
+                Ok(data) => { let _ = writeln!(stdout, "{}", json!({"ok": true, "data": data})); 0 }
+                Err(e) => memory_failure(stdout, &e),
+            }
+        }
+        "brain-memory-get" | "brain-memory-preview" => {
+            let (Some(role_id), Some(contact_id)) = (
+                req_val.get("role_id").and_then(Value::as_str),
+                req_val.get("contact_id").and_then(Value::as_str),
+            ) else {
+                return emit_brain_error(stdout, "invalid_arguments", "missing role_id or contact_id", false, None, 2);
+            };
+            if !memory_role_exists(&store, &ctx, role_id) {
+                return emit_brain_error(stdout, "not_found", "role not found", false, None, 2);
+            }
+            let history = match memory_store(&cfg) {
+                Ok(h) => h,
+                Err(e) => return memory_failure(stdout, &e),
+            };
+            let result = if action == "brain-memory-get" {
+                crate::core::friend_memory::get_friend(&history, &cfg.account_id, role_id, contact_id)
+            } else {
+                crate::core::friend_memory::preview(&history, &cfg.account_id, role_id, contact_id)
+            };
+            match result {
+                Ok(data) => { let _ = writeln!(stdout, "{}", json!({"ok": true, "data": data})); 0 }
+                Err(e) => memory_failure(stdout, &e),
+            }
+        }
+        "brain-memory-add" => {
+            let (Some(role_id), Some(contact_id), Some(category), Some(content)) = (
+                req_val.get("role_id").and_then(Value::as_str),
+                req_val.get("contact_id").and_then(Value::as_str),
+                req_val.get("category").and_then(Value::as_str),
+                req_val.get("content").and_then(Value::as_str),
+            ) else {
+                return emit_brain_error(stdout, "invalid_arguments", "missing memory fields", false, None, 2);
+            };
+            if !memory_role_exists(&store, &ctx, role_id) {
+                return emit_brain_error(stdout, "not_found", "role not found", false, None, 2);
+            }
+            let history = match memory_store(&cfg) {
+                Ok(h) => h,
+                Err(e) => return memory_failure(stdout, &e),
+            };
+            match crate::core::friend_memory::add_manual(
+                &history, &cfg.account_id, role_id, contact_id, category, content, crate::core::friend_memory::now_ms(),
+            ) {
+                Ok(data) => { let _ = writeln!(stdout, "{}", json!({"ok": true, "data": data})); 0 }
+                Err(e) => memory_failure(stdout, &e),
+            }
+        }
+        "brain-memory-update" => {
+            let (Some(role_id), Some(contact_id), Some(entry_id), Some(category), Some(content)) = (
+                req_val.get("role_id").and_then(Value::as_str),
+                req_val.get("contact_id").and_then(Value::as_str),
+                req_val.get("entry_id").and_then(Value::as_str),
+                req_val.get("category").and_then(Value::as_str),
+                req_val.get("content").and_then(Value::as_str),
+            ) else {
+                return emit_brain_error(stdout, "invalid_arguments", "missing memory fields", false, None, 2);
+            };
+            let Some(expected_version) = req_val.get("expected_version").and_then(Value::as_i64) else {
+                return emit_brain_error(stdout, "invalid_arguments", "missing expected_version", false, None, 2);
+            };
+            if !memory_role_exists(&store, &ctx, role_id) {
+                return emit_brain_error(stdout, "not_found", "role not found", false, None, 2);
+            }
+            let history = match memory_store(&cfg) {
+                Ok(h) => h,
+                Err(e) => return memory_failure(stdout, &e),
+            };
+            match crate::core::friend_memory::update_entry(
+                &history, &cfg.account_id, role_id, contact_id, entry_id, expected_version, category, content,
+                crate::core::friend_memory::now_ms(),
+            ) {
+                Ok(data) => { let _ = writeln!(stdout, "{}", json!({"ok": true, "data": data})); 0 }
+                Err(e) => memory_failure(stdout, &e),
+            }
+        }
+        "brain-memory-delete" => {
+            let (Some(role_id), Some(contact_id), Some(entry_id)) = (
+                req_val.get("role_id").and_then(Value::as_str),
+                req_val.get("contact_id").and_then(Value::as_str),
+                req_val.get("entry_id").and_then(Value::as_str),
+            ) else {
+                return emit_brain_error(stdout, "invalid_arguments", "missing memory fields", false, None, 2);
+            };
+            if !memory_role_exists(&store, &ctx, role_id) {
+                return emit_brain_error(stdout, "not_found", "role not found", false, None, 2);
+            }
+            let history = match memory_store(&cfg) {
+                Ok(h) => h,
+                Err(e) => return memory_failure(stdout, &e),
+            };
+            match crate::core::friend_memory::delete_entry(
+                &history, &cfg.account_id, role_id, contact_id, entry_id, crate::core::friend_memory::now_ms(),
+            ) {
+                Ok(data) => { let _ = writeln!(stdout, "{}", json!({"ok": true, "data": data})); 0 }
+                Err(e) => memory_failure(stdout, &e),
+            }
+        }
+        "brain-memory-clear" => {
+            let (Some(role_id), Some(contact_id)) = (
+                req_val.get("role_id").and_then(Value::as_str),
+                req_val.get("contact_id").and_then(Value::as_str),
+            ) else {
+                return emit_brain_error(stdout, "invalid_arguments", "missing role_id or contact_id", false, None, 2);
+            };
+            if !memory_role_exists(&store, &ctx, role_id) {
+                return emit_brain_error(stdout, "not_found", "role not found", false, None, 2);
+            }
+            let history = match memory_store(&cfg) {
+                Ok(h) => h,
+                Err(e) => return memory_failure(stdout, &e),
+            };
+            match crate::core::friend_memory::clear_friend(
+                &history, &cfg.account_id, role_id, contact_id, crate::core::friend_memory::now_ms(),
+            ) {
+                Ok(data) => { let _ = writeln!(stdout, "{}", json!({"ok": true, "data": data})); 0 }
+                Err(e) => memory_failure(stdout, &e),
+            }
+        }
+        "brain-memory-pause" => {
+            let (Some(role_id), Some(contact_id), Some(paused)) = (
+                req_val.get("role_id").and_then(Value::as_str),
+                req_val.get("contact_id").and_then(Value::as_str),
+                req_val.get("paused").and_then(Value::as_bool),
+            ) else {
+                return emit_brain_error(stdout, "invalid_arguments", "missing memory fields", false, None, 2);
+            };
+            if !memory_role_exists(&store, &ctx, role_id) {
+                return emit_brain_error(stdout, "not_found", "role not found", false, None, 2);
+            }
+            let history = match memory_store(&cfg) {
+                Ok(h) => h,
+                Err(e) => return memory_failure(stdout, &e),
+            };
+            match crate::core::friend_memory::set_paused(
+                &history, &cfg.account_id, role_id, contact_id, paused, crate::core::friend_memory::now_ms(),
+            ) {
+                Ok(data) => { let _ = writeln!(stdout, "{}", json!({"ok": true, "data": data})); 0 }
+                Err(e) => memory_failure(stdout, &e),
+            }
+        }
+        "brain-memory-set-auto" => {
+            let Some(role_id) = req_val.get("role_id").and_then(Value::as_str) else {
+                return emit_brain_error(stdout, "invalid_arguments", "missing role_id", false, None, 2);
+            };
+            let Some(enabled) = req_val.get("auto_summarize").and_then(Value::as_bool) else {
+                return emit_brain_error(stdout, "invalid_arguments", "missing auto_summarize", false, None, 2);
+            };
+            if !memory_role_exists(&store, &ctx, role_id) {
+                return emit_brain_error(stdout, "not_found", "role not found", false, None, 2);
+            }
+            let history = match memory_store(&cfg) {
+                Ok(h) => h,
+                Err(e) => return memory_failure(stdout, &e),
+            };
+            match crate::core::friend_memory::set_auto(
+                &history, &cfg.account_id, role_id, enabled, crate::core::friend_memory::now_ms(),
+            ) {
+                Ok(v) => { let _ = writeln!(stdout, "{}", json!({"ok": true, "data": {"auto_summarize": v}})); 0 }
+                Err(e) => memory_failure(stdout, &e),
+            }
+        }
+        "brain-memory-summarize" => {
+            let (Some(role_id), Some(contact_id)) = (
+                req_val.get("role_id").and_then(Value::as_str),
+                req_val.get("contact_id").and_then(Value::as_str),
+            ) else {
+                return emit_brain_error(stdout, "invalid_arguments", "missing role_id or contact_id", false, None, 2);
+            };
+            if !memory_role_exists(&store, &ctx, role_id) {
+                return emit_brain_error(stdout, "not_found", "role not found", false, None, 2);
+            }
+            let history = match memory_store(&cfg) {
+                Ok(h) => h,
+                Err(e) => return memory_failure(stdout, &e),
+            };
+            match crate::core::friend_memory::enqueue_manual(
+                &history, &cfg.account_id, role_id, contact_id, crate::core::friend_memory::now_ms(),
+            ) {
+                Ok(data) => { let _ = writeln!(stdout, "{}", json!({"ok": true, "data": data})); 0 }
+                Err(e) => memory_failure(stdout, &e),
+            }
+        }
         "brain-list" => {
             let (generation, roles, account_entry) = match store.list(&ctx) {
                 Ok(res) => res,
@@ -2969,6 +3325,15 @@ fn execute_brain_control<W1: std::io::Write, W2: std::io::Write>(
             }
             if role.revision_id.is_empty() {
                 role.revision_id = format!("rev_{}", uuid::Uuid::new_v4().simple());
+            }
+            if crate::core::config::resolve_model(&cfg.model_providers, &role.model_ref).is_err() {
+                return emit_brain_error(stdout, "invalid_arguments", "model provider unavailable", false, None, 2);
+            }
+            if let Err(e)=crate::core::agent::prepare(&store,&ctx,&mut role,req_val.get("agent")){
+                return emit_brain_error(stdout,e.0,e.0,false,None,2)
+            }
+            if let Err(e) = role.normalize_documents() {
+                return emit_brain_error(stdout, e.0, e.0, false, None, 2);
             }
             let sealed = match role.seal() {
                 Ok(s) => s,
@@ -6753,7 +7118,17 @@ mod tests {
             String::from_utf8_lossy(&stdout)
         );
         assert_eq!(out["ok"], true);
-        assert_eq!(out["data"]["persona"], "测试助手");
+        let migrated = crate::core::brain_profiles::AgentDocuments::from_persona(
+            out["data"]["persona"].as_str().unwrap_or(""),
+        );
+        assert!(
+            migrated
+                .get("IDENTITY.md")
+                .is_some_and(|v| v.contains("测试助手"))
+        );
+        assert_eq!(out["data"]["tone"], "");
+        assert_eq!(out["data"]["goals"], json!([]));
+        assert_eq!(out["data"]["business_rules"], json!([]));
 
         // 4. brain-preview (assemble_only)
         let req_preview = json!({

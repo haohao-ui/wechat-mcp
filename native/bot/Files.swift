@@ -81,17 +81,17 @@ func press(_ element: AXUIElement) throws {
 /// Right-clicks `rect` (screen points) and chooses the context-menu row labelled `menu` in the layout
 /// map: the accessibility tree first, then the menu read off the screen (WeChat 4 draws it outside the
 /// tree). Shared by every context-menu action (save as, 转文字); nothing found closes it with Esc.
-func chooseContextMenu(_ rect: CGRect, menu: String, app: NSRunningApplication) throws {
+func chooseContextMenu(_ rect: CGRect, menu: String, app: NSRunningApplication, beforePress: () throws -> Void = {}) throws {
     let root=AXUIElementCreateApplication(app.processIdentifier)
-    // Labels come only from the layout map; a map without them is a calibration error, not a guess.
-    guard let titles = try currentLayout().menuLabels[menu], !titles.isEmpty else { throw Failure.invalid("layout_missing_menu:\(menu)") }
+    let configured = try currentLayout().menuLabels[menu]
+    guard let titles = configured ?? (menu == "quote" ? ["引用", "引用消息", "Quote", "Reply", "回覆"] : nil), !titles.isEmpty else { throw Failure.invalid("layout_missing_menu:\(menu)") }
     // The context menu opens where the press landed; look for it there.
     var point=CGPoint(x:rect.midX,y:rect.midY)
-    try act { point=try botActions.rightClick(rect) }
-    pauseUI(0.4)
+    try act { point=try botActions.click(rect,button:.right) { _ in try beforePress() } }
+    pauseUI(menu == "quote" ? 0.18 : 0.4)
     saveDebugStep("1-after-right-click",root)
     var roots=[root]
-    if let focused=attribute(AXUIElementCreateSystemWide(),"AXFocusedUIElement"), CFGetTypeID(focused)==AXUIElementGetTypeID() {
+    if menu != "quote", let focused=attribute(AXUIElementCreateSystemWide(),"AXFocusedUIElement"), CFGetTypeID(focused)==AXUIElementGetTypeID() {
         roots.append(unsafeBitCast(focused,to:AXUIElement.self))
     }
     let menus=roots.flatMap { elements($0) }.filter { attribute($0,"AXRole") as? String == "AXMenuItem" }
@@ -99,15 +99,16 @@ func chooseContextMenu(_ rect: CGRect, menu: String, app: NSRunningApplication) 
     for item in menus where titles.contains(attribute(item,"AXTitle") as? String ?? "") {
         if !matches.contains(where:{ CFEqual($0,item) }) { matches.append(item) }
     }
+    guard app.isActive else { throw Failure.invalid("menu_lost_focus") }
     if matches.count==1 {
         try press(matches[0])
-    } else if try !clickMenuTextOnScreen(titles,owner:app.processIdentifier,near:point) {
+    } else if try !clickMenuTextOnScreen(titles,owner:app.processIdentifier,near:point,exact:menu == "quote") {
         try? key(53)
         throw Failure.invalid("\(menu)_menu_missing")
     }
 }
 
-func clickMenuTextOnScreen(_ titles: [String], owner: pid_t, near point: CGPoint) throws -> Bool {
+func clickMenuTextOnScreen(_ titles: [String], owner: pid_t, near point: CGPoint, exact: Bool = false) throws -> Bool {
     let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? []
     let popups: [(UInt32,CGRect)] = rows.compactMap { row in
         guard row[kCGWindowOwnerPID as String] as? Int32 == owner,
@@ -121,10 +122,33 @@ func clickMenuTextOnScreen(_ titles: [String], owner: pid_t, near point: CGPoint
     }
     for (id,rect) in popups.sorted(by:{ $0.1.width*$0.1.height < $1.1.width*$1.1.height }) {
         let image = try windowImage(["window_id":id])
-        guard let hit = try recognize(image).first(where:{ text in titles.contains { text.body.contains($0) } }) else { continue }
+        let labels = try recognize(image)
+        var hits = labels.filter { text in
+            if exact { return quoteMenuLabel(text.body,titles:titles) }
+            return titles.contains { text.body.contains($0) }
+        }
+        if exact && hits.isEmpty && labels.contains(where: { ["复制","Copy"].contains($0.body) }) {
+            // Some builds merge the round quotation icon with the title. OCR
+            // the text column independently, keeping the full vertical axis.
+            let inset = image.width/4
+            if let column=image.cropping(to:CGRect(x:inset,y:0,width:image.width-inset,height:image.height)) {
+                hits = try recognize(column).filter { titles.contains($0.body.trimmingCharacters(in:.whitespaces)) }
+            }
+        }
+        guard let hit = hits.first, !exact || hits.count == 1 else { continue }
         let target = CGPoint(x:rect.minX+hit.x*rect.width/Double(image.width), y:rect.minY+hit.y*rect.height/Double(image.height))
         // The menu row: the popup's width (minus its padding) and 22pt around the recognised text.
-        try act { try botActions.click(CGRect(x:rect.minX+8, y:target.y-11, width:rect.width-16, height:22)) }
+        try act { try botActions.click(CGRect(x:rect.minX+8, y:target.y-11, width:rect.width-16, height:22)) { _ in
+            if exact {
+                let current=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? []
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == owner,
+                      let same=current.first(where:{ $0[kCGWindowNumber as String] as? UInt32 == id }),
+                      same[kCGWindowOwnerPID as String] as? Int32 == owner,
+                      let bounds=same[kCGWindowBounds as String] as? [String:Any],
+                      CGRect(dictionaryRepresentation:bounds as CFDictionary) == rect
+                else { throw Failure.invalid("menu_lost_focus") }
+            }
+        } }
         return true
     }
     return false

@@ -283,6 +283,14 @@ impl Gateway {
             }
             let customer = optional_string(&args, "customer_id")?.map(str::to_owned);
             let key = adapter.account().key.clone();
+            let group_send = if request_key.starts_with("bot-group-") {
+                Some(true)
+            } else if request_key.starts_with("bot-service-") || request_key.starts_with("bot-quote-") {
+                Some(false)
+            } else { None };
+            let quote_tag = request_key.strip_prefix("bot-quote-")
+                .or_else(|| request_key.strip_prefix("bot-group-quote-"))
+                .and_then(|s| s.split_once('-')).map(|(tag,_)|tag.to_owned());
             let (dispatch, mut receipt) = self
                 .store
                 .begin_send(
@@ -301,7 +309,8 @@ impl Gateway {
                 .as_str()
                 .context("发送记录缺少 send_id")?
                 .to_owned();
-            match adapter.execute(operation).await {
+            match crate::wechat::GROUP_SEND.scope(group_send,
+                crate::wechat::QUOTE_TAG.scope(quote_tag, adapter.execute(operation))).await {
                 Ok(output) => {
                     if output["account"] != json!(key) {
                         self.store
@@ -788,12 +797,12 @@ mod tests {
         let db_path = std::env::temp_dir().join(format!("legacy_v2_{}.db", uuid::Uuid::new_v4()));
         let store = Store::open(&db_path).unwrap();
 
-        // 验证数据库是由 001+002 初始化且处于 user_version 2
+        // 验证数据库由 001+002+003+004+005 初始化且处于 user_version 5
         let version: i64 = store
             .run(|conn| Ok(conn.query_row("PRAGMA user_version", [], |r| r.get(0))?))
             .await
             .unwrap();
-        assert_eq!(version, 2);
+        assert_eq!(version, 5);
 
         let desktop = Arc::new(tokio::sync::Mutex::new(()));
         let adapter = Arc::new(crate::adapters::WechatDesktop::new("work".into(), desktop));

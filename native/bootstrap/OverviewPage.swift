@@ -1,6 +1,6 @@
 // OverviewPage.swift: System status overview with actionable diagnose items.
 // 视觉对齐 docs/design/current-pages-v1/01-overview.png：浅色页面 + 三张指标卡 + 系统检查卡片。
-// 页标题由 Shell 统一渲染（28pt semibold），本页内容从标题下方开始。
+// 页标题由 Shell 统一渲染，本页内容从标题下方开始。
 import Foundation
 import AppKit
 
@@ -9,32 +9,30 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
     /// 只读「今日已发送」统计（issue #2 AC4 / T2）。底层拿不到时保持「—」，不编造数字。
     private let sessionData = SessionDataClient()
 
-    // 三张指标卡：标题 13pt 次要色在上，数值 34pt bold 在下（效果图）。
+    // 三张指标卡：标题 次要色在上，数值 在下（效果图）。
     private let todayValueLabel = NSTextField(labelWithString: "—")
     private let activeSessionsValueLabel = NSTextField(labelWithString: "—")
     private let pendingHandoffValueLabel = NSTextField(labelWithString: "—")
-    private let footnoteLabel = NSTextField(wrappingLabelWithString: L10n.t(.valueUnavailable))
+    private let footnoteLabel = ThemePageStyle.caption(L10n.t(.sentNotDelivered))
 
     // 顶部操作按钮（与 Shell 页标题同一视觉层级，右对齐排在本页第一行）。
     private let recheckButton = OverviewOutlineButton(
         title: L10n.t(.actionRecheck),
-        symbolName: "arrow.clockwise",
         borderColor: Theme.Colors.cardBorder,
         labelColor: Theme.Colors.textPrimary
     )
     private let pauseResumeButton = OverviewOutlineButton(
         title: L10n.t(.actionPauseAutoReply),
-        symbolName: "pause.fill",
         borderColor: Theme.Colors.cardBorder,
         labelColor: Theme.Colors.textPrimary
     )
+    private let modeControl = ExecutionModeSwitchView()
 
-    // 诊断行容器（行间用 1px 分隔线，行内边距 14）。
+    // 诊断行容器（行间用 1px 分隔线）。
     private let itemsStack = NSStackView()
     /// 顶部操作行容器：无 Shell 的单页测试仍保留；接入 Shell 时按钮交给标题行，容器塌陷为 0 高。
     private let headerRow = NSStackView()
-    /// 窄窗口下隐藏「建议」列，避免被压成一字一行（900pt 最小窗口仍可读）。
-    private var suggestionLabels: [NSTextField] = []
+
 
     public init(context: StatusPanelController) {
         self.context = context
@@ -64,15 +62,6 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
         refreshData()
     }
 
-    public override func viewDidLayout() {
-        super.viewDidLayout()
-        // 最小窗口（900pt 宽）里四列放不下：隐藏建议列而不是把它压成一字一行。
-        let hideSuggestions = view.bounds.width < 860
-        for label in suggestionLabels where label.isHidden != hideSuggestions {
-            label.isHidden = hideSuggestions
-        }
-    }
-
     @objc private func hostStatusRefreshed(_ notification: Notification) {
         guard view.window != nil,
               let input = notification.userInfo?["input"] as? StatusInput,
@@ -89,7 +78,7 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
         let mainStack = NSStackView()
         mainStack.orientation = .vertical
         mainStack.alignment = .leading
-        mainStack.spacing = 20
+        mainStack.spacing = ThemePageStyle.cardSpacing
         mainStack.translatesAutoresizingMaskIntoConstraints = false
 
         // 1. 顶部操作行：无 Shell 时右对齐显示；接入 Shell 时按钮被移到页标题行（见 shellPageActionViews）。
@@ -103,17 +92,24 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
         recheckButton.action = #selector(handleRecheck)
         pauseResumeButton.target = self
         pauseResumeButton.action = #selector(handlePauseResume)
+        modeControl.onSelect = { [weak self] mode in
+            self?.handleModeSelect(mode)
+        }
+        modeControl.toolTip = "全自动：自动回复客户；销售助手：暂停自动回复并在微信窗口右侧显示副驾面板（仅填充不代发）"
+        modeControl.setContentHuggingPriority(.required, for: .horizontal)
+        modeControl.setContentCompressionResistancePriority(.required, for: .horizontal)
         headerRow.addArrangedSubview(headerSpacer)
+        headerRow.addArrangedSubview(modeControl)
         headerRow.addArrangedSubview(recheckButton)
         headerRow.addArrangedSubview(pauseResumeButton)
         mainStack.addArrangedSubview(headerRow)
 
-        // 2. 三张并排指标卡（等宽、间距 20）。
+        // 2. 三张并排指标卡（等宽）。
         let metricsRow = NSStackView()
         metricsRow.orientation = .horizontal
         metricsRow.alignment = .top
         metricsRow.distribution = .fillEqually
-        metricsRow.spacing = 20
+        metricsRow.spacing = ThemePageStyle.cardSpacing
         let todayCard = makeMetricCard(
             title: L10n.t(.overviewMetricRepliesToday),
             valueLabel: todayValueLabel,
@@ -137,19 +133,18 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
         }
         mainStack.addArrangedSubview(metricsRow)
 
-        // 3. 系统检查与诊断卡片：白底 / 12 圆角 / 1px 描边（NSBox.setContent 统一处理），标题 17pt semibold。
+        // 3. 系统检查与诊断卡片。
         let checksCard = NSBox()
         checksCard.title = L10n.t(.checksBox)
         itemsStack.orientation = .vertical
         itemsStack.alignment = .leading
         itemsStack.spacing = 0
         itemsStack.translatesAutoresizingMaskIntoConstraints = false
-        checksCard.setContent(itemsStack, inset: 20)
+        checksCard.setContent(itemsStack, inset: ThemePageStyle.cardInset)
         mainStack.addArrangedSubview(checksCard)
 
-        // 4. 底部 12pt 次要色说明（今日发送统计缺失时如实说明）。
-        footnoteLabel.font = NSFont.systemFont(ofSize: 12)
-        footnoteLabel.textColor = Theme.Colors.textSecondary
+        // 发送统计可用时才显示口径说明。
+        footnoteLabel.isHidden = true
         mainStack.addArrangedSubview(footnoteLabel)
 
         let document = FlippedView()
@@ -164,7 +159,7 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
             document.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
             mainStack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 24),
             mainStack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -24),
-            mainStack.topAnchor.constraint(equalTo: document.topAnchor, constant: 20),
+            mainStack.topAnchor.constraint(equalTo: document.topAnchor, constant: 18),
             mainStack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -24),
             headerRow.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             metricsRow.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
@@ -172,25 +167,30 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
         ])
     }
 
-    /// 指标卡：白底卡片 + 13pt 次要色标题 + 34pt bold 等宽数字（效果图）。
+    /// 指标卡：白底卡片 + 次要色标题 + 等宽数字。
     private func makeMetricCard(title: String, valueLabel: NSTextField, valueColor: NSColor) -> NSBox {
         let card = NSBox()
         card.titlePosition = .noTitle
 
         let titleLabel = NSTextField(labelWithString: title)
-        titleLabel.font = NSFont.systemFont(ofSize: 13)
+        titleLabel.font = NSFont.systemFont(ofSize: 12)
         titleLabel.textColor = Theme.Colors.textSecondary
 
-        valueLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 34, weight: .bold)
+        valueLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 24, weight: .semibold)
         valueLabel.textColor = valueColor
         valueLabel.lineBreakMode = .byTruncatingTail
 
         let stack = NSStackView(views: [titleLabel, valueLabel])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 8
+        stack.spacing = 4
         stack.translatesAutoresizingMaskIntoConstraints = false
-        card.setContent(stack, inset: 20)
+        let symbol = valueLabel === todayValueLabel ? "paperplane.fill" : (valueLabel === activeSessionsValueLabel ? "bubble.left.and.bubble.right.fill" : "person.fill")
+        let tint = valueLabel === todayValueLabel ? NSColor.systemBlue : valueColor
+        let row = NSStackView(views: [agentIcon(symbol, color: tint, size: 36), stack, NSView()])
+        row.alignment = .centerY
+        row.spacing = 12
+        card.setContent(row, inset: ThemePageStyle.cardInset)
         return card
     }
 
@@ -208,9 +208,8 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.todayValueLabel.stringValue = count.map(String.init) ?? "—"
-                self.footnoteLabel.stringValue = count == nil
-                    ? L10n.t(.valueUnavailable)
-                    : L10n.t(.sentNotDelivered)
+                self.todayValueLabel.toolTip = count == nil ? L10n.t(.valueUnavailable) : L10n.t(.sentNotDelivered)
+                self.footnoteLabel.isHidden = count == nil
             }
         }
     }
@@ -222,11 +221,13 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
         activeSessionsValueLabel.stringValue = String(describing: activeCount)
         pendingHandoffValueLabel.stringValue = String(describing: handoffCount)
 
+        let copilotMode = context.executionMode == "copilot"
+        modeControl.setSelected(mode: copilotMode ? "copilot" : "autonomous")
+        pauseResumeButton.isHidden = copilotMode
         let isPaused = (input.bot.healthState == "paused")
         pauseResumeButton.title = isPaused ? L10n.t(.actionResumeAutoReply) : L10n.t(.actionPauseAutoReply)
 
         // 渲染各项检查（行间 1px 分隔线）
-        suggestionLabels.removeAll()
         itemsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (index, item) in items.enumerated() {
             if index > 0 {
@@ -261,27 +262,23 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
         dot.widthAnchor.constraint(equalToConstant: 8).isActive = true
         dot.heightAnchor.constraint(equalToConstant: 8).isActive = true
 
-        // 名称（13pt 中黑）
+        // 名称（12pt 中黑）
         let nameLabel = NSTextField(labelWithString: itemTitle(key: item.key))
-        nameLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        nameLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
         nameLabel.textColor = Theme.Colors.textPrimary
         nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
 
-        // 状态文字（13pt）
+        // 状态文字（12pt）
         let stateLabel = NSTextField(labelWithString: item.reason)
-        stateLabel.font = NSFont.systemFont(ofSize: 13)
-        stateLabel.textColor = Theme.Colors.textPrimary
+        stateLabel.font = NSFont.systemFont(ofSize: 12)
+        stateLabel.textColor = item.level == .green ? Theme.Colors.textSecondary : Theme.Colors.textPrimary
         stateLabel.lineBreakMode = .byTruncatingTail
         stateLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        // 建议（12pt 次要色，可换行）
-        let suggestionLabel = NSTextField(wrappingLabelWithString: suggestionText(for: item))
-        suggestionLabel.font = NSFont.systemFont(ofSize: 12)
-        suggestionLabel.textColor = Theme.Colors.textSecondary
-        suggestionLabel.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
-        suggestionLabel.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
-
+        let help = [item.reason, item.fix].compactMap { $0 }.joined(separator: "\n")
+        stateLabel.toolTip = help
+        stateLabel.setAccessibilityHelp(help)
         let rowStack = NSStackView()
         rowStack.orientation = .horizontal
         rowStack.alignment = .centerY
@@ -290,11 +287,17 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
         rowStack.addArrangedSubview(dot)
         rowStack.addArrangedSubview(nameLabel)
         rowStack.addArrangedSubview(stateLabel)
-        if !suggestionLabel.stringValue.isEmpty {
-            suggestionLabel.isHidden = view.bounds.width < 860
-            suggestionLabels.append(suggestionLabel)
-            rowStack.addArrangedSubview(suggestionLabel)
+        if let fix = item.fix, !fix.isEmpty, item.level != .green {
+            let helpButton = NSButton(image: NSImage(systemSymbolName: "info.circle", accessibilityDescription: fix) ?? NSImage(), target: self, action: #selector(showHelp(_:)))
+            helpButton.contentTintColor = Theme.Colors.textSecondary
+            helpButton.isBordered = false
+            helpButton.toolTip = fix
+            rowStack.addArrangedSubview(helpButton)
         }
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        rowStack.addArrangedSubview(spacer)
+        rowStack.distribution = .fill
         let buttons = actionButtons(for: item)
         if !buttons.isEmpty {
             let buttonStack = NSStackView(views: buttons)
@@ -307,19 +310,24 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
 
         row.addSubview(rowStack)
         let nameWidth = nameLabel.widthAnchor.constraint(equalToConstant: 76)
-        let stateWidth = stateLabel.widthAnchor.constraint(equalToConstant: 176)
-        stateWidth.priority = .defaultHigh
         NSLayoutConstraint.activate([
             rowStack.leadingAnchor.constraint(equalTo: row.leadingAnchor),
             rowStack.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-            rowStack.topAnchor.constraint(equalTo: row.topAnchor, constant: 14),
-            rowStack.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -14),
-            row.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            rowStack.topAnchor.constraint(equalTo: row.topAnchor, constant: 6),
+            rowStack.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -6),
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: 38),
             nameWidth,
-            stateWidth,
             stateLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 92)
         ])
         return row
+    }
+
+    @objc private func showHelp(_ sender: NSButton) {
+        guard let message = sender.toolTip else { return }
+        let alert = NSAlert()
+        alert.messageText = L10n.t(.checksBox)
+        alert.informativeText = message
+        alert.runModal()
     }
 
     private func statusDotColor(for level: StatusLevel) -> NSColor {
@@ -328,14 +336,6 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
         case .yellow: return Theme.Colors.statusWarningDot
         case .red: return Theme.Colors.statusErrorDot
         }
-    }
-
-    /// 建议行：有 fix 时「建议：<fix>」；正常态没有 fix 时用既有文案说明无需操作，其余保持空白不编造。
-    private func suggestionText(for item: StatusItem) -> String {
-        if let fix = item.fix, !fix.isEmpty {
-            return L10n.t(.overviewSuggestionPrefix) + fix
-        }
-        return item.level == .green ? L10n.t(.overviewSuggestionNoAction) : ""
     }
 
     private func actionButtons(for item: StatusItem) -> [NSButton] {
@@ -365,9 +365,9 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
     private func rowActionButton(title: String, action: Selector) -> NSButton {
         OverviewOutlineButton(
             title: title,
-            borderColor: Theme.Colors.brand,
+            borderColor: Theme.Colors.cardBorder,
             labelColor: Theme.Colors.brand,
-            minimumHeight: 30,
+            minimumHeight: 28,
             horizontalPadding: 12,
             target: self,
             action: action
@@ -395,6 +395,12 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
 
     @objc private func handlePauseResume() {
         context.pauseResumeBot()
+        refreshData()
+    }
+
+    private func handleModeSelect(_ mode: String) {
+        guard mode != context.executionMode else { return }
+        context.setExecutionMode(mode)
         refreshData()
     }
 
@@ -440,7 +446,7 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
     /// 把「重新检查 / 暂停自动回复」交给 Shell 标题行右侧；页面内的动作行保留空容器
     /// （无 Shell 的单页测试仍能遍历到这两个按钮，标题行接入后容器高度为 0，不再占内容区）。
     public func shellPageActionViews() -> [NSView] {
-        let actionViews: [NSView] = [recheckButton, pauseResumeButton]
+        let actionViews: [NSView] = [modeControl, recheckButton, pauseResumeButton]
         for actionView in actionViews {
             if headerRow.arrangedSubviews.contains(actionView) {
                 headerRow.removeArrangedSubview(actionView)
@@ -454,7 +460,217 @@ public final class OverviewPageController: NSViewController, ShellPageActionProv
     }
 }
 
-/// 页面内次要按钮：白底、1px 描边、13pt 文字，可带 SF Symbols 图标。
+// MARK: - 运行模式切换（与总览页设计体系统一的自定义分段按钮）
+
+private func modeSymbolImage(_ name: String, color: NSColor, pointSize: CGFloat) -> NSImage? {
+    guard let base = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
+    let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
+    let configured = base.withSymbolConfiguration(config) ?? base
+    let size = configured.size
+    guard size.width > 0, size.height > 0 else { return nil }
+    let output = NSImage(size: size)
+    output.lockFocus()
+    configured.draw(in: NSRect(origin: .zero, size: size))
+    color.set()
+    NSRect(origin: .zero, size: size).fill(using: .sourceAtop)
+    output.unlockFocus()
+    output.isTemplate = false
+    return output
+}
+
+/// 单个模式分段按钮：自绘胶囊选中态，保留 NSButton 的原生点击与辅助功能。
+final class ModeSegmentButton: NSButton {
+    let modeID: String
+    private let labelText: String
+    private let symbolName: String
+    private var hovered = false
+    private var trackingArea: NSTrackingArea?
+
+    var isSelectedMode = false {
+        didSet {
+            needsDisplay = true
+            updateAccessibilityState()
+        }
+    }
+
+    init(id: String, title: String, symbol: String) {
+        self.modeID = id
+        self.labelText = title
+        self.symbolName = symbol
+        super.init(frame: .zero)
+        isBordered = false
+        self.title = title
+        setButtonType(.momentaryChange)
+        wantsLayer = true
+        setAccessibilityRole(.radioButton)
+        setAccessibilityLabel(title)
+        updateAccessibilityState()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func updateAccessibilityState() {
+        setAccessibilityValue(NSNumber(value: isSelectedMode ? 1 : 0))
+        setAccessibilityHelp(isSelectedMode ? "\(labelText)模式已启用" : "切换到\(labelText)模式")
+    }
+
+    override func highlight(_ flag: Bool) {
+        // 自绘按钮不绘制系统高亮，避免破坏胶囊样式。
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        hovered = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovered = false
+        needsDisplay = true
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let pillRect = bounds.insetBy(dx: 0, dy: 0.5)
+        let path = NSBezierPath(roundedRect: pillRect, xRadius: 8, yRadius: 8)
+
+        if isSelectedMode {
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor(calibratedRed: 0.118, green: 0.478, blue: 0.302, alpha: 0.30)
+            shadow.shadowBlurRadius = 4
+            shadow.shadowOffset = NSSize(width: 0, height: -1)
+            shadow.set()
+            let gradient = NSGradient(
+                starting: NSColor(hex: "#2B9364"),
+                ending: NSColor(hex: "#1A6B44")
+            )
+            gradient?.draw(in: path, angle: -90)
+            NSGraphicsContext.restoreGraphicsState()
+        } else if hovered {
+            NSColor(hex: "#F1F4F2").setFill()
+            path.fill()
+        }
+
+        let foreground = isSelectedMode ? NSColor.white : NSColor(hex: "#4B5563")
+        let font = NSFont.systemFont(ofSize: 12.5, weight: isSelectedMode ? .semibold : .medium)
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: foreground,
+        ]
+        let textSize = (labelText as NSString).size(withAttributes: attributes)
+        let iconSide: CGFloat = 12
+        let spacing: CGFloat = 5
+        let totalWidth = iconSide + spacing + textSize.width
+        var cursorX = bounds.midX - totalWidth / 2
+        if let icon = modeSymbolImage(symbolName, color: foreground, pointSize: 11) {
+            let iconRect = NSRect(
+                x: cursorX,
+                y: bounds.midY - iconSide / 2,
+                width: iconSide,
+                height: iconSide
+            )
+            icon.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1)
+        }
+        cursorX += iconSide + spacing
+        (labelText as NSString).draw(
+            at: NSPoint(x: cursorX, y: bounds.midY - textSize.height / 2),
+            withAttributes: attributes
+        )
+    }
+}
+
+/// 全自动 / 销售助手 两段式模式切换：白底细描边容器 + 品牌绿渐变选中胶囊。
+final class ExecutionModeSwitchView: NSView {
+    var onSelect: ((String) -> Void)?
+    private(set) var selectedMode: String = "autonomous"
+    private let autoButton = ModeSegmentButton(id: "autonomous", title: "全自动", symbol: "bolt.fill")
+    private let copilotButton = ModeSegmentButton(id: "copilot", title: "销售助手", symbol: "sparkles")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setup()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let autoWidth = Self.segmentWidth(title: "全自动")
+        let copilotWidth = Self.segmentWidth(title: "销售助手")
+        return NSSize(width: 2 + autoWidth + copilotWidth + 2, height: 32)
+    }
+
+    private static func segmentWidth(title: String) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+        let textWidth = (title as NSString).size(withAttributes: [.font: font]).width
+        return ceil(textWidth) + 12 + 5 + 26
+    }
+
+    private func setup() {
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.white.cgColor
+        layer?.cornerRadius = 10
+        layer?.borderWidth = 1
+        layer?.borderColor = Theme.Colors.cardBorder.cgColor
+        translatesAutoresizingMaskIntoConstraints = false
+
+        let autoWidth = Self.segmentWidth(title: "全自动")
+        let copilotWidth = Self.segmentWidth(title: "销售助手")
+        for button in [autoButton, copilotButton] {
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.target = self
+            button.action = #selector(segmentClicked(_:))
+            addSubview(button)
+        }
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 32),
+            autoButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            autoButton.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            autoButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+            autoButton.widthAnchor.constraint(equalToConstant: autoWidth),
+            copilotButton.leadingAnchor.constraint(equalTo: autoButton.trailingAnchor),
+            copilotButton.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            copilotButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+            copilotButton.widthAnchor.constraint(equalToConstant: copilotWidth),
+            copilotButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+        ])
+        setSelected(mode: "autonomous")
+    }
+
+    @objc private func segmentClicked(_ sender: ModeSegmentButton) {
+        let mode = sender.modeID
+        guard mode != selectedMode else { return }
+        setSelected(mode: mode)
+        onSelect?(mode)
+    }
+
+    func setSelected(mode: String) {
+        selectedMode = (mode == "copilot") ? "copilot" : "autonomous"
+        autoButton.isSelectedMode = selectedMode == "autonomous"
+        copilotButton.isSelectedMode = selectedMode == "copilot"
+    }
+}
+
+/// 页面内次要按钮：白底、1px 描边、12pt 文字。
 /// 顶部操作按钮用描边灰 + 深色字；诊断行操作按钮用品牌绿描边 + 绿字（对齐效果图）。
 fileprivate final class OverviewOutlineButton: NSButton {
     private let borderColor: NSColor
@@ -464,10 +680,9 @@ fileprivate final class OverviewOutlineButton: NSButton {
 
     init(
         title: String,
-        symbolName: String? = nil,
         borderColor: NSColor = Theme.Colors.cardBorder,
         labelColor: NSColor = Theme.Colors.textPrimary,
-        minimumHeight: CGFloat = 36,
+        minimumHeight: CGFloat = 32,
         horizontalPadding: CGFloat = 24,
         target: AnyObject? = nil,
         action: Selector? = nil
@@ -480,13 +695,6 @@ fileprivate final class OverviewOutlineButton: NSButton {
         self.target = target
         self.action = action
         self.title = title
-        if let symbolName,
-           let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
-            self.image = symbol
-            self.imagePosition = .imageLeading
-            self.imageScaling = .scaleProportionallyDown
-            self.contentTintColor = labelColor
-        }
         setupAppearance()
     }
 
@@ -516,13 +724,13 @@ fileprivate final class OverviewOutlineButton: NSButton {
         paragraph.alignment = .center
         attributedTitle = NSAttributedString(string: title, attributes: [
             .foregroundColor: labelColor,
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
             .paragraphStyle: paragraph
         ])
     }
 
     override var intrinsicContentSize: NSSize {
         let base = super.intrinsicContentSize
-        return NSSize(width: base.width + horizontalPadding, height: max(base.height + 12, minimumHeight))
+        return NSSize(width: base.width + horizontalPadding, height: max(base.height + 8, minimumHeight))
     }
 }

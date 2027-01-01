@@ -2,7 +2,7 @@
 # Deploy to the dedicated WeChat Mac.
 # Usage: scripts/deploy_host.sh <ssh-host> [--app] [--worker] [--mcp] [--yes]
 #   No part flags = all parts. Without --yes nothing runs: every step is only printed (dry-run).
-#   --app     build 微信客服助手.app on the target, sign with WeChat CS Local Signing, install LaunchAgent, retire old app
+#   --app     build Wbot.app on the target, sign with WeChat CS Local Signing, install LaunchAgent, retire old app
 #   --worker  build wechat_bot_worker and wechat_click on the target and sign with WeChat CS Local Signing
 #   --mcp     cross-build wechat-mcp here (x86_64, macOS 12), copy it, and sign with WeChat CS Local Signing
 # Every replaced file is backed up as <name>.before-<timestamp>. Processes are never killed:
@@ -68,7 +68,7 @@ remote "record version $APP_VERSION" "
 if [ $APP -eq 1 ] || [ $WORKER -eq 1 ]; then
   # A fresh source tree on the target; the calibrated layout maps in ~/.wechat-rpa/layout are never touched.
   SRC_TAR=$(mktemp -t wechat-src)
-  local_step "pack native sources" tar czf "$SRC_TAR" native/bootstrap native/common native/eyes native/action native/bot native/click native/interaction native/wechat_bubbles.swift
+  local_step "pack native sources" tar czf "$SRC_TAR" native/bootstrap native/overlay native/common native/eyes native/action native/bot native/click native/interaction native/copilot native/wechat_bubbles.swift native/wechat_ocr.swift native/macos skills
   echo "--- upload sources"
   if [ $YES -eq 1 ]; then
     ssh -o BatchMode=yes -o LogLevel=ERROR "$HOST" 'rm -rf "$HOME/.wechat-rpa/src.new" && mkdir -p "$HOME/.wechat-rpa/src.new" && tar xzf - -C "$HOME/.wechat-rpa/src.new"' < "$SRC_TAR"
@@ -86,7 +86,13 @@ if [ $WORKER -eq 1 ]; then
     swiftc -O -target x86_64-apple-macos12 -parse-as-library -D BOT_WORKER native/wechat_bubbles.swift native/common/*.swift native/eyes/*.swift native/action/*.swift native/bot/*.swift -o /tmp/wechat_bot_worker.$TS
     swiftc -O -target x86_64-apple-macos12 native/click/*.swift native/common/*.swift native/action/*.swift -o /tmp/wechat_click.$TS
     swiftc -O -target x86_64-apple-macos12 native/interaction/*.swift native/common/Geometry.swift native/action/*.swift -o /tmp/desktop_helper.$TS
-    for name in wechat_bot_worker wechat_click desktop_helper; do
+    swiftc -O -target x86_64-apple-macos12 native/overlay/main.swift -o /tmp/wechat_overlay.$TS
+    /tmp/wechat_overlay.$TS --self-test
+    swiftc -O -target x86_64-apple-macos12 native/wechat_ocr.swift -o /tmp/wechat_ocr.$TS
+    swiftc -O -target x86_64-apple-macos12 -parse-as-library native/macos/*.swift -o /tmp/wechat_runtime.$TS
+    /tmp/wechat_runtime.$TS --self-test
+    swiftc -O -target x86_64-apple-macos12 native/copilot/main.swift -o /tmp/wechat_copilot.$TS
+    for name in wechat_bot_worker wechat_click desktop_helper wechat_overlay wechat_ocr wechat_runtime wechat_copilot; do
       dst="$HOME/.wechat-rpa/bin/$name"
       mkdir -p "$HOME/.wechat-rpa/bin"
       [ -f "$dst" ] && cp -p "$dst" "$dst.before-$TS"
@@ -95,6 +101,10 @@ if [ $WORKER -eq 1 ]; then
     sign_file "$HOME/.wechat-rpa/bin/wechat_bot_worker"
     sign_file "$HOME/.wechat-rpa/bin/wechat_click"
     sign_file "$HOME/.wechat-rpa/bin/desktop_helper"
+    sign_file "$HOME/.wechat-rpa/bin/wechat_overlay"
+    sign_file "$HOME/.wechat-rpa/bin/wechat_ocr"
+    sign_file "$HOME/.wechat-rpa/bin/wechat_runtime"
+    sign_file "$HOME/.wechat-rpa/bin/wechat_copilot"
     echo "worker and click installed and signed with $CERT_NAME; a running worker keeps its old binary until its connection ends"'
 fi
 
@@ -142,19 +152,20 @@ if [ $MCP -eq 1 ]; then
 fi
 
 if [ $APP -eq 1 ]; then
-  remote "build, sign and install 微信客服助手.app" '
+  remote "build, sign and install Wbot.app" '
     cd "$HOME/.wechat-rpa/src"
     swiftc -O -target x86_64-apple-macos12 native/bootstrap/*.swift native/eyes/Screens.swift -o /tmp/wechat-cs-host.$TS
-    APP="$HOME/Applications/微信客服助手.app"
-    mkdir -p "$HOME/.wechat-rpa/backups"; [ -d "$APP" ] && cp -R "$APP" "$HOME/.wechat-rpa/backups/微信客服助手.app.before-$TS.bak"
+    APP="$HOME/Applications/Wbot.app"
+    mkdir -p "$HOME/.wechat-rpa/backups"; [ -d "$APP" ] && cp -R "$APP" "$HOME/.wechat-rpa/backups/Wbot.app.before-$TS.bak"
     mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
     install -m 0755 "/tmp/wechat-cs-host.$TS" "$APP/Contents/MacOS/wechat-cs-host"; rm -f "/tmp/wechat-cs-host.$TS"
     cp native/bootstrap/Info.plist "$APP/Contents/Info.plist"
     plutil -replace CFBundleVersion -string "$APP_VERSION" "$APP/Contents/Info.plist" 2>/dev/null || sed -i "" "s|<key>CFBundleVersion</key><string>.*</string>|<key>CFBundleVersion</key><string>$APP_VERSION</string>|" "$APP/Contents/Info.plist"
     cp native/bootstrap/brain-default-role.json "$APP/Contents/Resources/brain-default-role.json"
+    cp -R native/bootstrap/ProviderLogos native/bootstrap/AgentDefaults "$APP/Contents/Resources/"
     cp native/bootstrap/gateway.test.json "$APP/Contents/Resources/gateway.test.json"
     cp native/bootstrap/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-    sign_file "$HOME/Applications/微信客服助手.app"'
+    sign_file "$HOME/Applications/Wbot.app"'
   remote "retire WeChat RPA Test.app (quit it, keep a copy in ~/Applications/.old)" '
     OLD="$HOME/Applications/WeChat RPA Test.app"
     if [ -d "$OLD" ]; then
@@ -170,9 +181,9 @@ if [ $APP -eq 1 ]; then
     sed "s|__HOME__|$HOME|g" "$HOME/.wechat-rpa/src/native/bootstrap/local.wechat-mcp.host.plist" > "$PLIST"; chmod 0600 "$PLIST"
     plutil -lint "$PLIST"
     # 先让宿主正常退出（applicationWillTerminate 会停掉核心与桌面服务），再卸载，避免留下孤儿核心
-    if pgrep -f "微信客服助手.app/Contents/MacOS/wechat-cs-host" >/dev/null; then
+    if pgrep -f "Wbot.app/Contents/MacOS/wechat-cs-host" >/dev/null; then
       osascript -e "tell application id \"local.wechat-mcp.host\" to quit" || true
-      for i in $(seq 1 120); do pgrep -f "微信客服助手.app/Contents/MacOS/wechat-cs-host" >/dev/null || break; sleep 1; done
+      for i in $(seq 1 120); do pgrep -f "Wbot.app/Contents/MacOS/wechat-cs-host" >/dev/null || break; sleep 1; done
     fi
     launchctl bootout "gui/$UID/local.wechat-mcp.host" 2>/dev/null || true
     if pgrep -f "wechat-rpa/bin/wechat-mcp serve-core" >/dev/null; then
@@ -187,10 +198,10 @@ if [ $APP -eq 1 ]; then
   # NSApplication.shared 处 SIGABRT 134），必须当场看到日志和崩溃报告，而不是事后猜。
   remote "verify the host stays up after bootstrap" '
     for i in $(seq 1 30); do
-      pgrep -f "微信客服助手.app/Contents/MacOS/wechat-cs-host" >/dev/null && break
+      pgrep -f "Wbot.app/Contents/MacOS/wechat-cs-host" >/dev/null && break
       sleep 2
     done
-    if ! pgrep -f "微信客服助手.app/Contents/MacOS/wechat-cs-host" >/dev/null; then
+    if ! pgrep -f "Wbot.app/Contents/MacOS/wechat-cs-host" >/dev/null; then
       echo "ERROR: host is not running after bootstrap" >&2
       echo "--- host.log (tail)" >&2; tail -20 "$HOME/.wechat-rpa/logs/host.log" >&2 2>/dev/null || true
       echo "--- host.stderr.log (tail)" >&2; tail -40 "$HOME/.wechat-rpa/logs/host.stderr.log" >&2 2>/dev/null || true
@@ -200,14 +211,14 @@ if [ $APP -eq 1 ]; then
       exit 1
     fi
     sleep 5
-    if ! pgrep -f "微信客服助手.app/Contents/MacOS/wechat-cs-host" >/dev/null; then
+    if ! pgrep -f "Wbot.app/Contents/MacOS/wechat-cs-host" >/dev/null; then
       echo "ERROR: host exited within 5s of appearing (likely a startup crash)" >&2
       tail -40 "$HOME/.wechat-rpa/logs/host.stderr.log" >&2 2>/dev/null || true
       exit 1
     fi
-    echo "host running: pid $(pgrep -f "微信客服助手.app/Contents/MacOS/wechat-cs-host" | tr "\n" " ")"
+    echo "host running: pid $(pgrep -f "Wbot.app/Contents/MacOS/wechat-cs-host" | tr "\n" " ")"
     sleep 5
-    pgrep -f "微信客服助手.app/Contents/MacOS/wechat-cs-host" >/dev/null || { echo "ERROR: host died after 10s" >&2; exit 1; }
+    pgrep -f "Wbot.app/Contents/MacOS/wechat-cs-host" >/dev/null || { echo "ERROR: host died after 10s" >&2; exit 1; }
     ls -l "$HOME/.wechat-rpa/core.sock" 2>/dev/null || echo "(core.sock not created yet; check 核心服务 in the app)"'
 fi
 

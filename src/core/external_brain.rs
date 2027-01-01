@@ -78,6 +78,7 @@ pub struct BrainState {
     pub timeout_action: TimeoutAction,
     pub queue_minutes: u64,
     pub model_config: ModelConfig,
+    pub(crate) model_providers: crate::core::config::Providers,
     pub pending: HashMap<String, PendingTurn>,
     pub order: VecDeque<String>,
     pub last_poll_at: Option<f64>,
@@ -114,6 +115,7 @@ impl ExternalBrain {
             timeout_action: config.external.timeout_action,
             queue_minutes: config.external.queue_minutes,
             model_config: model_config.clone(),
+            model_providers: Default::default(),
             pending: HashMap::new(),
             order: VecDeque::new(),
             last_poll_at: None,
@@ -400,7 +402,9 @@ impl ExternalBrain {
                 state.mode,
                 state.timeout_seconds,
                 state.timeout_action,
-                state.model_config.clone(),
+                crate::core::config::snapshot_model(&state.model_providers, turn.snapshot.as_ref())?
+                    .map(|profile| profile.model_config)
+                    .unwrap_or_else(|| state.model_config.clone()),
             )
         };
 
