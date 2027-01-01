@@ -2,6 +2,7 @@ struct QuoteCapture {
     scene: Frame,
     attempts: Vec<Value>,
     reject: bool,
+    reject_y: Option<i64>,
 }
 
 impl Capture for QuoteCapture {
@@ -10,7 +11,11 @@ impl Capture for QuoteCapture {
     }
     async fn prepare_quote(&mut self, request: Value) -> Result<()> {
         self.attempts.push(request);
-        if self.reject {
+        let target_y = self
+            .attempts
+            .last()
+            .and_then(|request| request["target"]["y"].as_i64());
+        if self.reject || (self.reject_y.is_some() && self.reject_y == target_y) {
             bail!("target moved")
         }
         Ok(())
@@ -49,6 +54,7 @@ async fn native_quote_distinct_targets_and_background_preparation() {
         scene,
         attempts: vec![],
         reject: false,
+        reject_y: None,
     };
     svc.cycle(&client, &mut cap).await.unwrap();
     for (index, text) in ["甲61", "甲61", "甲62"].iter().enumerate() {
@@ -244,6 +250,94 @@ async fn broken_pipe_before_dispatch_preserves_draft_and_revalidates() {
             .filter(|(n, _)| n == "send_message")
             .count(),
         1
+    );
+    assert!(history.open_pending(&cid, 20).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn stale_native_quote_is_handed_off_instead_of_blocking_newer_messages() {
+    let td = TestDir::new();
+    let (history, cid) = pending_history(&td);
+    let mut svc = BotService::new(
+        fixture_config(td.path()),
+        None,
+        Some(history.clone()),
+        Some(cid.clone()),
+        None,
+        None,
+    )
+    .unwrap();
+    svc.sleep = Arc::new(|_| Box::pin(async {}));
+    svc.model_pool = Some(ModelPool::new(2));
+    svc.brain = Some(Arc::new(|_| {
+        Box::pin(async {
+            Ok(BrainReply {
+                reply: "收到".to_string(),
+                metadata: HashMap::new(),
+            })
+        })
+    }));
+    let client = MockToolClient::new_default();
+    let mut scene = test_frame(vec![], "示例联系人甲");
+    scene.snapshot_id = Some("snapshot".into());
+    scene.window_id = Some(18);
+    let mut cap = QuoteCapture {
+        scene,
+        attempts: vec![],
+        reject: false,
+        reject_y: Some(50),
+    };
+    svc.cycle(&client, &mut cap).await.unwrap();
+    for (index, text) in ["甲61", "甲62"].iter().enumerate() {
+        let mut b = test_bubble(text, "inbound_visual");
+        b.kind = Some("text".into());
+        b.y = Some(50 + index as i64 * 50);
+        cap.scene.bubbles.push(b);
+    }
+    svc.config.turn_quiet_seconds = 5;
+    svc.cycle(&client, &mut cap).await.unwrap();
+    assert_eq!(history.open_pending(&cid, 20).unwrap().len(), 2);
+    svc.cycle(&client, &mut cap).await.unwrap();
+    svc.config.turn_quiet_seconds = 0;
+    for attempt in 1..=3 {
+        if let Some(turn) = svc.turn.as_mut() {
+            turn.retry_at = 0.0;
+        }
+        if attempt == 1 {
+            svc.start_ready_text().await.unwrap();
+            wait_generation(&svc).await;
+        }
+        svc.cycle(&client, &mut cap).await.unwrap();
+        assert_eq!(cap.attempts.len(), attempt);
+    }
+    assert!(
+        !svc.root.join("handoff.json").exists(),
+        "one stale quote must not take the whole conversation out of automatic mode"
+    );
+    let open = history.open_pending(&cid, 20).unwrap();
+    assert_eq!(open.len(), 1, "only the newer message stays queued");
+    assert_eq!(open[0]["bubble_text"], "甲62");
+    assert!(svc.turn.is_some(), "newer queued message is rebuilt immediately");
+    // The newer message is answered normally in the same automatic mode.
+    if let Some(turn) = svc.turn.as_mut() {
+        turn.retry_at = 0.0;
+    }
+    svc.start_ready_text().await.unwrap();
+    wait_generation(&svc).await;
+    svc.cycle(&client, &mut cap).await.unwrap();
+    let sends: Vec<_> = client
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(name, _)| name == "send_message")
+        .cloned()
+        .collect();
+    assert_eq!(sends.len(), 1);
+    assert!(
+        sends[0].1["message"]
+            .as_str()
+            .is_some_and(|text| text.contains("收到"))
     );
     assert!(history.open_pending(&cid, 20).unwrap().is_empty());
 }

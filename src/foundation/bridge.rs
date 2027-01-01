@@ -1297,6 +1297,59 @@ fn panel_account_key(state_dir: &Path) -> String {
     crate::core::brain_profiles::sha256(login.as_bytes())
 }
 
+fn account_nickname_file(state_dir: &Path) -> PathBuf {
+    state_dir.join("wechat-nickname.json")
+}
+
+fn read_cached_nickname(state_dir: &Path, account_id: &str) -> Option<String> {
+    let account_id = account_id.trim();
+    if account_id.is_empty() {
+        return None;
+    }
+    let raw = fs::read_to_string(account_nickname_file(state_dir)).ok()?;
+    let value: Value = serde_json::from_str(&raw).ok()?;
+    let nickname = value["nickname"].as_str()?.trim();
+    (value["account_id"].as_str() == Some(account_id)
+        && !nickname.is_empty()
+        && nickname.chars().count() <= 64)
+        .then(|| nickname.to_string())
+}
+
+fn write_cached_nickname(state_dir: &Path, account_id: &str, nickname: &str) -> Result<()> {
+    crate::core::state::write_private(
+        &account_nickname_file(state_dir),
+        &json!({
+            "account_id": account_id,
+            "nickname": nickname,
+            "updated_at": now_secs()
+        }),
+    )
+}
+
+/// 面板标题下的当前微信名称：优先用本账号缓存过的真实昵称；没有缓存时读取一次
+/// 微信自己的资料卡并缓存，读取失败才回退占位文案。
+async fn resolve_account_label(state_dir: &Path, account_id: &str) -> String {
+    let account_id = account_id.trim();
+    if let Some(nickname) = read_cached_nickname(state_dir, account_id) {
+        return nickname;
+    }
+    if account_id.is_empty() {
+        return "当前微信".to_owned();
+    }
+    match crate::wechat::detect_logged_in_nickname().await {
+        Ok(nickname) => {
+            if let Err(error) = write_cached_nickname(state_dir, account_id, &nickname) {
+                tracing::warn!(error = %error, "copilot_nickname_cache_failed");
+            }
+            nickname
+        }
+        Err(error) => {
+            tracing::warn!(error = %error, "copilot_account_nickname_unavailable");
+            "当前微信".to_owned()
+        }
+    }
+}
+
 /// 启动销售助手面板桥接；随 serve-core 的停止标记退出，并清理面板子进程。
 pub async fn run_copilot_bridge(
     config: BotConfig,
@@ -1351,7 +1404,8 @@ pub async fn run_copilot_bridge(
 
     let synced_roots = sync_agent_knowledge(&config, &runtime.store).await;
     tracing::info!(roots = ?synced_roots, "copilot_knowledge_ready");
-    let account_label = "当前微信".to_owned();
+    let login = crate::core::wechat_account::effective_account_id(&state_dir, &config.account_id);
+    let account_label = resolve_account_label(&state_dir, &login).await;
     let mut session = BridgeSession {
         runtime,
         config,
@@ -1469,6 +1523,21 @@ mod tests {
         assert_eq!(first.len(), 64);
         crate::core::wechat_account::record_current_account(&dir, "second-login", 2.0).unwrap();
         assert_ne!(first, panel_account_key(&dir));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cached_nickname_is_scoped_to_the_login() {
+        let dir = std::env::temp_dir().join(format!("panel-nick-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        assert!(read_cached_nickname(&dir, "first-login").is_none());
+        write_cached_nickname(&dir, "first-login", "爱咖啡").unwrap();
+        assert_eq!(
+            read_cached_nickname(&dir, "first-login").as_deref(),
+            Some("爱咖啡")
+        );
+        assert!(read_cached_nickname(&dir, "second-login").is_none());
+        assert!(read_cached_nickname(&dir, "").is_none());
         fs::remove_dir_all(dir).unwrap();
     }
 

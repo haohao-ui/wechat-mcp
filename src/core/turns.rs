@@ -3355,6 +3355,46 @@ impl BotService {
             .await;
             if let Err(err) = prep {
                 tracing::warn!(reason=%err,"native_quote_not_ready");
+                let failures = record["send_failures"].as_u64().unwrap_or_default();
+                if failures >= 2 {
+                    // The quoted source is no longer inside the verified viewport.
+                    // Keeping this turn would pin the oldest message forever and block
+                    // every newer customer message. Close only this message as handoff
+                    // (a human can still answer it) without taking the whole
+                    // conversation out of automatic mode, then let the queue recover.
+                    tracing::warn!(reason=%err,"native_quote_unavailable_handed_off");
+                    if let (Some(history), Some(_snap)) = (&self.history, &fixed_snapshot) {
+                        let exec = json!({"phase":"not_sent","action":"handoff","delivery":"unknown","updated_at":(self.clock)()});
+                        let _ = history.update_brain_turn_execution(&self.account, key, &exec);
+                    }
+                    if let Some(map) = record.as_object_mut() {
+                        map.insert("status".to_string(), json!("handoff"));
+                        map.insert(
+                            "error".to_string(),
+                            json!("quoted message no longer visible"),
+                        );
+                    }
+                    self.write_journal(journal_path, record)?;
+                    self.resolve_pending_bubbles(
+                        &pending.bubbles,
+                        "handoff",
+                        Some("quoted message no longer visible"),
+                    )?;
+                    self.drop_turn("quoted source unavailable")?;
+                    self.clear_pending_retry();
+                    // Rebuild the remaining queue right away so newer messages keep
+                    // being answered in this same cycle.
+                    self.recover_pending()?;
+                    let mut d = Map::new();
+                    d.insert("recipient".to_string(), json!(self.recipient));
+                    d.insert("turn_id".to_string(), json!(key));
+                    d.insert(
+                        "reason".to_string(),
+                        json!("quoted message no longer visible"),
+                    );
+                    self.health("watching", d)?;
+                    return Ok(None);
+                }
                 self.defer_unsent(
                     pending,
                     journal_path,

@@ -1681,6 +1681,107 @@ pub async fn inspect_active_chat() -> Result<ActiveChatProbe> {
     })
 }
 
+/// 从自己的微信资料卡 OCR 文本里取昵称：资料卡上“微信号：...”上一行就是昵称。
+fn parse_profile_nickname(items: &[OcrItem]) -> Result<String> {
+    let id_line = items
+        .iter()
+        .filter(|item| item.text.contains("微信号"))
+        .min_by(|a, b| a.y.total_cmp(&b.y))
+        .context("资料卡上未识别到微信号")?;
+    let mut candidates: Vec<&OcrItem> = items
+        .iter()
+        .filter(|item| {
+            item.y < id_line.y - 0.001
+                && id_line.y - item.y <= 0.07
+                && (item.x - id_line.x).abs() <= 0.15
+                && !item.text.contains("微信号")
+                && !item.text.contains("地区")
+        })
+        .collect();
+    candidates.sort_by(|a, b| b.y.total_cmp(&a.y));
+    let raw = candidates
+        .first()
+        .map(|item| item.text.trim())
+        .context("资料卡上未识别到昵称")?;
+    let nickname = raw
+        .trim_matches(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '『' | '』'
+                        | '「'
+                        | '」'
+                        | '【'
+                        | '】'
+                        | '“'
+                        | '”'
+                        | '‘'
+                        | '’'
+                        | '"'
+                        | '|'
+                )
+        })
+        .trim();
+    if nickname.is_empty() || nickname.chars().count() > 64 {
+        bail!("资料卡上的微信昵称无效");
+    }
+    Ok(nickname.to_string())
+}
+
+/// 读取当前登录微信的昵称：点开左上角自己的头像读取资料卡，再点聊天区关闭资料卡。
+/// 调用方应缓存结果，只在首次登录或缓存缺失时调用，避免反复打扰微信界面。
+pub async fn detect_logged_in_nickname() -> Result<String> {
+    if !is_wechat_running().await? {
+        bail!("微信客户端未运行，请先启动并登录微信");
+    }
+    focus_wechat().await?;
+    let window = query_wechat_window().await?;
+    ensure_window_observable(&window)?;
+    // 主窗口左上角自己的头像（窗口相对坐标，微信 4.1.15/4.2.1 实测）。
+    let avatar_x = window.rect.x + 30.0;
+    let avatar_y = window.rect.y + 65.0;
+    mouse_click(avatar_x, avatar_y).await?;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let tmp_file =
+        std::env::temp_dir().join(format!("wechat_profile_{}.png", uuid::Uuid::new_v4()));
+    let read = async {
+        let status = crate::desktop::overlay::capture(
+            Command::new("screencapture")
+                .kill_on_drop(true)
+                .args(["-l", &window.window_id.to_string(), "-x", "-o", "-t", "png"])
+                .arg(&tmp_file)
+                .status(),
+        )
+        .await
+        .context("截图微信资料卡失败")?;
+        if !status.success() {
+            bail!("截图微信资料卡失败，请在系统设置中授予屏幕录制权限");
+        }
+        let output = Command::new(get_ocr_binary_path())
+            .kill_on_drop(true)
+            .arg(&tmp_file)
+            .output()
+            .await
+            .context("执行资料卡 OCR 失败")?;
+        if !output.status.success() {
+            bail!(
+                "资料卡 OCR 失败: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        let items: Vec<OcrItem> =
+            serde_json::from_slice(&output.stdout).context("资料卡 OCR 返回不是有效 JSON")?;
+        parse_profile_nickname(&items)
+    }
+    .await;
+    // 点击右侧聊天区域关闭资料卡，不切换当前会话、不触碰输入框。
+    let dismiss_x = window.rect.x + window.rect.width * 0.78;
+    let dismiss_y = window.rect.y + window.rect.height * 0.30;
+    let _ = mouse_click(dismiss_x, dismiss_y).await;
+    let _ = std::fs::remove_file(&tmp_file);
+    read
+}
+
 async fn verify_frame_title(frame: &ChatFrame, target: &str) -> Result<()> {
     match frame {
         ChatFrame::Native(snapshot) => verify_title_items(
@@ -2583,5 +2684,35 @@ mod fill_retry_tests {
         assert!(!super::is_transient_fill_interruption(
             "wechat_click: frontmost_not_wechat"
         ));
+    }
+}
+
+#[cfg(test)]
+mod profile_nickname_tests {
+    use super::*;
+
+    fn item(text: &str, x: f64, y: f64) -> OcrItem {
+        OcrItem {
+            text: text.into(),
+            x,
+            y,
+        }
+    }
+
+    #[test]
+    fn reads_nickname_line_above_wechat_id() {
+        let items = vec![
+            item("午夜咖啡", 0.34, 0.15),
+            item("爱咖啡』", 0.118, 0.193),
+            item("微信号：get8068", 0.118, 0.22),
+            item("地区：爱尔兰科克", 0.118, 0.237),
+        ];
+        assert_eq!(parse_profile_nickname(&items).unwrap(), "爱咖啡");
+    }
+
+    #[test]
+    fn rejects_profile_without_id_or_name() {
+        assert!(parse_profile_nickname(&[item("微信号：a", 0.1, 0.2)]).is_err());
+        assert!(parse_profile_nickname(&[item("爱咖啡", 0.1, 0.2)]).is_err());
     }
 }

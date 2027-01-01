@@ -46,11 +46,15 @@ CERT_NAME="WeChat CS Local Signing"
 # Remote helper: unlocks the dedicated signing keychain (created by scripts/setup_signing.sh) and signs by the
 # certificate's SHA-1, so every build carries the same designated requirement and TCC grants survive upgrades.
 SIGN_FN='SIGN_KC="$HOME/.wechat-rpa/signing/wechat-cs-signing.keychain-db"; SIGN_PASS="$HOME/.wechat-rpa/signing/keychain.pass"; sign_file() { security unlock-keychain -p "$(cat "$SIGN_PASS")" "$SIGN_KC"; local id; id=$(security find-identity -p codesigning "$SIGN_KC" | grep "\"$CERT_NAME\"" | grep -oE "[0-9A-F]{40}" | head -1); [ -n "$id" ] || { echo "ERROR: signing identity $CERT_NAME missing; run scripts/setup_signing.sh" >&2; exit 1; }; codesign --force --sign "$id" --keychain "$SIGN_KC" "$@"; };'
+# Manual deploys replace files that a signed update installed. Archive the old
+# update baseline so the core startup guard does not compare the new files
+# against the previous release layout; the next in-app update re-baselines.
+RESET_BASELINE_FN='reset_update_baseline() { local state archive f; state="$HOME/Library/Application Support/WeChatRPABot/state"; [ -d "$state" ] || state="$HOME/.wechat-rpa/state"; if [ -d "$state" ]; then archive="$state/manual-deploy-$TS"; for f in current_release.json current_deploy_layout.json install-journal.json update-journal.json update-progress.json highest_accepted_sequence core.maintenance core.maintenance.json; do if [ -e "$state/$f" ]; then mkdir -p "$archive"; mv "$state/$f" "$archive/$f"; fi; done; fi; };'
 
 # remote <description> <script>: the script runs in the remote login shell (remote $HOME, remote $UID).
 remote() {
   echo "--- $1"
-  if [ $YES -eq 1 ]; then ssh -o BatchMode=yes -o LogLevel=ERROR "$HOST" "bash -s" <<<"set -euo pipefail; TS=$TS; APP_VERSION='$APP_VERSION'; CERT_NAME='$CERT_NAME'; $SIGN_FN $2"
+  if [ $YES -eq 1 ]; then ssh -o BatchMode=yes -o LogLevel=ERROR "$HOST" "bash -s" <<<"set -euo pipefail; TS=$TS; APP_VERSION='$APP_VERSION'; CERT_NAME='$CERT_NAME'; $SIGN_FN $RESET_BASELINE_FN $2"
   else printf '[dry-run] ssh %s <<EOF\n%s\nEOF\n' "$HOST" "$2"; fi
 }
 # local_step <description> <command...>
@@ -114,7 +118,27 @@ if [ $WORKER -eq 1 ]; then
     sign_file "$HOME/.wechat-rpa/bin/wechat_ocr"
     sign_file "$HOME/.wechat-rpa/bin/wechat_runtime"
     sign_file "$HOME/.wechat-rpa/bin/wechat_copilot"
+    reset_update_baseline
     echo "worker and click installed and signed with $CERT_NAME; a running worker keeps its old binary until its connection ends"'
+fi
+
+if [ $WORKER -eq 1 ] && [ $APP -eq 0 ]; then
+  # The copilot panel and worker stay on their old binaries until the host (and
+  # its core child) restarts; restart through launchd so the new signed bodies load.
+  remote "restart the host to load the new worker and copilot" '
+    if launchctl print "gui/$UID/local.wechat-mcp.host" >/dev/null 2>&1; then
+      launchctl kickstart -k "gui/$UID/local.wechat-mcp.host"
+      for i in $(seq 1 40); do
+        pid=$(pgrep -f "Wbot.app/Contents/MacOS/wechat-cs-host" | head -1 || true)
+        if [ -n "$pid" ] && sleep 2 && pgrep -f "Wbot.app/Contents/MacOS/wechat-cs-host" >/dev/null; then
+          echo "host restarted: pid $pid"; exit 0
+        fi
+        sleep 1
+      done
+      echo "host did not come back after restart; check ~/.wechat-rpa/logs/host.log" >&2; exit 1
+    else
+      echo "host LaunchAgent not loaded; skipping restart"
+    fi'
 fi
 
 if [ $MCP -eq 1 ]; then
@@ -156,6 +180,7 @@ if [ $MCP -eq 1 ]; then
   else echo "[dry-run] ssh $HOST 'cat > ~/.wechat-rpa/bin/wechat-updater' < $UPDATER_BIN"; fi
   remote "sign wechat-updater" '
     sign_file "$HOME/.wechat-rpa/bin/wechat-updater"'
+  remote "reset stale update baseline before core restart" 'reset_update_baseline'
   # 正在运行的 serve-core 仍是旧二进制：优雅停止，由宿主 CoreSupervisor 用新二进制拉起。
   remote "restart serve-core on the new binary" '
     old=$(pgrep -f "wechat-rpa/bin/wechat-mcp serve-core" || true)
@@ -210,16 +235,7 @@ if [ $APP -eq 1 ]; then
       [ -n "$orphan" ] && kill -TERM $orphan
       for i in $(seq 1 60); do pgrep -f "wechat-rpa/bin/wechat-mcp serve-core" >/dev/null || break; sleep 1; done
     fi
-    # 手动部署会覆盖签名发布包安装的内容，归档旧的更新记录，避免启动守卫拿旧布局
-    # 校验新部署的 app/bin；下一次应用内更新会从当前部署重新建立基线。
-    STATE="$HOME/Library/Application Support/WeChatRPABot/state"
-    [ -d "$STATE" ] || STATE="$HOME/.wechat-rpa/state"
-    if [ -d "$STATE" ]; then
-      ARCHIVE="$STATE/manual-deploy-$TS"
-      for f in current_release.json current_deploy_layout.json install-journal.json update-journal.json update-progress.json highest_accepted_sequence core.maintenance core.maintenance.json; do
-        if [ -e "$STATE/$f" ]; then mkdir -p "$ARCHIVE"; mv "$STATE/$f" "$ARCHIVE/$f"; fi
-      done
-    fi
+    reset_update_baseline
     launchctl bootstrap "gui/$UID" "$PLIST"
     echo "now grant Screen Recording and Accessibility to 微信客服助手 in System Settings, then press 刷新检查"'
   # 启动后自检：宿主如果立刻死掉（例如在没有 GUI 会话的上下文里启动，AppKit 会在

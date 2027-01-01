@@ -463,6 +463,7 @@ final class CopilotPanel: NSPanel {
 final class CopilotPanelController: NSObject {
     let panel: CopilotPanel
     private var panelSize = NSSize(width: 400, height: 640)
+    private let minPanelHeight: CGFloat = 640
 
     private let recipientLabel = NSTextField(labelWithString: "等待连接微信会话...")
     private let accountLabel = NSTextField(labelWithString: "当前微信")
@@ -642,7 +643,10 @@ final class CopilotPanelController: NSObject {
         // 中部：可滚动卡片区
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.hasVerticalScroller = true
-        scrollView.autohidesScrollers = true
+        // Keep the indicator visible whenever more cards exist below the fold;
+        // overlay scrollers that hide by default made a clipped second reply
+        // look like it had disappeared entirely.
+        scrollView.autohidesScrollers = false
         scrollView.scrollerStyle = .overlay
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
@@ -816,6 +820,36 @@ final class CopilotPanelController: NSObject {
         panelSize.width = width
         panel.setContentSize(NSSize(width: width, height: panelSize.height))
         panel.contentView?.layoutSubtreeIfNeeded()
+        updatePanelHeightIfNeeded()
+    }
+
+    // Grow the panel so reply cards fit in the initial viewport when the screen
+    // allows it; the card area still scrolls once the content exceeds the
+    // visible screen height.
+    private func updatePanelHeightIfNeeded() {
+        guard let root = panel.contentView else { return }
+        panel.layoutIfNeeded()
+        root.layoutSubtreeIfNeeded()
+        let contentHeight = ceil(contentStack.fittingSize.height) + 24
+        let chrome = max(0, panel.frame.height - scrollView.bounds.height)
+        let required = ceil(chrome + contentHeight)
+        let visibleHeight = (panel.screen ?? NSScreen.main)?.visibleFrame.height ?? 900
+        let maxHeight = max(minPanelHeight, visibleHeight - 16)
+        let target = min(maxHeight, max(minPanelHeight, required))
+        guard abs(panelSize.height - target) > 0.5 else { return }
+        let oldFrame = panel.frame
+        panelSize.height = target
+        panel.setContentSize(NSSize(width: panelSize.width, height: target))
+        if panel.isVisible {
+            // Keep the top edge attached to the WeChat window while the bottom grows.
+            var origin = oldFrame.origin
+            origin.y = oldFrame.maxY - panel.frame.height
+            if let visible = (panel.screen ?? NSScreen.main)?.visibleFrame {
+                origin.y = max(visible.minY + 8, min(origin.y, visible.maxY - panel.frame.height - 8))
+            }
+            panel.setFrameOrigin(origin)
+        }
+        panel.contentView?.layoutSubtreeIfNeeded()
     }
 
     func apply(_ cmd: CopilotCommand) {
@@ -915,6 +949,7 @@ final class CopilotPanelController: NSObject {
         }
         contentStack.needsLayout = true
         contentStack.layoutSubtreeIfNeeded()
+        updatePanelHeightIfNeeded()
         scrollView.contentView.scroll(to: NSPoint(x: 0, y: 0))
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
@@ -1258,10 +1293,15 @@ extension CopilotPanelController {
         let demoName = ProcessInfo.processInfo.environment["WBOT_TEST_NICKNAME"] ?? "示例 · 工作号"
         let sample = """
         {"type":"card","recipient":"周末读书会","account_label":"当前微信",
-         "next_steps":[{"summary":"群里有人询问周末读书会的时间和地点。"}],
+         "next_steps":[
+           {"summary":"群里有人询问周末读书会的时间和地点。"},
+           {"summary":"有成员第一次参加，询问是否需要提前报名以及能否带朋友。"},
+           {"summary":"另一位成员提醒周六可能下雨，需要准备室内备选方案。"},
+           {"summary":"有人询问本周读物的第三章是否要提前读完，并希望把讨论提纲发到群里。"}
+         ],
          "suggestions":[
-           {"label":"回复 1","scenario":"直接确认时间","reply_text":"周六下午两点见！地点还是上次那家书店，二楼靠窗的长桌。"},
-           {"label":"回复 2","scenario":"邀请第一次参加的朋友","reply_text":"这周六下午两点，欢迎大家一起读书。第一次来的朋友可以提前十分钟到，我在书店门口等大家。","risk_warning":"发送前请确认到场时间。"}]}
+           {"label":"回复 1","scenario":"直接确认时间","reply_text":"周六下午两点见！地点还是上次那家书店，二楼靠窗的长桌。本周我们继续读第三章，提纲我今晚发到群里。如果下雨，我们会改到三楼室内阅读区，到时候再提醒大家。"},
+           {"label":"回复 2","scenario":"邀请第一次参加的朋友","reply_text":"这周六下午两点，欢迎大家一起读书。第一次来的朋友可以提前十分钟到，我在书店门口等大家。如果周六下雨，我们会改到书店三楼的室内阅读区，到时候会在群里再提醒一次。带朋友来完全没问题，提前在群里说一声人数就好，方便我们留座位。","risk_warning":"发送前请确认到场时间，并核对室内备选场地是否可用。"}]}
         """
         let command = try JSONDecoder().decode(CopilotCommand.self, from: Data(sample.utf8))
         guard let key = aliasKey, key.hasPrefix("login_ui-test-"), let aliases else { fatalError() }
@@ -1269,15 +1309,30 @@ extension CopilotPanelController {
         aliases.set(demoName, forKey: key)
         apply(command)
         precondition(accountLabel.stringValue == demoName && recipientLabel.stringValue == "周末读书会")
-        let cards = contentStack.arrangedSubviews.suffix(2)
+        panel.layoutIfNeeded()
+        let cards = Array(contentStack.arrangedSubviews.suffix(2))
         precondition(cards.count == 2)
         for card in cards {
             precondition(card.layer?.borderWidth == 1 && card.layer?.borderColor == CopilotTheme.brandSoftBorder.cgColor)
             precondition(card.layer?.backgroundColor == CopilotTheme.brandSoft.cgColor)
         }
+        func assertReplyCardsVisible(_ width: CGFloat) {
+            panel.layoutIfNeeded()
+            let visible = scrollView.contentView.bounds
+            for card in cards {
+                let frame = card.convert(card.bounds, to: scrollView.contentView)
+                precondition(
+                    frame.minY >= visible.minY - 1 && frame.maxY <= visible.maxY + 1,
+                    "reply card clipped at width \(width): \(frame) visible=\(visible) panel=\(panel.frame)"
+                )
+            }
+        }
+        precondition(panel.frame.height > 640, "long replies must grow the panel beyond 640, got \(panel.frame.height)")
+        assertReplyCardsVisible(panel.frame.width)
         for width: CGFloat in [320, 400] {
             resizePanelIfNeeded(width: width)
             panel.layoutIfNeeded()
+            assertReplyCardsVisible(width)
             guard let root = panel.contentView,
                   let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds) else { fatalError() }
             root.cacheDisplay(in: root.bounds, to: rep)
