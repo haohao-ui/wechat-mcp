@@ -2532,7 +2532,7 @@ public enum L10n {
         case .agentInvalid:
             return e("请检查技能格式、版本和触发词", "Check skill format, version and triggers", "Vérifiez le format et la version", "Verifica formato e versione", "Sprawdź format i wersję")
         case .agentManage:
-            return e("管理", "Manage skills", "Gérer", "Gestisci", "Zarządzaj")
+            return e("技能库", "Skill library", "Bibliothèque de compétences", "Libreria competenze", "Biblioteka umiejętności")
         case .agentAdd:
             return e("添加", "Add connector", "Ajouter", "Aggiungi", "Dodaj")
         case .agentHost:

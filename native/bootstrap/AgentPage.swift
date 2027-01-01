@@ -358,8 +358,8 @@ final class AgentPanel: NSObject {
             (scope == .skills ? L10n.t(.agentPins, library?.catalog.skills.filter { library?.catalog.disabled.contains($0.name) == false }.count ?? 0) : L10n.t(.agentShop)))
         let top = row([title, NSView()])
         if editor {
+            // 连接器管理统一走侧栏「连接器」或下方按需出现的绑定行，这里只保留技能库入口。
             top.addArrangedSubview(button(.agentManage, #selector(manageSkills)))
-            top.addArrangedSubview(button(.agentLinks, #selector(manageLinks)))
         } else if scope == .skills {
             top.addArrangedSubview(button(.agentImport, #selector(importSkill)))
         }
