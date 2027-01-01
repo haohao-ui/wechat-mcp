@@ -628,7 +628,10 @@ async fn prepare_and_fill_input(recipient: &str, message: &str) -> Result<(), Se
     }
 
     let started = std::time::Instant::now();
-    activate_wechat().await.map_err(SendError::NotSent)?;
+    // focus_wechat also pulls a partially off-screen window back inside the display.
+    // Leaving its left edge hidden clips the search box, so OCR can no longer verify
+    // the active chat and both reply sending and sales-assistant fill fail.
+    focus_wechat().await.map_err(SendError::NotSent)?;
     let window = navigation::text_window(recipient)
         .await
         .map_err(SendError::NotSent)?;
@@ -2063,6 +2066,17 @@ mod tests {
         // 小屏幕：目标就是屏幕大小，放大到屏幕即算成功
         let small = rect(0.0, 0.0, 640.0, 480.0);
         assert!(resize_took_effect(small, small));
+    }
+
+    #[test]
+    fn partially_offscreen_window_is_pulled_back_for_input() {
+        let screens = [rect(0.0, 0.0, 1280.0, 1024.0)];
+        let window = rect(-179.0, 83.0, 880.0, 640.0);
+        assert!(!window_inside_screens(window, &screens));
+        assert_eq!(
+            adjusted_window_rect(window, &screens).unwrap(),
+            Some(rect(0.0, 83.0, 880.0, 640.0))
+        );
     }
 
     #[test]
