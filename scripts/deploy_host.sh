@@ -118,7 +118,7 @@ if [ $WORKER -eq 1 ]; then
 fi
 
 if [ $MCP -eq 1 ]; then
-  local_step "cross-build wechat-mcp for x86_64 macOS 12" env MACOSX_DEPLOYMENT_TARGET=12.0 cargo build --release --locked --target x86_64-apple-darwin
+  local_step "cross-build wechat-mcp for x86_64 macOS 12" env MACOSX_DEPLOYMENT_TARGET=12.0 cargo build --release --locked --target x86_64-apple-darwin --bin wechat-mcp --bin wechat-updater
   # cargo 的 target 目录可能被 ~/.cargo/config.toml 的 build.target-dir 或 CARGO_TARGET_DIR
   # 改到仓库之外（本机就是 ~/.cache/cargo-target），不能写死 ./target。
   TARGET_DIR=$(cargo metadata --format-version 1 --no-deps 2>/dev/null | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
@@ -209,6 +209,16 @@ if [ $APP -eq 1 ]; then
       orphan=$(pgrep -f "wechat-rpa/bin/wechat-mcp serve-core" || true)
       [ -n "$orphan" ] && kill -TERM $orphan
       for i in $(seq 1 60); do pgrep -f "wechat-rpa/bin/wechat-mcp serve-core" >/dev/null || break; sleep 1; done
+    fi
+    # 手动部署会覆盖签名发布包安装的内容，归档旧的更新记录，避免启动守卫拿旧布局
+    # 校验新部署的 app/bin；下一次应用内更新会从当前部署重新建立基线。
+    STATE="$HOME/Library/Application Support/WeChatRPABot/state"
+    [ -d "$STATE" ] || STATE="$HOME/.wechat-rpa/state"
+    if [ -d "$STATE" ]; then
+      ARCHIVE="$STATE/manual-deploy-$TS"
+      for f in current_release.json current_deploy_layout.json install-journal.json update-journal.json update-progress.json highest_accepted_sequence core.maintenance core.maintenance.json; do
+        if [ -e "$STATE/$f" ]; then mkdir -p "$ARCHIVE"; mv "$STATE/$f" "$ARCHIVE/$f"; fi
+      done
     fi
     launchctl bootstrap "gui/$UID" "$PLIST"
     echo "now grant Screen Recording and Accessibility to 微信客服助手 in System Settings, then press 刷新检查"'

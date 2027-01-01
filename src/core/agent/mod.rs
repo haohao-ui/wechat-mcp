@@ -92,6 +92,7 @@ impl Skill {
         out
     }
 
+    #[cfg(test)]
     fn import(source: &str) -> Result<Self> {
         Self::import_package(source, &[])
     }
