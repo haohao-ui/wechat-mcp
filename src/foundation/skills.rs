@@ -58,7 +58,11 @@ impl SkillLoader {
     }
 
     /// 按需读取技能入口或指定参考文档正文（限制在技能目录内，防路径穿越）
-    pub fn load_content(&self, manifest: &SkillManifest, relative_ref: Option<&str>) -> Result<String> {
+    pub fn load_content(
+        &self,
+        manifest: &SkillManifest,
+        relative_ref: Option<&str>,
+    ) -> Result<String> {
         let target = match relative_ref {
             None => manifest.entry_file.clone(),
             Some(rel) => {

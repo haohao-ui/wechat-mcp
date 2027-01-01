@@ -351,7 +351,8 @@ fn test_popup_over_divider_fails() {
 #[test]
 fn long_green_reply_requires_matching_background_margins() {
     for (frame, theme) in get_fixtures() {
-        let Some(report) = run_anchors(frame, Some(&["--patch", "450,80,350,380,128,230,108"])) else {
+        let Some(report) = run_anchors(frame, Some(&["--patch", "450,80,350,380,128,230,108"]))
+        else {
             return;
         };
         assert_eq!(report["theme"], theme, "{frame} {report}");
@@ -379,9 +380,12 @@ fn long_green_reply_ignores_avatar_lanes_and_scrollbar_strip() {
         let Some(report) = run_anchors(
             frame,
             Some(&[
-                "--patch", "450,80,350,380,128,230,108",
-                "--patch", "864,60,12,436,128,230,108",
-                "--patch", "819,60,34,436,140,140,140",
+                "--patch",
+                "450,80,350,380,128,230,108",
+                "--patch",
+                "864,60,12,436,128,230,108",
+                "--patch",
+                "819,60,34,436,140,140,140",
             ]),
         ) else {
             return;

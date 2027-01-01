@@ -212,9 +212,7 @@ pub fn extract_cases_from_dialogue_text(text: &str) -> Vec<ExtractedCase> {
     let mut current_customer = Vec::new();
     let mut current_agent = Vec::new();
 
-    let flush = |cust: &mut Vec<String>,
-                 agent: &mut Vec<String>,
-                 out: &mut Vec<ExtractedCase>| {
+    let flush = |cust: &mut Vec<String>, agent: &mut Vec<String>, out: &mut Vec<ExtractedCase>| {
         if !cust.is_empty() && !agent.is_empty() {
             out.push(ExtractedCase {
                 scene_tag: "历史沟通".into(),
@@ -300,11 +298,14 @@ fn extract_plain_text_from_document(path: &Path, ext: &str) -> Result<String> {
                 .map(|line| line.split('\t').map(str::to_string).collect())
                 .collect()
         };
-        let truncated = all_rows.len() > 50001
-            || all_rows.iter().any(|row| row.len() > 256);
+        let truncated = all_rows.len() > 50001 || all_rows.iter().any(|row| row.len() > 256);
         let mut lines = Vec::new();
         for row in all_rows.iter().take(50001) {
-            let mut row_str: Vec<String> = row.iter().map(|cell| cell.trim().to_string()).take(256).collect();
+            let mut row_str: Vec<String> = row
+                .iter()
+                .map(|cell| cell.trim().to_string())
+                .take(256)
+                .collect();
             while row_str.last().is_some_and(|cell| cell.is_empty()) {
                 row_str.pop();
             }
@@ -312,7 +313,13 @@ fn extract_plain_text_from_document(path: &Path, ext: &str) -> Result<String> {
                 lines.push(
                     row_str
                         .into_iter()
-                        .map(|cell| if cell.is_empty() { "（空）".to_string() } else { cell })
+                        .map(|cell| {
+                            if cell.is_empty() {
+                                "（空）".to_string()
+                            } else {
+                                cell
+                            }
+                        })
                         .collect::<Vec<_>>()
                         .join(" | "),
                 );
@@ -392,17 +399,89 @@ struct WeightedTerm {
 }
 
 const DOMAIN_KEYWORDS: &[&str] = &[
-    "报价", "报价单", "单价", "价格", "价格表", "总价", "费用", "多少钱", "优惠", "折扣",
-    "型号", "产品", "产品名称", "库存", "交期", "发货", "发货时间", "开票", "发票", "付款",
-    "数量", "采购", "价目表", "币种", "有效期",
+    "报价",
+    "报价单",
+    "单价",
+    "价格",
+    "价格表",
+    "总价",
+    "费用",
+    "多少钱",
+    "优惠",
+    "折扣",
+    "型号",
+    "产品",
+    "产品名称",
+    "库存",
+    "交期",
+    "发货",
+    "发货时间",
+    "开票",
+    "发票",
+    "付款",
+    "数量",
+    "采购",
+    "价目表",
+    "币种",
+    "有效期",
 ];
 
 const STOP_BIGRAMS: &[&str] = &[
-    "什么", "怎么", "这个", "那个", "我们", "你们", "他们", "可以", "一个", "不是", "没有",
-    "已经", "现在", "今天", "如果", "的话", "然后", "但是", "因为", "所以", "需要", "还是",
-    "就是", "可能", "应该", "进行", "一下", "这边", "那边", "您好", "请问", "是否", "以及",
-    "或者", "并且", "多少", "知道", "不知", "能够", "重新", "麻烦", "谢谢", "好的", "这样",
-    "那样", "如何", "是不", "不是", "有没", "能不", "为什", "么样", "怎么样", "时候", "目前",
+    "什么",
+    "怎么",
+    "这个",
+    "那个",
+    "我们",
+    "你们",
+    "他们",
+    "可以",
+    "一个",
+    "不是",
+    "没有",
+    "已经",
+    "现在",
+    "今天",
+    "如果",
+    "的话",
+    "然后",
+    "但是",
+    "因为",
+    "所以",
+    "需要",
+    "还是",
+    "就是",
+    "可能",
+    "应该",
+    "进行",
+    "一下",
+    "这边",
+    "那边",
+    "您好",
+    "请问",
+    "是否",
+    "以及",
+    "或者",
+    "并且",
+    "多少",
+    "知道",
+    "不知",
+    "能够",
+    "重新",
+    "麻烦",
+    "谢谢",
+    "好的",
+    "这样",
+    "那样",
+    "如何",
+    "是不",
+    "不是",
+    "有没",
+    "能不",
+    "为什",
+    "么样",
+    "怎么样",
+    "时候",
+    "目前",
 ];
 
 fn is_cjk_search_char(ch: char) -> bool {
@@ -421,7 +500,11 @@ fn extract_weighted_terms(raw: &str) -> Vec<WeightedTerm> {
             }
             existing.strong = existing.strong || strong;
         } else {
-            terms.push(WeightedTerm { text, weight, strong });
+            terms.push(WeightedTerm {
+                text,
+                weight,
+                strong,
+            });
         }
     };
 
@@ -450,7 +533,11 @@ fn extract_weighted_terms(raw: &str) -> Vec<WeightedTerm> {
         for window in chars.windows(2) {
             let bigram: String = window.iter().collect();
             if !STOP_BIGRAMS.contains(&bigram.as_str()) {
-                let weight = if DOMAIN_KEYWORDS.contains(&bigram.as_str()) { 2.8 } else { 1.0 };
+                let weight = if DOMAIN_KEYWORDS.contains(&bigram.as_str()) {
+                    2.8
+                } else {
+                    1.0
+                };
                 push(bigram, weight, weight >= 2.0);
             }
         }
@@ -1265,7 +1352,9 @@ pub async fn resolve_contact_identifiers(
                     | rusqlite::OpenFlags::SQLITE_OPEN_URI,
             ) {
                 let mut found: Vec<String> = Vec::new();
-                let collect = |conn: &rusqlite::Connection, found: &mut Vec<String>| -> Result<()> {
+                let collect = |conn: &rusqlite::Connection,
+                               found: &mut Vec<String>|
+                 -> Result<()> {
                     if let Some(account) = &current_account {
                         let mut stmt = conn.prepare(
                             "SELECT contact_id FROM contacts
@@ -1374,8 +1463,8 @@ async fn search_knowledge_scoped(
                 if let Some(ids) = &contact_ids {
                     let mut has_sources = false;
                     let mut allowed: Vec<String> = Vec::new();
-                    for source_row in
-                        source_stmt.query_map(params![&ws, &doc.source_path], |r| {
+                    for source_row in source_stmt
+                        .query_map(params![&ws, &doc.source_path], |r| {
                             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
                         })?
                     {
@@ -1416,15 +1505,8 @@ async fn search_knowledge_scoped(
                 };
                 scored.push((score, doc));
             }
-            scored.sort_by(|a, b| {
-                b.0.partial_cmp(&a.0)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
-            Ok(scored
-                .into_iter()
-                .take(limit)
-                .map(|(_, doc)| doc)
-                .collect())
+            scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            Ok(scored.into_iter().take(limit).map(|(_, doc)| doc).collect())
         })
         .await
 }

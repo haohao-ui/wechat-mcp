@@ -9,9 +9,9 @@ pub mod learning;
 pub mod plugin;
 pub mod rag_plugin;
 pub mod skills;
-pub mod tools;
 #[cfg(test)]
 mod tests;
+pub mod tools;
 
 use serde::{Deserialize, Serialize};
 

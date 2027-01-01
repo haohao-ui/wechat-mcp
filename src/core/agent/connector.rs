@@ -82,9 +82,8 @@ fn origin(raw: &str) -> Result<Url> {
 /// HTTP with explicit port for local testing. No userinfo, query or fragment.
 fn mcp_endpoint(raw: &str) -> Result<Url> {
     let url = Url::parse(raw).map_err(|_| Error("invalid_endpoint"))?;
-    let loopback = url.scheme() == "http"
-        && url.host_str() == Some("127.0.0.1")
-        && url.port().is_some();
+    let loopback =
+        url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port().is_some();
     require(
         raw.len() <= 512
             && raw.trim() == raw
@@ -291,7 +290,10 @@ impl Connection {
             data.extend(b);
         }
         let v: Value = serde_json::from_slice(&data).map_err(|_| Error("response_invalid"))?;
-        require(v["merchant"].as_str() == Some(merchant), "merchant_mismatch")?;
+        require(
+            v["merchant"].as_str() == Some(merchant),
+            "merchant_mismatch",
+        )?;
         Ok(v)
     }
 }

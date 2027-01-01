@@ -168,7 +168,7 @@ pub struct FailedAttachmentItem {
 }
 
 pub trait Capture: Send + Sync {
-    fn prepare_quote(&mut self, _request: Value) -> impl Future<Output=Result<()>> + Send {
+    fn prepare_quote(&mut self, _request: Value) -> impl Future<Output = Result<()>> + Send {
         async { bail!("native quote unsupported") }
     }
     fn frame(&mut self) -> impl Future<Output = Result<Frame>> + Send;
@@ -397,14 +397,17 @@ impl ModelWorker {
         snapshot: Option<Value>,
     ) -> Result<Generated> {
         // Resolve once on the turn-local worker, before image understanding and chat.
-        if let Some(selected) = crate::core::config::snapshot_model(
-            &self.config.model_providers, snapshot.as_ref(),
-        )? {
+        if let Some(selected) =
+            crate::core::config::snapshot_model(&self.config.model_providers, snapshot.as_ref())?
+        {
             self.config.model_config = selected.model_config;
             self.config.images_per_model_call = selected.images_per_model_call;
         }
-        let full_text = incoming.iter().map(|b| reply_routing::text(b, self.group))
-            .collect::<Vec<_>>().join("\n");
+        let full_text = incoming
+            .iter()
+            .map(|b| reply_routing::text(b, self.group))
+            .collect::<Vec<_>>()
+            .join("\n");
 
         let (notes, model_images, earlier) = self
             .understand_images(&full_text, &images, &mut failed, &context_items)
@@ -477,9 +480,21 @@ impl ModelWorker {
             media_refs,
         };
 
-        let profile_root=self.history.as_ref().and_then(|h|h.root_dir().parent()).unwrap_or(&self.config.state_dir);
-        let (direct, trace)=crate::core::agent::execute(profile_root,&self.config,self.contact_id.as_deref().unwrap_or_default(),&mut brain_turn).await;
-        let mut brain_reply = if let Some(reply)=direct {reply} else if let Some(brain) = &self.brain {
+        let profile_root = self
+            .history
+            .as_ref()
+            .and_then(|h| h.root_dir().parent())
+            .unwrap_or(&self.config.state_dir);
+        let (direct, trace) = crate::core::agent::execute(
+            profile_root,
+            &self.config,
+            self.contact_id.as_deref().unwrap_or_default(),
+            &mut brain_turn,
+        )
+        .await;
+        let mut brain_reply = if let Some(reply) = direct {
+            reply
+        } else if let Some(brain) = &self.brain {
             brain(&brain_turn).await?
         } else {
             let builtin =
@@ -487,7 +502,9 @@ impl ModelWorker {
             builtin.reply(&brain_turn).await?
         };
 
-        if let Some(trace)=trace {brain_reply.metadata.insert("agent_execution".into(),trace);}
+        if let Some(trace) = trace {
+            brain_reply.metadata.insert("agent_execution".into(), trace);
+        }
         Ok((brain_reply, failed))
     }
 }
@@ -548,12 +565,12 @@ fn anchored_page(cursor: &[Bubble], page: Vec<Bubble>) -> Option<(Vec<Bubble>, V
     Some((aligned, changes))
 }
 
+#[path = "dialog_start.rs"]
+mod dialog_start;
 #[path = "reply_pacing.rs"]
 mod reply_pacing;
 #[path = "reply_routing.rs"]
 mod reply_routing;
-#[path = "dialog_start.rs"]
-mod dialog_start;
 
 pub struct BotService {
     pub(super) unread_hint: Option<dialog_start::UnreadHint>,
@@ -902,15 +919,30 @@ impl BotService {
     // the same visible baseline already has a triggered send for different local IDs.
     fn send_key(&self, turn: &TurnData) -> Result<String> {
         if let Some(b) = turn.bubbles.first().filter(|b| reply_routing::quoted(b)) {
-            let id = b.extra.get("_local_message_id").and_then(Value::as_str).context("missing occurrence")?;
+            let id = b
+                .extra
+                .get("_local_message_id")
+                .and_then(Value::as_str)
+                .context("missing occurrence")?;
             let target = crate::wechat::quote_tag(&b.text);
             let bytes = serde_json::to_vec(&(&self.account, &self.contact_id, id))?;
-            let prefix=if self.group { "bot-group-quote" } else { "bot-quote" };
-            return Ok(format!("{prefix}-{target}-{}", to_hex(&Sha256::digest(bytes))));
+            let prefix = if self.group {
+                "bot-group-quote"
+            } else {
+                "bot-quote"
+            };
+            return Ok(format!(
+                "{prefix}-{target}-{}",
+                to_hex(&Sha256::digest(bytes))
+            ));
         }
         let key = self.batch_key(&turn.baseline, &turn.bubbles);
-        let prefix = if self.group && turn.frame.window_id.is_some() { "bot-group" } else { "bot-service" };
-        let key = key.replacen("bot-service",prefix,1);
+        let prefix = if self.group && turn.frame.window_id.is_some() {
+            "bot-group"
+        } else {
+            "bot-service"
+        };
+        let key = key.replacen("bot-service", prefix, 1);
         let path = self.root.join(format!("send-{key}.json"));
         if !path.exists() {
             return Ok(key);
@@ -1062,9 +1094,15 @@ impl BotService {
         let max_recent = recent.iter().copied().fold(0.0f64, f64::max);
         let count_limited = recent.len() >= self.config.max_replies_per_hour as usize;
         if count_limited {
-            return recent.iter().map(|at| at + 3600. - now).reduce(f64::min).unwrap_or(3600.);
+            return recent
+                .iter()
+                .map(|at| at + 3600. - now)
+                .reduce(f64::min)
+                .unwrap_or(3600.);
         }
-        if recent.is_empty() { return 0.; }
+        if recent.is_empty() {
+            return 0.;
+        }
         (max_recent + self.config.cooldown_seconds as f64 - now).max(0.)
     }
 
@@ -1194,8 +1232,7 @@ impl BotService {
         if self.upload_pending && now - turn.opened_at < limit + UPLOAD_EXTRA_SECONDS {
             return false;
         }
-        (now - turn.last_inbound_at >= self.quiet_seconds(turn))
-            || (now - turn.opened_at >= limit)
+        (now - turn.last_inbound_at >= self.quiet_seconds(turn)) || (now - turn.opened_at >= limit)
     }
 
     pub fn keep_turn(&mut self, turn: TurnData) -> Result<()> {
@@ -1471,11 +1508,17 @@ impl BotService {
         let Some(ch) = changes else {
             // Only an independently verified, complete short transcript can
             // replace a missing anchor. A scroll error or budget limit cannot.
-            if reached_top && pages.len() == 1 && !self.group && self.turn.is_none()
+            if reached_top
+                && pages.len() == 1
+                && !self.group
+                && self.turn.is_none()
                 && dialog_start::same_view(frame, &bottom)
                 && let Some(start) = self.dialog_start(frame, Some(&cursor))
             {
-                tracing::info!(count = frame.bubbles.len() - start, "cleared_dialog_recovered");
+                tracing::info!(
+                    count = frame.bubbles.len() - start,
+                    "cleared_dialog_recovered"
+                );
                 self.recovered_page = Some(frame.bubbles.clone());
                 return Ok(Some(dialog_start::arrivals(frame, start)));
             }
@@ -1601,7 +1644,8 @@ impl BotService {
             return Ok(());
         };
         let Some(bubble) = frame.bubbles.iter().rev().find(|b| {
-            b.direction == "inbound_visual" && b.kind.as_deref() != Some("voice_transcript")
+            b.direction == "inbound_visual"
+                && b.kind.as_deref() != Some("voice_transcript")
                 && self.addressed(b)
         }) else {
             return Ok(());
@@ -1683,7 +1727,9 @@ impl BotService {
             }
         }
         let mut bubbles = unanswered;
-        if self.cursor.as_ref().is_some_and(|f| f.window_id.is_some()) { self.mark_quotes(&mut bubbles); }
+        if self.cursor.as_ref().is_some_and(|f| f.window_id.is_some()) {
+            self.mark_quotes(&mut bubbles);
+        }
         if bubbles.is_empty() {
             self.clear_pending_retry();
             return Ok(());
@@ -1841,7 +1887,10 @@ impl BotService {
         let first_visit = self.cursor.is_none()
             || (self.cursor.as_ref().unwrap().bubbles.is_empty()
                 && !self.root.join("baseline-established.json").exists());
-        let first_arrivals = if first_visit && !legacy && !self.group && self.turn.is_none()
+        let first_arrivals = if first_visit
+            && !legacy
+            && !self.group
+            && self.turn.is_none()
             && !self.root.join("routing-disabled.json").exists()
         {
             self.dialog_start(&frame, None)
@@ -1881,7 +1930,11 @@ impl BotService {
 
         let mut ambiguous: Option<String> = None;
         let mut repeated_growth = false;
-        let cursor_bubbles = self.cursor.as_ref().map(|f| f.bubbles.clone()).unwrap_or_default();
+        let cursor_bubbles = self
+            .cursor
+            .as_ref()
+            .map(|f| f.bubbles.clone())
+            .unwrap_or_default();
         frame.bubbles = reconcile(&cursor_bubbles, &frame.bubbles);
 
         // A theme switch repaints every bubble, so pixel digests no longer identify messages that were
@@ -2081,7 +2134,9 @@ impl BotService {
         let mut arrivals = Vec::new();
         for item in changes {
             if item.direction == "inbound_visual" {
-                if self.addressed(&item) { arrivals.push(item); }
+                if self.addressed(&item) {
+                    arrivals.push(item);
+                }
             } else if !self.own_echo(&item) && (self.turn.is_some() || !arrivals.is_empty()) {
                 if let Some(turn) = &self.turn {
                     self.resolve_pending_bubbles(&turn.bubbles, "replied", Some("manual reply"))?;
@@ -2104,7 +2159,8 @@ impl BotService {
             let fp2: Vec<_> = confirmed.bubbles.iter().map(fingerprint).collect();
             // Older bubbles appearing above (the unread-jump layout settling at the bottom) are not a
             // change; anything different at the end is.
-            if fp1.is_empty() || !fp2.ends_with(&fp1)
+            if fp1.is_empty()
+                || !fp2.ends_with(&fp1)
                 || (first_arrivals.is_some() && !dialog_start::same_view(&frame, &confirmed))
             {
                 self.health("waiting_for_stable_frame", Map::new())?;
@@ -2160,7 +2216,9 @@ impl BotService {
                 if !arrivals.is_empty() {
                     let pinned = t.bubbles.first().is_some_and(reply_routing::quoted);
                     t.bubbles.extend(arrivals);
-                    if confirmed.window_id.is_some() { self.mark_quotes(&mut t.bubbles); }
+                    if confirmed.window_id.is_some() {
+                        self.mark_quotes(&mut t.bubbles);
+                    }
                     if !pinned {
                         t.last_inbound_at = now;
                         t.fixed_snapshot = None;
@@ -2247,12 +2305,19 @@ impl BotService {
             return Ok((Some("skipped_by_rule"), f));
         }
         if self.model_pool.is_some() {
-            if self.group && self.turn.as_ref().is_some_and(|t| t.bubbles.iter().any(|b| !self.addressed(b))) {
+            if self.group
+                && self
+                    .turn
+                    .as_ref()
+                    .is_some_and(|t| t.bubbles.iter().any(|b| !self.addressed(b)))
+            {
                 return Ok((Some("skipped_by_rule"), f));
             }
             let latest = reconcile(&confirmed.bubbles, &f.bubbles);
             let has_input = match new_bubbles(&confirmed.bubbles, &latest) {
-                Ok(items) => items.iter().any(|b| b.direction == "inbound_visual" && self.addressed(b)),
+                Ok(items) => items
+                    .iter()
+                    .any(|b| b.direction == "inbound_visual" && self.addressed(b)),
                 Err(ContinuityError::AmbiguousAnchor { certain }) => {
                     repeated_text_growth(&confirmed.bubbles, &latest).is_some()
                         || certain.iter().any(|b| b.direction == "inbound_visual")
@@ -2288,10 +2353,23 @@ impl BotService {
 
         // Recheck after all awaited generation/verification and journal work,
         // including retries. A send already dispatched cannot be recalled.
-        let agent_revoked=record.pointer("/model/agent_execution").is_some_and(|trace|{
-            let root=self.history.as_ref().and_then(|h|h.root_dir().parent()).unwrap_or(&self.config.state_dir);
-            !crate::core::agent::still_allowed(root,&self.config,&self.account,self.contact_id.as_deref().unwrap_or_default(),&self.recipient,trace)
-        });
+        let agent_revoked = record
+            .pointer("/model/agent_execution")
+            .is_some_and(|trace| {
+                let root = self
+                    .history
+                    .as_ref()
+                    .and_then(|h| h.root_dir().parent())
+                    .unwrap_or(&self.config.state_dir);
+                !crate::core::agent::still_allowed(
+                    root,
+                    &self.config,
+                    &self.account,
+                    self.contact_id.as_deref().unwrap_or_default(),
+                    &self.recipient,
+                    trace,
+                )
+            });
         if self.stop.load(Ordering::SeqCst) || self.admin_paused() || !self.target_allowed() {
             record["status"] = json!("stopped_before_send");
             self.write_journal(journal_path, record)?;
@@ -2299,7 +2377,9 @@ impl BotService {
         }
         if agent_revoked || self.root.join("handoff.json").exists() {
             if let Some(map) = record.as_object_mut() {
-                if agent_revoked {map.insert("agent_error".into(),json!("revoked"));}
+                if agent_revoked {
+                    map.insert("agent_error".into(), json!("revoked"));
+                }
                 map.insert("status".into(), json!("handoff"));
             }
             self.write_journal(journal_path, record)?;
@@ -2322,7 +2402,10 @@ impl BotService {
             .await;
 
         if let Some(timings) = record.get_mut("timings").and_then(Value::as_object_mut) {
-            timings.insert("dispatch_seconds".into(), json!(dispatch_start.elapsed().as_secs_f64()));
+            timings.insert(
+                "dispatch_seconds".into(),
+                json!(dispatch_start.elapsed().as_secs_f64()),
+            );
             timings.insert("receipt_at".into(), json!((self.clock)()));
         }
         let send_err_msg = res_result.as_ref().err().map(|e| format!("{e:#}"));
@@ -2372,13 +2455,20 @@ impl BotService {
 
         let mut turn = self.turn.clone().context("no active turn")?;
         if self.group && turn.bubbles.iter().any(|b| !self.addressed(b)) {
-            let skipped: Vec<_> = turn.bubbles.iter().filter(|b| !self.addressed(b)).cloned().collect();
-            self.resolve_pending_bubbles(&skipped,"handoff",Some("group not addressed"))?;
+            let skipped: Vec<_> = turn
+                .bubbles
+                .iter()
+                .filter(|b| !self.addressed(b))
+                .cloned()
+                .collect();
+            self.resolve_pending_bubbles(&skipped, "handoff", Some("group not addressed"))?;
             self.drop_turn("group_not_addressed")?;
             self.clear_pending_retry();
             return self.recover_pending();
         }
-        if turn.frame.window_id.is_some() { self.mark_quotes(&mut turn.bubbles); }
+        if turn.frame.window_id.is_some() {
+            self.mark_quotes(&mut turn.bubbles);
+        }
         let turn = self.dispatch_head(turn);
         let incoming = turn.bubbles.clone();
         let key = self.send_key(&turn)?;
@@ -2394,12 +2484,16 @@ impl BotService {
         let wait = self.limit_remaining();
         // Model time can overlap the previous send's cooldown. Never bypass
         // the dispatch limit, including cached drafts or an hourly cap.
-        let generating_only = self.model_pool.is_some() && self.generation.is_none()
-            && turn.frame.window_id.is_some() && incoming.iter().all(|b| b.kind.as_deref()==Some("text"))
+        let generating_only = self.model_pool.is_some()
+            && self.generation.is_none()
+            && turn.frame.window_id.is_some()
+            && incoming.iter().all(|b| b.kind.as_deref() == Some("text"))
             && !self.root.join(format!("send-{key}.json")).exists()
             && wait <= self.config.cooldown_seconds as f64;
         if wait > 0. && !generating_only {
-            if turn.frame.window_id.is_some() && let Some(open) = self.turn.as_mut() {
+            if turn.frame.window_id.is_some()
+                && let Some(open) = self.turn.as_mut()
+            {
                 open.retry_at = (self.clock)() + wait.min(30.);
             }
             let mut d = Map::new();
@@ -2420,9 +2514,14 @@ impl BotService {
                         let limit = self.config.context_messages;
                         let mut ids_set: HashSet<String> = ids.into_iter().collect();
                         if incoming.first().is_some_and(reply_routing::quoted)
-                            && let Some(open) = self.turn.as_ref() {
-                            ids_set.extend(open.bubbles.iter().filter_map(|b|
-                                b.extra.get("_local_message_id")?.as_str().map(str::to_owned)));
+                            && let Some(open) = self.turn.as_ref()
+                        {
+                            ids_set.extend(open.bubbles.iter().filter_map(|b| {
+                                b.extra
+                                    .get("_local_message_id")?
+                                    .as_str()
+                                    .map(str::to_owned)
+                            }));
                         }
                         match history.recent_context(cid, limit, &ids_set) {
                             Ok(stored) => {
@@ -2702,12 +2801,19 @@ impl BotService {
                 }
 
                 // Visual states are transient by nature: retry the turn instead of pausing the chat.
-                if status_str == "generated" && self.model_pool.is_some()
-                    && crate::core::scheduler::is_window_unavailable(&err_str) {
+                if status_str == "generated"
+                    && self.model_pool.is_some()
+                    && crate::core::scheduler::is_window_unavailable(&err_str)
+                {
                     // No dispatch was attempted. Retry the same draft on a fresh
                     // title-verified frame, never replay an ambiguous Return.
-                    return self.defer_unsent(&pending, &journal_path, &mut record,
-                        json!({"status":"not_sent"}), Some(err_str));
+                    return self.defer_unsent(
+                        &pending,
+                        &journal_path,
+                        &mut record,
+                        json!({"status":"not_sent"}),
+                        Some(err_str),
+                    );
                 }
                 if transient_visual_error(&err_str) {
                     let _ = fs::remove_file(&journal_path);
@@ -2840,8 +2946,11 @@ impl BotService {
             }
             self.write_journal(journal_path, record)?;
 
-            let full_text = incoming.iter().map(|b| reply_routing::text(b, self.group))
-                .collect::<Vec<_>>().join("\n");
+            let full_text = incoming
+                .iter()
+                .map(|b| reply_routing::text(b, self.group))
+                .collect::<Vec<_>>()
+                .join("\n");
 
             let mut fixed_snapshot: Option<Value> = pending.fixed_snapshot.clone();
             if let Some(snap) = &fixed_snapshot {
@@ -2975,21 +3084,48 @@ impl BotService {
                                     self.config.max_attachment_mb,
                                 ) {
                                     Ok(mut snap) => {
-                                        if self.config.brain.mode == crate::core::config::BrainMode::Builtin
-                                            && files.is_empty() && images.is_empty() && failed.is_empty()
+                                        if self.config.brain.mode
+                                            == crate::core::config::BrainMode::Builtin
+                                            && files.is_empty()
+                                            && images.is_empty()
+                                            && failed.is_empty()
                                         {
                                             // Search only what the sender wrote. Display names and quoted
                                             // background may contain unrelated SKUs or quantities.
-                                            let question = incoming.iter().map(|b| b.text.as_str()).collect::<Vec<_>>().join("\n");
-                                            let previous = match (&incoming[..], input_ids, access.conn.as_ref()) {
-                                                ([b], [id], Some(db)) if !self.group && !b.extra.contains_key("quoted_text") =>
-                                                    Some((db, id.as_str())),
+                                            let question = incoming
+                                                .iter()
+                                                .map(|b| b.text.as_str())
+                                                .collect::<Vec<_>>()
+                                                .join("\n");
+                                            let previous = match (
+                                                &incoming[..],
+                                                input_ids,
+                                                access.conn.as_ref(),
+                                            ) {
+                                                ([b], [id], Some(db))
+                                                    if !self.group
+                                                        && !b.extra.contains_key("quoted_text") =>
+                                                {
+                                                    Some((db, id.as_str()))
+                                                }
                                                 _ => None,
                                             };
-                                            if let Err(e) = crate::core::agent::workspace::library::attach(
-                                                &store, &role, &self.account, cid, self.group, &question, previous, &mut snap,
-                                            ) {
-                                                tracing::warn!(code=e.0,"library_context_unavailable");
+                                            if let Err(e) =
+                                                crate::core::agent::workspace::library::attach(
+                                                    &store,
+                                                    &role,
+                                                    &self.account,
+                                                    cid,
+                                                    self.group,
+                                                    &question,
+                                                    previous,
+                                                    &mut snap,
+                                                )
+                                            {
+                                                tracing::warn!(
+                                                    code = e.0,
+                                                    "library_context_unavailable"
+                                                );
                                                 snap["library"] = json!({"trace":null});
                                             }
                                         }
@@ -3205,19 +3341,27 @@ impl BotService {
         if self.group && incoming.iter().any(|b| !self.addressed(b)) {
             record["status"] = json!("skipped_by_rule");
             self.write_journal(journal_path, record)?;
-            self.resolve_pending_bubbles(incoming,"handoff",Some("group nickname changed"))?;
+            self.resolve_pending_bubbles(incoming, "handoff", Some("group nickname changed"))?;
             return Ok(None);
         }
         if let Some(source) = incoming.first().filter(|b| reply_routing::quoted(b)) {
             let prep = async {
                 let target = self.quote_target(source, &fresh)?;
-                capture.prepare_quote(json!({"target":target,"snapshot_id":fresh.snapshot_id,
-                    "window_id":fresh.window_id})).await
-            }.await;
+                capture
+                    .prepare_quote(json!({"target":target,"snapshot_id":fresh.snapshot_id,
+                    "window_id":fresh.window_id}))
+                    .await
+            }
+            .await;
             if let Err(err) = prep {
                 tracing::warn!(reason=%err,"native_quote_not_ready");
-                self.defer_unsent(pending, journal_path, record, json!({"status":"not_sent"}),
-                    Some("native quote not verified".into()))?;
+                self.defer_unsent(
+                    pending,
+                    journal_path,
+                    record,
+                    json!({"status":"not_sent"}),
+                    Some("native quote not verified".into()),
+                )?;
                 return Ok(None);
             }
             record["native_quote"] = json!(true);
@@ -3320,7 +3464,9 @@ impl BotService {
                 &self.contact_id,
                 self.group,
             );
-        } else if self.model_pool.is_some() && reply_pacing::definitely_unsent(&receipt, result.as_ref()) {
+        } else if self.model_pool.is_some()
+            && reply_pacing::definitely_unsent(&receipt, result.as_ref())
+        {
             // Return the desktop to the coordinator. Recheck the same input, route,
             // handoff and visible conversation before replaying this exact draft.
             self.defer_unsent(pending, journal_path, record, receipt, send_err)?;
@@ -3439,10 +3585,16 @@ impl BotService {
                 record["status"] = json!("unknown");
                 record["durable_status"] = receipt;
                 self.write_journal(journal_path, record)?;
-                self.resolve_pending_bubbles(&pending.bubbles, "unresolved", Some("unknown send outcome"))?;
+                self.resolve_pending_bubbles(
+                    &pending.bubbles,
+                    "unresolved",
+                    Some("unknown send outcome"),
+                )?;
             }
             self.watch_echo(key, (self.clock)());
-            if incoming.first().is_some_and(reply_routing::quoted) && record["status"]=="triggered" {
+            if incoming.first().is_some_and(reply_routing::quoted)
+                && record["status"] == "triggered"
+            {
                 self.clear_pending_retry();
                 self.recover_pending()?;
             }
@@ -3892,8 +4044,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_agent_provider_routes_snapshot_and_credentials() {
-        use crate::core::brain_profiles::{AccountContext, legacy_seed};
         use crate::brain::snapshot::{SyntheticInput, compile};
+        use crate::core::brain_profiles::{AccountContext, legacy_seed};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let td = TestDir::new();
@@ -3917,10 +4069,22 @@ mod tests {
             role.role_id = format!("role_{name}");
             role.model_ref = format!("provider:{id}:org/{name}:v2");
             let role = role.seal().unwrap();
-            let snapshot = compile(&role, &[], "fixture", SyntheticInput {
-                text: "hello".into(), chat_kind: "private".into(), files: vec![],
-                images: vec![], failed: vec![], context: vec![], friend_memory: vec![],
-            }, 10).unwrap();
+            let snapshot = compile(
+                &role,
+                &[],
+                "fixture",
+                SyntheticInput {
+                    text: "hello".into(),
+                    chat_kind: "private".into(),
+                    files: vec![],
+                    images: vec![],
+                    failed: vec![],
+                    context: vec![],
+                    friend_memory: vec![],
+                },
+                10,
+            )
+            .unwrap();
             assert!(!snapshot.to_string().contains("api_key"));
             snapshots.push(snapshot);
         }
@@ -3935,7 +4099,7 @@ mod tests {
         let config = BotConfig::load(path).unwrap();
         let svc = BotService::new(config, None, None, None, None, None).unwrap();
         let server = tokio::spawn(async move {
-            for name in ["alpha","beta","alpha"] {
+            for name in ["alpha", "beta", "alpha"] {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let mut bytes = vec![];
                 let mut buf = [0u8; 4096];
@@ -3948,7 +4112,11 @@ mod tests {
                         && let Ok(payload) = serde_json::from_str::<Value>(body)
                     {
                         assert!(headers.starts_with(&format!("POST /{name}/chat/completions ")));
-                        assert!(headers.to_lowercase().contains(&format!("authorization: bearer fixture-{name}\r\n")));
+                        assert!(
+                            headers
+                                .to_lowercase()
+                                .contains(&format!("authorization: bearer fixture-{name}\r\n"))
+                        );
                         assert_eq!(payload["model"], format!("org/{name}:v2"));
                         assert!(body.contains("runtime_clock") && body.contains(" 星期"));
                         assert!(!body.contains("YYYY-MM-DD 星期几"));
@@ -3957,23 +4125,43 @@ mod tests {
                     }
                 }
                 let body = json!({"model":name,"choices":[{"finish_reason":"stop",
-                    "message":{"content":"{\"reply\":\"收到\"}"}}]}).to_string();
+                    "message":{"content":"{\"reply\":\"收到\"}"}}]})
+                .to_string();
                 stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
             }
         });
-        for index in [0,1,0] {
+        for index in [0, 1, 0] {
             let snap = snapshots[index].clone();
-            let resolved = crate::core::config::snapshot_model(&svc.config.model_providers, Some(&snap)).unwrap().unwrap();
+            let resolved =
+                crate::core::config::snapshot_model(&svc.config.model_providers, Some(&snap))
+                    .unwrap()
+                    .unwrap();
             assert_eq!(resolved.images_per_model_call, index + 1);
-            let (reply, _) = svc.model_worker().generate("test".into(),
-                vec![test_bubble("hello", "inbound_visual")], vec![], vec![], vec![], vec![], Some(snap)
-            ).await.unwrap();
-            assert_eq!(reply.metadata["requested_model"], resolved.model_config.model.unwrap());
+            let (reply, _) = svc
+                .model_worker()
+                .generate(
+                    "test".into(),
+                    vec![test_bubble("hello", "inbound_visual")],
+                    vec![],
+                    vec![],
+                    vec![],
+                    vec![],
+                    Some(snap),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                reply.metadata["requested_model"],
+                resolved.model_config.model.unwrap()
+            );
             assert_eq!(svc.config.model_config.model.as_deref(), Some("wrong"));
         }
         server.await.unwrap();
         let missing = json!({"model_ref":"provider:legacy:unknown"});
-        assert!(crate::core::config::snapshot_model(&svc.config.model_providers, Some(&missing)).is_err());
+        assert!(
+            crate::core::config::snapshot_model(&svc.config.model_providers, Some(&missing))
+                .is_err()
+        );
     }
 
     fn default_brain(reply_text: &'static str) -> BrainFn {
@@ -5604,9 +5792,13 @@ mod tests {
         let old = test_frame(vec![test_bubble("old", "inbound_visual")], "示例群 (3)");
         svc.advance(old).unwrap();
 
-        write_private(svc.root.join("group-member.json"), &json!({
-            "account_id":svc.account,"contact_id":svc.contact_id,"name":"享味来"
-        })).unwrap();
+        write_private(
+            svc.root.join("group-member.json"),
+            &json!({
+                "account_id":svc.account,"contact_id":svc.contact_id,"name":"享味来"
+            }),
+        )
+        .unwrap();
         let mut asked = test_bubble("@享味来 有货吗", "inbound_visual");
         asked.sender = Some("示例联系人甲".to_string());
         let new_f = test_frame(
@@ -11087,44 +11279,84 @@ mod tests {
 
     #[tokio::test]
     async fn agent_shipment_through_real_session_and_send_guard() {
-        use crate::core::{agent,brain_profiles as bp};
+        use crate::core::{agent, brain_profiles as bp};
         let td = TestDir::new();
         let mut cfg = fixture_config(td.path());
         let root = cfg.state_dir.clone();
         fs::create_dir_all(&root).unwrap();
-        fs::set_permissions(&root,fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
         let history = Arc::new(HistoryStore::open(&root).unwrap());
         history.migrate().unwrap();
         let name = "示例联系人甲";
-        let cid = history.ensure_contact("fixture", &json!({"recipient":name,"kind":"private"}),false).unwrap();
+        let cid = history
+            .ensure_contact(
+                "fixture",
+                &json!({"recipient":name,"kind":"private"}),
+                false,
+            )
+            .unwrap();
         history.connection().lock().unwrap().execute(
             "INSERT INTO contact_profiles(contact_id,account_id,wechat_id,category,nickname,identity,first_synced_at,last_synced_at) VALUES(?1,'fixture','wx_fixture','personal',?2,'strong',1,1)",
             rusqlite::params![cid,name]).unwrap();
-        let subject=bp::sha256(&bp::canonical(&("fixture",&cid,"east")).unwrap());
-        let (url,task)=agent::tests::gateway(true,false,subject);
-        let store=bp::Store::open(&root).unwrap();
-        let ctx=bp::AccountContext::new("fixture".into()).unwrap();
+        let subject = bp::sha256(&bp::canonical(&("fixture", &cid, "east")).unwrap());
+        let (url, task) = agent::tests::gateway(true, false, subject);
+        let store = bp::Store::open(&root).unwrap();
+        let ctx = bp::AccountContext::new("fixture".into()).unwrap();
         let lib=agent::control(&store,&ctx,&json!({"op":"connect","generation":0,"account_id":"fixture","merchant":"east","endpoint":url})).unwrap();
-        let mut role=bp::legacy_seed(&ctx,true,1).unwrap();
+        let mut role = bp::legacy_seed(&ctx, true, 1).unwrap();
         agent::prepare(&store,&ctx,&mut role,Some(&json!({"skills":[lib["catalog"]["skills"][1]["digest"]],"connection":lib["catalog"]["connection"]["id"]}))).unwrap();
-        let reference=role.reference();
-        let access=crate::core::control::ControlContactAccess{account_id:"fixture".into(),brain_access:None,conn:None};
-        for mutation in [bp::Mutation::SaveRole(role.seal().unwrap()),bp::Mutation::SaveBindings(bp::BindingSet{default:Some(reference),overrides:vec![]}),bp::Mutation::Activate] {
-            store.write(&ctx,&bp::WriteRequest{mutation,expected_generation:store.generation().unwrap(),request_id:uuid::Uuid::new_v4().to_string()},&access,1).unwrap();
+        let reference = role.reference();
+        let access = crate::core::control::ControlContactAccess {
+            account_id: "fixture".into(),
+            brain_access: None,
+            conn: None,
+        };
+        for mutation in [
+            bp::Mutation::SaveRole(role.seal().unwrap()),
+            bp::Mutation::SaveBindings(bp::BindingSet {
+                default: Some(reference),
+                overrides: vec![],
+            }),
+            bp::Mutation::Activate,
+        ] {
+            store
+                .write(
+                    &ctx,
+                    &bp::WriteRequest {
+                        mutation,
+                        expected_generation: store.generation().unwrap(),
+                        request_id: uuid::Uuid::new_v4().to_string(),
+                    },
+                    &access,
+                    1,
+                )
+                .unwrap();
         }
-        cfg.state_dir=root.join("sessions").join(&cid);
-        let mut svc=BotService::new(cfg,None,Some(history),Some(cid),None,None).unwrap();
-        svc.brain=Some(Arc::new(|_|panic!("must not send the private order to the model")));
-        svc.sleep=Arc::new(|_|Box::pin(async {}));
-        svc.advance(test_frame(vec![test_bubble("old","inbound_visual")],name)).unwrap();
-        let frame=test_frame(vec![test_bubble("old","inbound_visual"),test_bubble("订单 10286 到哪了","inbound_visual")],name);
-        let mut capture=MockCapture::new(vec![frame.clone(),frame.clone(),frame]);
-        let client=MockToolClient::new_default();
-        svc.cycle(&client,&mut capture).await.unwrap();
-        let calls=client.calls.lock().unwrap();
-        let sent:Vec<_>=calls.iter().filter(|(tool,_)|tool=="send_message").collect();
-        assert_eq!(sent.len(),1);
-        assert_eq!(sent[0].1["message"],"您的包裹正在运输中。预计明天送达。");
+        cfg.state_dir = root.join("sessions").join(&cid);
+        let mut svc = BotService::new(cfg, None, Some(history), Some(cid), None, None).unwrap();
+        svc.brain = Some(Arc::new(|_| {
+            panic!("must not send the private order to the model")
+        }));
+        svc.sleep = Arc::new(|_| Box::pin(async {}));
+        svc.advance(test_frame(vec![test_bubble("old", "inbound_visual")], name))
+            .unwrap();
+        let frame = test_frame(
+            vec![
+                test_bubble("old", "inbound_visual"),
+                test_bubble("订单 10286 到哪了", "inbound_visual"),
+            ],
+            name,
+        );
+        let mut capture = MockCapture::new(vec![frame.clone(), frame.clone(), frame]);
+        let client = MockToolClient::new_default();
+        svc.cycle(&client, &mut capture).await.unwrap();
+        let calls = client.calls.lock().unwrap();
+        let sent: Vec<_> = calls
+            .iter()
+            .filter(|(tool, _)| tool == "send_message")
+            .collect();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1["message"], "您的包裹正在运输中。预计明天送达。");
         task.join().unwrap();
     }
 

@@ -928,7 +928,12 @@ mod tests {
     #[test]
     fn policy_test_exact_allowlist_and_private_title() {
         let policy = Policy::new("fixture", "示例联系人甲", "Bot验证1104", None, false).unwrap();
-        for title in ["其他人", "示例联系人甲群", "示例联系人甲 (3)", "示例联系人甲2"] {
+        for title in [
+            "其他人",
+            "示例联系人甲群",
+            "示例联系人甲 (3)",
+            "示例联系人甲2",
+        ] {
             let res = policy.check_frame(&make_frame(vec![], Some(title)));
             assert!(
                 matches!(res, Err(PolicyError::InvalidFrame(ref msg)) if msg.contains("allowlisted title"))
@@ -1210,7 +1215,10 @@ mod tests {
             "fixture",
             "🍓示例联系人甲",
             "service",
-            Some(vec!["🍓示例联系人甲".to_string(), "示例联系人甲".to_string()]),
+            Some(vec![
+                "🍓示例联系人甲".to_string(),
+                "示例联系人甲".to_string(),
+            ]),
             false,
         )
         .unwrap();

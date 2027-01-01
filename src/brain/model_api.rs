@@ -582,7 +582,10 @@ pub async fn generate_json_with_system(
         if has_tool_calls {
             bail!("expected model text without tool calls");
         }
-        let Some(content) = message.and_then(|m| m.get("content")).and_then(Value::as_str) else {
+        let Some(content) = message
+            .and_then(|m| m.get("content"))
+            .and_then(Value::as_str)
+        else {
             bail!("expected model text without tool calls");
         };
         last_content = content.to_string();
@@ -645,7 +648,9 @@ pub async fn generate_codex_json(prompt: &str, schema: &Value) -> Result<Value> 
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    let mut child = cmd.spawn().map_err(|_| anyhow::anyhow!("memory model unavailable"))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|_| anyhow::anyhow!("memory model unavailable"))?;
     let mut stdin = child.stdin.take().context("missing child stdin")?;
     let prompt_bytes = prompt.as_bytes().to_vec();
     let communicate = async move {
@@ -669,7 +674,8 @@ pub async fn generate_codex_json(prompt: &str, schema: &Value) -> Result<Value> 
         bail!("memory model failed");
     }
     let raw_out = std::fs::read_to_string(&output)?;
-    let parsed: Value = serde_json::from_str(&raw_out).context("memory model returned invalid JSON")?;
+    let parsed: Value =
+        serde_json::from_str(&raw_out).context("memory model returned invalid JSON")?;
     if !parsed.is_object() {
         bail!("memory model returned non-object JSON");
     }

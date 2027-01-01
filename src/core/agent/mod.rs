@@ -176,7 +176,10 @@ impl Catalog {
             for s in &cat.skills {
                 require(s.digest == s.clone().seal()?.digest, "integrity_mismatch")?
             }
-            require(cat.connections.len() <= MAX_CONNECTIONS, "storage_capacity_exceeded")?;
+            require(
+                cat.connections.len() <= MAX_CONNECTIONS,
+                "storage_capacity_exceeded",
+            )?;
             return Ok(cat);
         }
         Ok(Self {
@@ -278,7 +281,8 @@ fn validate_fields(req: &Value) -> Result<Value> {
     let mut endpoint_norm = String::new();
     let mut merchant_norm: Option<String> = None;
     if let Some(kind) = kind {
-        let name_source = if name_raw.trim().is_empty() && kind == connector::Kind::ReadonlyGateway {
+        let name_source = if name_raw.trim().is_empty() && kind == connector::Kind::ReadonlyGateway
+        {
             merchant_raw.unwrap_or("")
         } else {
             name_raw
@@ -364,7 +368,19 @@ pub(crate) fn control(store: &Store, ctx: &AccountContext, req: &Value) -> Resul
     if let Some(requested) = req.get("account_id").and_then(Value::as_str) {
         require(requested == account, "not_found")?;
     }
-    if write && matches!(op, "connect" | "update" | "disconnect" | "probe" | "mcp-approve" | "set-credential-status" | "import" | "toggle") {
+    if write
+        && matches!(
+            op,
+            "connect"
+                | "update"
+                | "disconnect"
+                | "probe"
+                | "mcp-approve"
+                | "set-credential-status"
+                | "import"
+                | "toggle"
+        )
+    {
         require(
             req["generation"].as_u64() == Some(cat.generation),
             "revision_conflict",
@@ -423,7 +439,10 @@ pub(crate) fn control(store: &Store, ctx: &AccountContext, req: &Value) -> Resul
                 require(normalized == current.endpoint, "immutable_endpoint")?;
             }
             if let Some(merchant) = req.get("merchant").and_then(Value::as_str) {
-                require(current.merchant.as_deref() == Some(merchant), "immutable_endpoint")?;
+                require(
+                    current.merchant.as_deref() == Some(merchant),
+                    "immutable_endpoint",
+                )?;
             }
             let name = connector::connection_name(field("name")?)?;
             let target = cat
@@ -442,7 +461,9 @@ pub(crate) fn control(store: &Store, ctx: &AccountContext, req: &Value) -> Resul
         }
         "set-credential-status" => {
             let id = field("id")?;
-            let configured = req["configured"].as_bool().ok_or(Error("invalid_arguments"))?;
+            let configured = req["configured"]
+                .as_bool()
+                .ok_or(Error("invalid_arguments"))?;
             let target = cat
                 .connections
                 .iter_mut()
@@ -490,11 +511,12 @@ pub(crate) fn control(store: &Store, ctx: &AccountContext, req: &Value) -> Resul
                     }
                 }
                 Err(error) => {
-                    entry.status = if matches!(error.0, "authorization_required" | "credential_required") {
-                        "needs_authorization".into()
-                    } else {
-                        "failed".into()
-                    };
+                    entry.status =
+                        if matches!(error.0, "authorization_required" | "credential_required") {
+                            "needs_authorization".into()
+                        } else {
+                            "failed".into()
+                        };
                     entry.status_message = error.0.to_string();
                     persist_catalog(store, account, &mut cat)?;
                     return Err(error);
@@ -505,7 +527,9 @@ pub(crate) fn control(store: &Store, ctx: &AccountContext, req: &Value) -> Resul
         }
         "mcp-approve" => {
             let id = field("id")?;
-            let approve = req["approve"].as_array().ok_or(Error("invalid_arguments"))?;
+            let approve = req["approve"]
+                .as_array()
+                .ok_or(Error("invalid_arguments"))?;
             let target = cat
                 .connections
                 .iter()
@@ -515,8 +539,14 @@ pub(crate) fn control(store: &Store, ctx: &AccountContext, req: &Value) -> Resul
             require(target.kind == connector::Kind::Mcp, "invalid_kind")?;
             let mut wanted: Vec<(String, String)> = Vec::new();
             for item in approve {
-                let name = item["name"].as_str().ok_or(Error("invalid_arguments"))?.to_string();
-                let digest = item["digest"].as_str().ok_or(Error("invalid_arguments"))?.to_string();
+                let name = item["name"]
+                    .as_str()
+                    .ok_or(Error("invalid_arguments"))?
+                    .to_string();
+                let digest = item["digest"]
+                    .as_str()
+                    .ok_or(Error("invalid_arguments"))?
+                    .to_string();
                 wanted.push((name, digest));
             }
             for (name, digest) in &wanted {
@@ -538,7 +568,10 @@ pub(crate) fn control(store: &Store, ctx: &AccountContext, req: &Value) -> Resul
                     tool.status = "unavailable".into();
                     continue;
                 }
-                if wanted.iter().any(|(name, digest)| name == &tool.name && digest == &tool.digest) {
+                if wanted
+                    .iter()
+                    .any(|(name, digest)| name == &tool.name && digest == &tool.digest)
+                {
                     tool.status = "approved".into();
                     tool.reason.clear();
                 } else if tool.status == "approved" {

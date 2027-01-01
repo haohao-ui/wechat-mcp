@@ -24,8 +24,15 @@ fn guarded_send() -> bool {
 pub(crate) fn quote_tag(text: &str) -> String {
     use sha2::{Digest, Sha256};
     use unicode_normalization::UnicodeNormalization;
-    let compact:String = text.nfkc().filter(|c| !c.is_whitespace()).take(12).collect();
-    Sha256::digest(compact.as_bytes())[..12].iter().map(|b| format!("{b:02x}")).collect()
+    let compact: String = text
+        .nfkc()
+        .filter(|c| !c.is_whitespace())
+        .take(12)
+        .collect();
+    Sha256::digest(compact.as_bytes())[..12]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 #[repr(C)]
@@ -330,7 +337,10 @@ pub async fn activate_wechat() -> Result<()> {
         .await
         .context("微信前台激活助手未就绪")?;
     if !output.status.success() {
-        bail!("微信前台激活失败 {}", String::from_utf8_lossy(&output.stderr).trim());
+        bail!(
+            "微信前台激活失败 {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
     }
     Ok(())
 }
@@ -619,7 +629,9 @@ async fn prepare_and_fill_input(recipient: &str, message: &str) -> Result<(), Se
 
     let started = std::time::Instant::now();
     activate_wechat().await.map_err(SendError::NotSent)?;
-    let window = navigation::text_window(recipient).await.map_err(SendError::NotSent)?;
+    let window = navigation::text_window(recipient)
+        .await
+        .map_err(SendError::NotSent)?;
     let located_ms = started.elapsed().as_millis() as u64;
     let input_x = window.rect.x + 450.0;
     let input_y = window.rect.y + window.rect.height - 80.0;
@@ -637,11 +649,22 @@ async fn prepare_and_fill_input(recipient: &str, message: &str) -> Result<(), Se
     // Never clear a draft in another conversation if the user switched.
     let input_ms = started.elapsed().as_millis() as u64 - located_ms;
     if let Some(tag) = QUOTE_TAG.try_with(Clone::clone).ok().flatten() {
-        navigation::verify_quote(&window, &tag).await.map_err(SendError::NotSent)?;
+        navigation::verify_quote(&window, &tag)
+            .await
+            .map_err(SendError::NotSent)?;
     }
-    verify_chat_title(recipient).await.map_err(SendError::NotSent)?;
-    navigation::unchanged_window(&window).await.map_err(SendError::NotSent)?;
-    tracing::info!(located_ms, input_ms, total_ms = started.elapsed().as_millis() as u64, "text_fill_timing");
+    verify_chat_title(recipient)
+        .await
+        .map_err(SendError::NotSent)?;
+    navigation::unchanged_window(&window)
+        .await
+        .map_err(SendError::NotSent)?;
+    tracing::info!(
+        located_ms,
+        input_ms,
+        total_ms = started.elapsed().as_millis() as u64,
+        "text_fill_timing"
+    );
     Ok(())
 }
 
@@ -677,7 +700,9 @@ pub async fn fill_input_only(recipient: &str, message: &str) -> Result<()> {
         }
     }
     if is_transient_fill_interruption(&last_detail) {
-        anyhow::bail!("填入输入框时检测到鼠标/键盘正在被操作，未写入也未发送；请松开鼠标稍等 1 秒后再点一次「放进微信」");
+        anyhow::bail!(
+            "填入输入框时检测到鼠标/键盘正在被操作，未写入也未发送；请松开鼠标稍等 1 秒后再点一次「放进微信」"
+        );
     }
     anyhow::bail!("{last_detail}")
 }
@@ -704,7 +729,10 @@ pub async fn send_message(recipient: &str, message: &str) -> Result<(), SendErro
     let started = std::time::Instant::now();
     prepare_and_fill_input(recipient, message).await?;
     key_press("return").await.map_err(SendError::Unknown)?;
-    tracing::info!(total_ms = started.elapsed().as_millis() as u64, "text_send_timing");
+    tracing::info!(
+        total_ms = started.elapsed().as_millis() as u64,
+        "text_send_timing"
+    );
 
     info!("已触发微信发送操作，送达状态未验证");
     Ok(())
@@ -914,7 +942,11 @@ fn match_name_column<'a>(items: &'a [OcrItem], recipient: &str) -> NameColumnMat
     match_name_column_at_height(items, recipient, 580.)
 }
 
-fn match_name_column_at_height<'a>(items: &'a [OcrItem], recipient: &str, height: f64) -> NameColumnMatch<'a> {
+fn match_name_column_at_height<'a>(
+    items: &'a [OcrItem],
+    recipient: &str,
+    height: f64,
+) -> NameColumnMatch<'a> {
     let recipient = normalize_chat_name(recipient);
     if recipient.is_empty() {
         return NameColumnMatch::Missing;
@@ -988,11 +1020,18 @@ fn longest_cjk_run(text: &str) -> &str {
 
 fn check_chat_title(title: &str, recipient: &str) -> Result<()> {
     if let Some(group) = GROUP_SEND.try_with(|value| *value).ok().flatten() {
-        let has_count = [('(', ')'), ('（', '）')].into_iter().any(|(open,close)| {
-            title.trim().strip_suffix(close).and_then(|body| body.rsplit_once(open))
-                .is_some_and(|(_,count)| !count.trim().is_empty() && count.trim().chars().all(|ch|ch.is_ascii_digit()))
+        let has_count = [('(', ')'), ('（', '）')].into_iter().any(|(open, close)| {
+            title
+                .trim()
+                .strip_suffix(close)
+                .and_then(|body| body.rsplit_once(open))
+                .is_some_and(|(_, count)| {
+                    !count.trim().is_empty() && count.trim().chars().all(|ch| ch.is_ascii_digit())
+                })
         });
-        if group != has_count { bail!("聊天类型与目标不符，未触发发送"); }
+        if group != has_count {
+            bail!("聊天类型与目标不符，未触发发送");
+        }
     }
     if !title_matches_recipient(title, recipient) {
         bail!(
@@ -1630,7 +1669,12 @@ pub async fn inspect_active_chat() -> Result<ActiveChatProbe> {
         .map(normalize_chat_name)
         .filter(|name| !name.is_empty());
     Ok(ActiveChatProbe {
-        window: (window.rect.x, window.rect.y, window.rect.width, window.rect.height),
+        window: (
+            window.rect.x,
+            window.rect.y,
+            window.rect.width,
+            window.rect.height,
+        ),
         recipient,
         title,
         text_lines,
@@ -2278,13 +2322,28 @@ mod send_safety_tests {
 
     #[test]
     fn title_does_not_accept_a_fragment_or_a_matching_secondary_label() {
-        assert!(verify_title_items(vec![item("◎",0.86,0.38),item("张三",0.1,0.38)],"张三").is_ok());
-        assert!(verify_title_items(vec![item("®、 AB",0.81,0.37),item("张三",0.1,0.38)],"张三").is_ok());
-        assert!(verify_title_items(vec![item("张三",0.81,0.38)],"张三").is_err());
+        assert!(
+            verify_title_items(vec![item("◎", 0.86, 0.38), item("张三", 0.1, 0.38)], "张三")
+                .is_ok()
+        );
+        assert!(
+            verify_title_items(
+                vec![item("®、 AB", 0.81, 0.37), item("张三", 0.1, 0.38)],
+                "张三"
+            )
+            .is_ok()
+        );
+        assert!(verify_title_items(vec![item("张三", 0.81, 0.38)], "张三").is_err());
         for title in ["张三VIP", "A张三", "张三2", "张三-客服"] {
-            assert!(verify_title_items(vec![item(title,0.1,0.1)],"张三").is_err());
+            assert!(verify_title_items(vec![item(title, 0.1, 0.1)], "张三").is_err());
         }
-        assert!(verify_title_items(vec![item("张三",0.1,0.1),item("聊天记录",0.4,0.1)],"张三").is_err());
+        assert!(
+            verify_title_items(
+                vec![item("张三", 0.1, 0.1), item("聊天记录", 0.4, 0.1)],
+                "张三"
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -2498,11 +2557,13 @@ mod send_safety_tests {
 
 #[tokio::test]
 async fn automatic_send_cannot_cross_chat_types() {
-    for group in [true,false] {
-        GROUP_SEND.scope(Some(group),async{
-            assert_eq!(check_chat_title("同名 (3)","同名").is_ok(),group);
-            assert_eq!(check_chat_title("同名","同名").is_ok(),!group);
-        }).await;
+    for group in [true, false] {
+        GROUP_SEND
+            .scope(Some(group), async {
+                assert_eq!(check_chat_title("同名 (3)", "同名").is_ok(), group);
+                assert_eq!(check_chat_title("同名", "同名").is_ok(), !group);
+            })
+            .await;
     }
 }
 
@@ -2513,8 +2574,14 @@ mod fill_retry_tests {
         assert!(super::is_transient_fill_interruption(
             "wechat_click input-text 退出状态异常: Some(1): wechat_click: user_input_detected"
         ));
-        assert!(super::is_transient_fill_interruption("wechat_click: target_not_reached"));
-        assert!(!super::is_transient_fill_interruption("wechat_click: input_readback_mismatch"));
-        assert!(!super::is_transient_fill_interruption("wechat_click: frontmost_not_wechat"));
+        assert!(super::is_transient_fill_interruption(
+            "wechat_click: target_not_reached"
+        ));
+        assert!(!super::is_transient_fill_interruption(
+            "wechat_click: input_readback_mismatch"
+        ));
+        assert!(!super::is_transient_fill_interruption(
+            "wechat_click: frontmost_not_wechat"
+        ));
     }
 }

@@ -2,7 +2,10 @@
 use std::{
     path::PathBuf,
     process::Stdio,
-    sync::{OnceLock, atomic::{AtomicBool, Ordering}},
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 

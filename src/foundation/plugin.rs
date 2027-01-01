@@ -51,7 +51,11 @@ pub struct PluginHost {
 }
 
 impl PluginHost {
-    pub fn register(&mut self, plugin: Arc<dyn AgentPlugin>, tools: &mut ToolRegistry) -> Result<()> {
+    pub fn register(
+        &mut self,
+        plugin: Arc<dyn AgentPlugin>,
+        tools: &mut ToolRegistry,
+    ) -> Result<()> {
         let id = plugin.metadata().id.as_str();
         if self.plugins.iter().any(|p| p.metadata().id == id) {
             anyhow::bail!("重复注册插件: {id}");

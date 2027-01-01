@@ -58,8 +58,12 @@ const RISKY_KEYWORDS: &[&str] = &[
     "一定帮您",
 ];
 
-const SALES_SPEAKERS: &[&str] = &["我", "销售", "本人", "me", "sales", "agent", "self", "owner", "客服"];
-const CUSTOMER_SPEAKERS: &[&str] = &["客户", "顾客", "对方", "customer", "buyer", "user", "client"];
+const SALES_SPEAKERS: &[&str] = &[
+    "我", "销售", "本人", "me", "sales", "agent", "self", "owner", "客服",
+];
+const CUSTOMER_SPEAKERS: &[&str] = &[
+    "客户", "顾客", "对方", "customer", "buyer", "user", "client",
+];
 
 #[derive(Debug, Clone, Default)]
 pub struct LearningState {
@@ -120,7 +124,11 @@ fn load_state_conn(conn: &Connection, workspace_id: &str) -> Result<Option<Learn
         .optional()?)
 }
 
-fn ensure_state_conn(conn: &Connection, workspace_id: &str, account_id: &str) -> Result<LearningState> {
+fn ensure_state_conn(
+    conn: &Connection,
+    workspace_id: &str,
+    account_id: &str,
+) -> Result<LearningState> {
     if let Some(state) = load_state_conn(conn, workspace_id)? {
         return Ok(state);
     }
@@ -169,15 +177,20 @@ fn save_operator_conn(conn: &Connection, state: &LearningState) -> Result<()> {
     Ok(())
 }
 
-pub async fn load_state(store: &std::sync::Arc<Store>, workspace_id: &str) -> Result<Option<LearningState>> {
+pub async fn load_state(
+    store: &std::sync::Arc<Store>,
+    workspace_id: &str,
+) -> Result<Option<LearningState>> {
     let ws = workspace_id.to_string();
-    store
-        .run(move |conn| load_state_conn(conn, &ws))
-        .await
+    store.run(move |conn| load_state_conn(conn, &ws)).await
 }
 
 /// 判断当前会话是否为群聊（历史库联系人类型）。群聊首版不参加个人销售学习。
-pub fn history_contact_is_group(state_dir: &std::path::Path, account_id: &str, recipient: &str) -> bool {
+pub fn history_contact_is_group(
+    state_dir: &std::path::Path,
+    account_id: &str,
+    recipient: &str,
+) -> bool {
     let db = state_dir.join("history").join("history.sqlite3");
     if !db.is_file() {
         return false;
@@ -186,7 +199,12 @@ pub fn history_contact_is_group(state_dir: &std::path::Path, account_id: &str, r
     let effective_account = fs::read_to_string(state_dir.join("current-account.json"))
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|value| value.get("account_id").and_then(Value::as_str).map(str::to_string))
+        .and_then(|value| {
+            value
+                .get("account_id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
         .unwrap_or_else(|| account_id.to_string());
     let account_id = effective_account.as_str();
     let Ok(conn) = rusqlite::Connection::open_with_flags(
@@ -255,19 +273,69 @@ pub(crate) fn is_risky_sales_text(text: &str) -> bool {
 pub fn infer_scene(customer_text: &str, sales_text: &str) -> String {
     let input = format!("{}\n{}", customer_text, sales_text);
     let has = |keywords: &[&str]| keywords.iter().any(|k| input.contains(k));
-    if has(&["退货", "退款", "换货", "售后", "投诉", "质量问题", "坏了", "破损", "漏发", "少发", "不满意", "差评"]) {
+    if has(&[
+        "退货",
+        "退款",
+        "换货",
+        "售后",
+        "投诉",
+        "质量问题",
+        "坏了",
+        "破损",
+        "漏发",
+        "少发",
+        "不满意",
+        "差评",
+    ]) {
         return "after_sales".into();
     }
-    if has(&["贵", "便宜", "优惠", "折扣", "差价", "相差", "为什么", "费用", "涨价", "降价", "不太划算"]) {
+    if has(&[
+        "贵",
+        "便宜",
+        "优惠",
+        "折扣",
+        "差价",
+        "相差",
+        "为什么",
+        "费用",
+        "涨价",
+        "降价",
+        "不太划算",
+    ]) {
         return "price_objection".into();
     }
-    if has(&["地址", "收货", "电话", "下单", "付款", "订单", "发货", "交期", "物流", "快递", "开票", "发票", "登记", "定金", "尾款"]) {
+    if has(&[
+        "地址", "收货", "电话", "下单", "付款", "订单", "发货", "交期", "物流", "快递", "开票",
+        "发票", "登记", "定金", "尾款",
+    ]) {
         return "order_followup".into();
     }
-    if has(&["单价", "总价", "合计", "报价", "多少钱", "价格", "采购", "数量", "型号", "sku", "个", "件"]) {
+    if has(&[
+        "单价",
+        "总价",
+        "合计",
+        "报价",
+        "多少钱",
+        "价格",
+        "采购",
+        "数量",
+        "型号",
+        "sku",
+        "个",
+        "件",
+    ]) {
         return "quantity_price".into();
     }
-    if has(&["在吗", "你好", "您好", "咨询", "想了解", "怎么卖", "第一次", "了解一下"]) {
+    if has(&[
+        "在吗",
+        "你好",
+        "您好",
+        "咨询",
+        "想了解",
+        "怎么卖",
+        "第一次",
+        "了解一下",
+    ]) {
         return "first_inquiry".into();
     }
     "general".into()
@@ -275,14 +343,32 @@ pub fn infer_scene(customer_text: &str, sales_text: &str) -> String {
 
 fn starts_with_greeting(text: &str) -> bool {
     let t = text.trim_start();
-    ["您好", "你好", "在的", "哈喽", "Hi", "hi", "Hello", "hello", "亲", "早上好", "下午好", "晚上好", "在吗"]
-        .iter()
-        .any(|greeting| t.starts_with(greeting))
+    [
+        "您好",
+        "你好",
+        "在的",
+        "哈喽",
+        "Hi",
+        "hi",
+        "Hello",
+        "hello",
+        "亲",
+        "早上好",
+        "下午好",
+        "晚上好",
+        "在吗",
+    ]
+    .iter()
+    .any(|greeting| t.starts_with(greeting))
 }
 
 fn ends_with_question(text: &str) -> bool {
     let t = text.trim();
-    t.contains('?') || t.contains('？') || t.ends_with('吗') || t.ends_with('呢') || t.ends_with('么')
+    t.contains('?')
+        || t.contains('？')
+        || t.ends_with('吗')
+        || t.ends_with('呢')
+        || t.ends_with('么')
 }
 
 fn char_len(text: &str) -> usize {
@@ -396,10 +482,16 @@ fn normalize_speaker(raw: &str, sales_speaker: Option<&str>) -> String {
             return "sales".into();
         }
     }
-    if SALES_SPEAKERS.iter().any(|s| lower == s.to_lowercase() || trimmed == *s) {
+    if SALES_SPEAKERS
+        .iter()
+        .any(|s| lower == s.to_lowercase() || trimmed == *s)
+    {
         return "sales".into();
     }
-    if CUSTOMER_SPEAKERS.iter().any(|s| lower == s.to_lowercase() || trimmed == *s) {
+    if CUSTOMER_SPEAKERS
+        .iter()
+        .any(|s| lower == s.to_lowercase() || trimmed == *s)
+    {
         return "customer".into();
     }
     "customer".into()
@@ -417,14 +509,23 @@ fn split_txt_speaker(line: &str) -> Option<(String, String)> {
     None
 }
 
-fn parse_csv_like(content: &str, delimiter: char, sales_speaker: Option<&str>, issues: &mut Vec<String>) -> Vec<RawTurn> {
+fn parse_csv_like(
+    content: &str,
+    delimiter: char,
+    sales_speaker: Option<&str>,
+    issues: &mut Vec<String>,
+) -> Vec<RawTurn> {
     let rows: Vec<Vec<String>> = if delimiter == ',' {
         documents::parse_csv_simple(content)
     } else {
         content
             .lines()
             .filter(|line| !line.trim().is_empty())
-            .map(|line| line.split(delimiter).map(|c| c.trim().trim_matches('"').to_string()).collect())
+            .map(|line| {
+                line.split(delimiter)
+                    .map(|c| c.trim().trim_matches('"').to_string())
+                    .collect()
+            })
             .collect()
     };
     let Some(header) = rows.first() else {
@@ -448,7 +549,11 @@ fn parse_csv_like(content: &str, delimiter: char, sales_speaker: Option<&str>, i
         if row.iter().all(|cell| cell.trim().is_empty()) {
             continue;
         }
-        let speaker = row.get(speaker_idx).map(String::as_str).unwrap_or("").trim();
+        let speaker = row
+            .get(speaker_idx)
+            .map(String::as_str)
+            .unwrap_or("")
+            .trim();
         let text = row.get(text_idx).map(String::as_str).unwrap_or("").trim();
         if speaker.is_empty() || text.is_empty() {
             issues.push(format!("第 {} 行缺少说话人或正文，已跳过", row_index + 1));
@@ -486,7 +591,11 @@ fn parse_csv_like(content: &str, delimiter: char, sales_speaker: Option<&str>, i
     turns
 }
 
-fn parse_jsonl(content: &str, sales_speaker: Option<&str>, issues: &mut Vec<String>) -> Vec<RawTurn> {
+fn parse_jsonl(
+    content: &str,
+    sales_speaker: Option<&str>,
+    issues: &mut Vec<String>,
+) -> Vec<RawTurn> {
     let mut turns = Vec::new();
     for (line_index, line) in content.lines().enumerate() {
         let line = line.trim();
@@ -497,10 +606,21 @@ fn parse_jsonl(content: &str, sales_speaker: Option<&str>, issues: &mut Vec<Stri
             issues.push(format!("第 {} 行不是有效 JSON，已跳过", line_index + 1));
             continue;
         };
-        let speaker = value.get("speaker").and_then(Value::as_str).unwrap_or("").trim();
-        let text = value.get("text").and_then(Value::as_str).unwrap_or("").trim();
+        let speaker = value
+            .get("speaker")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let text = value
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
         if speaker.is_empty() || text.is_empty() {
-            issues.push(format!("第 {} 行缺少 speaker 或 text，已跳过", line_index + 1));
+            issues.push(format!(
+                "第 {} 行缺少 speaker 或 text，已跳过",
+                line_index + 1
+            ));
             continue;
         }
         let thread = value
@@ -548,29 +668,45 @@ fn parse_txt(content: &str, sales_speaker: Option<&str>, issues: &mut Vec<String
         if line.is_empty() {
             continue;
         }
-        if let Some(rest) = line.strip_prefix("# thread=").or_else(|| line.strip_prefix("# thread:")) {
+        if let Some(rest) = line
+            .strip_prefix("# thread=")
+            .or_else(|| line.strip_prefix("# thread:"))
+        {
             let next = rest.trim();
             if !next.is_empty() {
                 thread = next.to_string();
             }
             continue;
         }
-        if let Some(rest) = line.strip_prefix("# date=").or_else(|| line.strip_prefix("# date:")) {
+        if let Some(rest) = line
+            .strip_prefix("# date=")
+            .or_else(|| line.strip_prefix("# date:"))
+        {
             date_ts = parse_timestamp(Some(&Value::String(rest.trim().to_string())));
             continue;
         }
         let Some((speaker_raw, text)) = split_txt_speaker(line) else {
-            issues.push(format!("第 {} 行缺少「说话人：正文」格式，已跳过", line_index + 1));
+            issues.push(format!(
+                "第 {} 行缺少「说话人：正文」格式，已跳过",
+                line_index + 1
+            ));
             continue;
         };
         if text.is_empty() {
             continue;
         }
-        let known = SALES_SPEAKERS.iter().any(|s| speaker_raw.eq_ignore_ascii_case(s) || speaker_raw == *s)
-            || CUSTOMER_SPEAKERS.iter().any(|s| speaker_raw.eq_ignore_ascii_case(s) || speaker_raw == *s)
+        let known = SALES_SPEAKERS
+            .iter()
+            .any(|s| speaker_raw.eq_ignore_ascii_case(s) || speaker_raw == *s)
+            || CUSTOMER_SPEAKERS
+                .iter()
+                .any(|s| speaker_raw.eq_ignore_ascii_case(s) || speaker_raw == *s)
             || sales_speaker.is_some_and(|me| speaker_raw == me.trim());
         if !known && unknown_seen.insert(speaker_raw.clone()) {
-            issues.push(format!("未识别的说话人「{}」按客户处理，可在文件开头标注或使用我/客户", speaker_raw));
+            issues.push(format!(
+                "未识别的说话人「{}」按客户处理，可在文件开头标注或使用我/客户",
+                speaker_raw
+            ));
         }
         turns.push(RawTurn {
             thread: thread.clone(),
@@ -584,7 +720,11 @@ fn parse_txt(content: &str, sales_speaker: Option<&str>, issues: &mut Vec<String
     turns
 }
 
-fn pair_turns(turns: Vec<RawTurn>, source_name: &str, issues: &mut Vec<String>) -> (Vec<ParsedSample>, usize) {
+fn pair_turns(
+    turns: Vec<RawTurn>,
+    source_name: &str,
+    issues: &mut Vec<String>,
+) -> (Vec<ParsedSample>, usize) {
     let mut samples = Vec::new();
     let mut skipped = 0usize;
     let mut states: BTreeMap<String, (Vec<String>, Option<i64>, Option<String>)> = BTreeMap::new();
@@ -594,7 +734,10 @@ fn pair_turns(turns: Vec<RawTurn>, source_name: &str, issues: &mut Vec<String>) 
             let (pending, pending_time, pending_scene) = &mut *entry;
             if pending.is_empty() {
                 skipped += 1;
-                issues.push(format!("会话「{}」中的销售回复前缺少客户问题，已跳过", turn.thread));
+                issues.push(format!(
+                    "会话「{}」中的销售回复前缺少客户问题，已跳过",
+                    turn.thread
+                ));
                 continue;
             }
             let customer = pending.join("\n");
@@ -620,7 +763,11 @@ fn pair_turns(turns: Vec<RawTurn>, source_name: &str, issues: &mut Vec<String>) 
                 occurred_at: ts,
                 workday: workday_from_ts(ts),
                 source_event: format!("{}:{}:{}", source_name, turn.thread, turn.event_id),
-                status: if risky { "needs_review".into() } else { "approved".into() },
+                status: if risky {
+                    "needs_review".into()
+                } else {
+                    "approved".into()
+                },
             });
             *pending_time = None;
             *pending_scene = None;
@@ -661,7 +808,10 @@ pub fn parse_import(
         bail!("import_too_large");
     }
     let (samples, skipped_rows) = pair_turns(turns, source_name, &mut issues);
-    let risky_samples = samples.iter().filter(|s| s.status == "needs_review").count();
+    let risky_samples = samples
+        .iter()
+        .filter(|s| s.status == "needs_review")
+        .count();
     Ok(ParsedImport {
         total_rows,
         skipped_rows,
@@ -738,7 +888,11 @@ struct CandidateSpec {
     oppose_last10: i64,
 }
 
-fn load_sample_rows(conn: &Connection, state: &LearningState, status: Option<&str>) -> Result<Vec<SampleRow>> {
+fn load_sample_rows(
+    conn: &Connection,
+    state: &LearningState,
+    status: Option<&str>,
+) -> Result<Vec<SampleRow>> {
     let mut sql = String::from(
         "SELECT sample_id, contact_key, scene, sales_text, occurred_at, workday, status
          FROM learning_samples WHERE workspace_id=?1 AND account_id=?2 AND operator_id=?3",
@@ -760,11 +914,22 @@ fn load_sample_rows(conn: &Connection, state: &LearningState, status: Option<&st
         })
     };
     let rows: Vec<SampleRow> = if let Some(status) = status {
-        stmt.query_map(params![state.workspace_id, state.account_id, state.operator_id, status], map)?
-            .collect::<rusqlite::Result<Vec<_>>>()?
+        stmt.query_map(
+            params![
+                state.workspace_id,
+                state.account_id,
+                state.operator_id,
+                status
+            ],
+            map,
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?
     } else {
-        stmt.query_map(params![state.workspace_id, state.account_id, state.operator_id], map)?
-            .collect::<rusqlite::Result<Vec<_>>>()?
+        stmt.query_map(
+            params![state.workspace_id, state.account_id, state.operator_id],
+            map,
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?
     };
     Ok(rows)
 }
@@ -781,7 +946,10 @@ fn balanced<'a>(samples: &'a [SampleRow], scene: Option<&str>) -> Vec<&'a Sample
                 continue;
             }
         }
-        by_contact.entry(&sample.contact_key).or_default().push(sample);
+        by_contact
+            .entry(&sample.contact_key)
+            .or_default()
+            .push(sample);
     }
     let mut out = Vec::new();
     for (_, mut group) in by_contact {
@@ -796,11 +964,19 @@ fn balanced<'a>(samples: &'a [SampleRow], scene: Option<&str>) -> Vec<&'a Sample
 }
 
 fn distinct_friends(samples: &[&SampleRow]) -> i64 {
-    samples.iter().map(|s| s.contact_key.as_str()).collect::<BTreeSet<_>>().len() as i64
+    samples
+        .iter()
+        .map(|s| s.contact_key.as_str())
+        .collect::<BTreeSet<_>>()
+        .len() as i64
 }
 
 fn distinct_days(samples: &[&SampleRow]) -> i64 {
-    samples.iter().map(|s| s.workday.as_str()).collect::<BTreeSet<_>>().len() as i64
+    samples
+        .iter()
+        .map(|s| s.workday.as_str())
+        .collect::<BTreeSet<_>>()
+        .len() as i64
 }
 
 fn evaluate_candidate(
@@ -958,8 +1134,12 @@ fn analyze_specs(samples: &[SampleRow]) -> Vec<CandidateSpec> {
                 "scope": "current_agent"
             }),
             |s: &str| {
-                ["单价", "总价", "合计", "元", "报价"].iter().any(|k| s.contains(k))
-                    && ["个", "件", "数量", "采购", "订"].iter().any(|k| s.contains(k))
+                ["单价", "总价", "合计", "元", "报价"]
+                    .iter()
+                    .any(|k| s.contains(k))
+                    && ["个", "件", "数量", "采购", "订"]
+                        .iter()
+                        .any(|k| s.contains(k))
             },
         ),
         (
@@ -975,7 +1155,13 @@ fn analyze_specs(samples: &[SampleRow]) -> Vec<CandidateSpec> {
                 "prohibit": ["promise_delivery_date"],
                 "scope": "current_agent"
             }),
-            |s: &str| ["地址", "收货", "电话", "登记", "订单", "开票", "发票", "付款"].iter().any(|k| s.contains(k)),
+            |s: &str| {
+                [
+                    "地址", "收货", "电话", "登记", "订单", "开票", "发票", "付款",
+                ]
+                .iter()
+                .any(|k| s.contains(k))
+            },
         ),
         (
             "first_inquiry",
@@ -990,7 +1176,12 @@ fn analyze_specs(samples: &[SampleRow]) -> Vec<CandidateSpec> {
                 "prohibit": ["invent_spec", "promise_discount"],
                 "scope": "current_agent"
             }),
-            |s: &str| ends_with_question(s) || ["数量", "型号", "规格", "需要"].iter().any(|k| s.contains(k)),
+            |s: &str| {
+                ends_with_question(s)
+                    || ["数量", "型号", "规格", "需要"]
+                        .iter()
+                        .any(|k| s.contains(k))
+            },
         ),
         (
             "after_sales",
@@ -1005,14 +1196,31 @@ fn analyze_specs(samples: &[SampleRow]) -> Vec<CandidateSpec> {
                 "prohibit": ["deny_liability", "promise_compensation"],
                 "scope": "current_agent"
             }),
-            |s: &str| ["抱歉", "不好意思", "理解", "核实", "处理", "登记", "售后", "退换", "检查", "反馈"].iter().any(|k| s.contains(k)),
+            |s: &str| {
+                [
+                    "抱歉",
+                    "不好意思",
+                    "理解",
+                    "核实",
+                    "处理",
+                    "登记",
+                    "售后",
+                    "退换",
+                    "检查",
+                    "反馈",
+                ]
+                .iter()
+                .any(|k| s.contains(k))
+            },
         ),
     ];
     for (scene, key, title, summary, rule, predicate) in strategies {
         let base = balanced(samples, Some(scene));
-        if let Some(spec) = evaluate_candidate(key, "strategy", scene, title, summary, rule, &base, |s| {
-            Some(predicate(&s.sales_text))
-        }) {
+        if let Some(spec) =
+            evaluate_candidate(key, "strategy", scene, title, summary, rule, &base, |s| {
+                Some(predicate(&s.sales_text))
+            })
+        {
             specs.push(spec);
         }
     }
@@ -1024,7 +1232,10 @@ fn load_suppressions(conn: &Connection, state: &LearningState) -> Result<BTreeSe
         "SELECT candidate_key FROM learning_suppressions WHERE workspace_id=?1 AND account_id=?2 AND operator_id=?3",
     )?;
     let rows = stmt
-        .query_map(params![state.workspace_id, state.account_id, state.operator_id], |r| r.get::<_, String>(0))?
+        .query_map(
+            params![state.workspace_id, state.account_id, state.operator_id],
+            |r| r.get::<_, String>(0),
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows.into_iter().collect())
 }
@@ -1042,14 +1253,17 @@ fn apply_analysis_conn(conn: &mut Connection, state: &LearningState) -> Result<(
              WHERE workspace_id=?1 AND account_id=?2 AND operator_id=?3",
         )?;
         let rows = stmt
-            .query_map(params![state.workspace_id, state.account_id, state.operator_id], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, i64>(3)?,
-                ))
-            })?
+            .query_map(
+                params![state.workspace_id, state.account_id, state.operator_id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, i64>(3)?,
+                    ))
+                },
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for (id, key, status, locked) in rows {
             existing.insert(key, (id, status, locked));
@@ -1122,7 +1336,10 @@ fn apply_analysis_conn(conn: &mut Connection, state: &LearningState) -> Result<(
         }
         match status.as_str() {
             "candidate" => {
-                tx.execute("DELETE FROM learning_candidates WHERE candidate_id=?1", params![id])?;
+                tx.execute(
+                    "DELETE FROM learning_candidates WHERE candidate_id=?1",
+                    params![id],
+                )?;
             }
             "approved" if locked == 0 => {
                 tx.execute(
@@ -1150,17 +1367,20 @@ fn publish_profile_conn(conn: &mut Connection, state: &LearningState) -> Result<
              ORDER BY kind, scene, candidate_key",
         )?;
         let rows = stmt
-            .query_map(params![state.workspace_id, state.account_id, state.operator_id], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, String>(5)?,
-                    r.get::<_, String>(6)?,
-                ))
-            })?
+            .query_map(
+                params![state.workspace_id, state.account_id, state.operator_id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, String>(6)?,
+                    ))
+                },
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for (id, key, kind, scene, title, description, rule_json) in rows {
             let rule: Value = serde_json::from_str(&rule_json).unwrap_or_else(|_| json!({}));
@@ -1280,7 +1500,12 @@ fn candidate_value(
     })
 }
 
-fn build_status_conn(conn: &Connection, workspace_id: &str, account_id: &str, role_id: Option<&str>) -> Result<Value> {
+fn build_status_conn(
+    conn: &Connection,
+    workspace_id: &str,
+    account_id: &str,
+    role_id: Option<&str>,
+) -> Result<Value> {
     let state = load_state_conn(conn, workspace_id)?
         .unwrap_or_else(|| LearningState::default_for(workspace_id, account_id));
     let ws = &state.workspace_id;
@@ -1300,14 +1525,31 @@ fn build_status_conn(conn: &Connection, workspace_id: &str, account_id: &str, ro
         let rows = stmt
             .query_map(params![ws, acct, op], |r| {
                 Ok(candidate_value(
-                    r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?,
-                    r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?,
-                    r.get::<_, i64>(14)? != 0, r.get(15)?,
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                    r.get(9)?,
+                    r.get(10)?,
+                    r.get(11)?,
+                    r.get(12)?,
+                    r.get(13)?,
+                    r.get::<_, i64>(14)? != 0,
+                    r.get(15)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for row in rows {
-            let status = row.get("status").and_then(Value::as_str).unwrap_or("").to_string();
+            let status = row
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             match status.as_str() {
                 "candidate" | "needs_review" => candidates.push(row),
                 "approved" | "disabled" => learned.push(row),
@@ -1324,13 +1566,25 @@ fn build_status_conn(conn: &Connection, workspace_id: &str, account_id: &str, ro
         )?;
         let rows = stmt
             .query_map(params![ws, acct, op], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for (version, created_at, raw) in rows {
             let doc: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
-            let item_count = doc.get("items").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
-            let summary = doc.get("summary").and_then(Value::as_str).unwrap_or("").to_string();
+            let item_count = doc
+                .get("items")
+                .and_then(Value::as_array)
+                .map(|a| a.len())
+                .unwrap_or(0);
+            let summary = doc
+                .get("summary")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             versions.push(json!({
                 "version": version,
                 "created_at": created_at,
@@ -1346,7 +1600,9 @@ fn build_status_conn(conn: &Connection, workspace_id: &str, account_id: &str, ro
         let mut stmt = conn.prepare(
             "SELECT status, count(*) FROM learning_samples WHERE workspace_id=?1 AND account_id=?2 AND operator_id=?3 GROUP BY status",
         )?;
-        for row in stmt.query_map(params![ws, acct, op], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+        for row in stmt.query_map(params![ws, acct, op], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })? {
             let (status, count) = row?;
             status_counts.insert(status, count);
         }
@@ -1364,7 +1620,9 @@ fn build_status_conn(conn: &Connection, workspace_id: &str, account_id: &str, ro
             "SELECT scene, count(*) FROM learning_samples WHERE workspace_id=?1 AND account_id=?2 AND operator_id=?3 AND status='approved'
              GROUP BY scene ORDER BY count(*) DESC, scene ASC",
         )?;
-        for row in stmt.query_map(params![ws, acct, op], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+        for row in stmt.query_map(params![ws, acct, op], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })? {
             let (scene, count) = row?;
             scenes.push(json!({"scene": scene, "count": count}));
         }
@@ -1387,8 +1645,7 @@ fn build_status_conn(conn: &Connection, workspace_id: &str, account_id: &str, ro
                 "occurred_at": r.get::<_, i64>(6)?,
                 "contact_label": r.get::<_, String>(7)?,
             }))
-        })?
-        {
+        })? {
             recent.push(row?);
         }
     }
@@ -1415,8 +1672,7 @@ fn build_status_conn(conn: &Connection, workspace_id: &str, account_id: &str, ro
                 "created_at": r.get::<_, i64>(7)?,
                 "issues": issues,
             }))
-        })?
-        {
+        })? {
             batches.push(row?);
         }
     }
@@ -1426,7 +1682,9 @@ fn build_status_conn(conn: &Connection, workspace_id: &str, account_id: &str, ro
         let mut stmt = conn.prepare(
             "SELECT status, count(*) FROM learning_drafts WHERE workspace_id=?1 AND account_id=?2 AND operator_id=?3 GROUP BY status",
         )?;
-        for row in stmt.query_map(params![ws, acct, op], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+        for row in stmt.query_map(params![ws, acct, op], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })? {
             let (status, count) = row?;
             draft_counts.insert(status, count);
         }
@@ -2095,7 +2353,11 @@ pub async fn record_draft(
         .await
 }
 
-pub async fn record_fill(store: &std::sync::Arc<Store>, draft_id: &str, filled_text: &str) -> Result<()> {
+pub async fn record_fill(
+    store: &std::sync::Arc<Store>,
+    draft_id: &str,
+    filled_text: &str,
+) -> Result<()> {
     let draft_id = draft_id.to_string();
     let filled_text = filled_text.to_string();
     store
@@ -2353,7 +2615,9 @@ mod tests {
         )
         .await
         .unwrap();
-        let cases = search_dialogue_cases(&store, "default", "报价多少", 10).await.unwrap();
+        let cases = search_dialogue_cases(&store, "default", "报价多少", 10)
+            .await
+            .unwrap();
         assert_eq!(cases.len(), 1, "未确认的填入草稿不应进入案例检索");
         assert!(cases[0].verified_by_human);
         assert_eq!(cases[0].outcome, "human_accepted");
@@ -2408,7 +2672,10 @@ mod tests {
             "expression:ask_confirm",
             "strategy:price_objection:explain_tiers",
         ] {
-            assert!(keys.iter().any(|k| k == expected), "missing candidate {expected}: {keys:?}");
+            assert!(
+                keys.iter().any(|k| k == expected),
+                "missing candidate {expected}: {keys:?}"
+            );
         }
         let concise = candidate_id(&status, "expression:concise");
         let strategy = candidate_id(&status, "strategy:price_objection:explain_tiers");
@@ -2431,7 +2698,12 @@ mod tests {
         let note = learning_note(&store, &ws).await.unwrap().unwrap();
         assert_eq!(note["kind"], "learning_profile");
         assert_eq!(note["profile_version"], 1);
-        assert!(note["items"][0]["instruction"].as_str().unwrap().contains("简洁"));
+        assert!(
+            note["items"][0]["instruction"]
+                .as_str()
+                .unwrap()
+                .contains("简洁")
+        );
 
         // 采用策略 → 发布版本 2；运行时只读取已发布快照
         let status = handle_action(
@@ -2447,11 +2719,11 @@ mod tests {
         assert_eq!(status["setup"]["active_version"], 2);
         let note = learning_note(&store, &ws).await.unwrap().unwrap();
         assert_eq!(note["items"].as_array().unwrap().len(), 2);
-        assert!(note["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| item["rule"]["steps"].as_array().is_some_and(|steps| steps.len() == 3)));
+        assert!(note["items"].as_array().unwrap().iter().any(|item| {
+            item["rule"]["steps"]
+                .as_array()
+                .is_some_and(|steps| steps.len() == 3)
+        }));
 
         // 忽略候选 → 写入抑制；再次分析不会重新提出
         let ignore_id = candidate_id(&status, "expression:no_greeting");
@@ -2465,11 +2737,13 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(status["candidates"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|item| item["candidate_key"] != "expression:no_greeting"));
+        assert!(
+            status["candidates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["candidate_key"] != "expression:no_greeting")
+        );
         let status = handle_action(
             &store,
             &ws,
@@ -2480,16 +2754,20 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(status["candidates"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|item| item["candidate_key"] != "expression:no_greeting"));
-        assert!(status["learned"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|item| item["candidate_key"] != "expression:no_greeting"));
+        assert!(
+            status["candidates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["candidate_key"] != "expression:no_greeting")
+        );
+        assert!(
+            status["learned"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["candidate_key"] != "expression:no_greeting")
+        );
 
         // 回退到版本 1：运行时画像立即只包含当时的 1 条
         let status = handle_action(
@@ -2529,15 +2807,20 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(status["learned"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|item| item["status"] == "disabled"));
+        assert!(
+            status["learned"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["status"] == "disabled")
+        );
         assert!(learning_note(&store, &ws).await.unwrap().is_none());
 
         // 撤回导入批次后样本与候选清理
-        let batch_id = status["batches"][0]["batch_id"].as_str().unwrap().to_string();
+        let batch_id = status["batches"][0]["batch_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
         let status = handle_action(
             &store,
             &ws,
@@ -2551,11 +2834,13 @@ mod tests {
         assert_eq!(status["batches"][0]["status"], "undone");
         assert_eq!(status["samples"]["total"], 0);
         assert!(status["candidates"].as_array().unwrap().is_empty());
-        assert!(status["learned"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|item| item["status"] == "disabled"));
+        assert!(
+            status["learned"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["status"] == "disabled")
+        );
 
         // 清空学习数据
         let status = handle_action(
@@ -2587,7 +2872,10 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(demo["samples"]["total"], 1);
-        assert!(demo["candidates"].as_array().unwrap().is_empty(), "少于门槛的示范不生成长期习惯");
+        assert!(
+            demo["candidates"].as_array().unwrap().is_empty(),
+            "少于门槛的示范不生成长期习惯"
+        );
         let risky = handle_action(
             &store,
             &ws,
@@ -2613,14 +2901,32 @@ mod tests {
             "stable-1",
             "客户甲",
             "价格能便宜吗？",
-            vec![("回复 1".into(), "这款100个单价13.8元，500个单价12.47元，您看需要多少个？".into())],
+            vec![(
+                "回复 1".into(),
+                "这款100个单价13.8元，500个单价12.47元，您看需要多少个？".into(),
+            )],
         )
         .await
         .unwrap()
         .unwrap();
-        record_fill(&store, &draft, "这款100个单价13.8元，500个单价12.47元，您看需要多少个？").await.unwrap();
+        record_fill(
+            &store,
+            &draft,
+            "这款100个单价13.8元，500个单价12.47元，您看需要多少个？",
+        )
+        .await
+        .unwrap();
         // 填入后尚未实际发送：不产生样本
-        let status = handle_action(&store, &ws, "acct", Some("role-1"), "brain-learning-status", &json!({})).await.unwrap();
+        let status = handle_action(
+            &store,
+            &ws,
+            "acct",
+            Some("role-1"),
+            "brain-learning-status",
+            &json!({}),
+        )
+        .await
+        .unwrap();
         assert_eq!(status["samples"]["total"], 0);
         assert_eq!(status["drafts"]["filled"], 1);
         assert_eq!(status["drafts"]["edited_sent"], 0);
@@ -2634,7 +2940,16 @@ mod tests {
         .await
         .unwrap();
         assert!(learned);
-        let status = handle_action(&store, &ws, "acct", Some("role-1"), "brain-learning-status", &json!({})).await.unwrap();
+        let status = handle_action(
+            &store,
+            &ws,
+            "acct",
+            Some("role-1"),
+            "brain-learning-status",
+            &json!({}),
+        )
+        .await
+        .unwrap();
         assert_eq!(status["samples"]["total"], 1);
         assert_eq!(status["samples"]["recent"][0]["source"], "observed_edit");
         assert_eq!(status["drafts"]["edited_sent"], 1);
@@ -2642,35 +2957,105 @@ mod tests {
 
         // 原封不动发出 → 仅记直接采纳，不作为本人语言样本
         let draft2 = record_draft(
-            &store, &ws, "acct", "stable-1", "客户甲", "有货吗？",
+            &store,
+            &ws,
+            "acct",
+            "stable-1",
+            "客户甲",
+            "有货吗？",
             vec![("回复 1".into(), "有的，您需要多少个？".into())],
-        ).await.unwrap().unwrap();
-        record_fill(&store, &draft2, "有的，您需要多少个？").await.unwrap();
-        let learned = observe_sent(&store, &draft2, "有的，您需要多少个？").await.unwrap();
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        record_fill(&store, &draft2, "有的，您需要多少个？")
+            .await
+            .unwrap();
+        let learned = observe_sent(&store, &draft2, "有的，您需要多少个？")
+            .await
+            .unwrap();
         assert!(!learned);
-        let status = handle_action(&store, &ws, "acct", Some("role-1"), "brain-learning-status", &json!({})).await.unwrap();
+        let status = handle_action(
+            &store,
+            &ws,
+            "acct",
+            Some("role-1"),
+            "brain-learning-status",
+            &json!({}),
+        )
+        .await
+        .unwrap();
         assert_eq!(status["samples"]["total"], 1);
         assert_eq!(status["drafts"]["direct_adopt"], 1);
 
         // 不在授权观察范围的联系人 → 只更新草稿状态，不学习
         let draft3 = record_draft(
-            &store, &ws, "acct", "stable-2", "客户乙", "价格能便宜吗？",
-            vec![("回复 1".into(), "这款100个单价13.8元，您看需要多少个？".into())],
-        ).await.unwrap().unwrap();
-        record_fill(&store, &draft3, "这款100个单价13.8元，您看需要多少个？").await.unwrap();
-        let learned = observe_sent(&store, &draft3, "这款100个单价13.8元，您看需要多少个？我帮您留货。").await.unwrap();
+            &store,
+            &ws,
+            "acct",
+            "stable-2",
+            "客户乙",
+            "价格能便宜吗？",
+            vec![(
+                "回复 1".into(),
+                "这款100个单价13.8元，您看需要多少个？".into(),
+            )],
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        record_fill(&store, &draft3, "这款100个单价13.8元，您看需要多少个？")
+            .await
+            .unwrap();
+        let learned = observe_sent(
+            &store,
+            &draft3,
+            "这款100个单价13.8元，您看需要多少个？我帮您留货。",
+        )
+        .await
+        .unwrap();
         assert!(!learned);
-        let status = handle_action(&store, &ws, "acct", Some("role-1"), "brain-learning-status", &json!({})).await.unwrap();
+        let status = handle_action(
+            &store,
+            &ws,
+            "acct",
+            Some("role-1"),
+            "brain-learning-status",
+            &json!({}),
+        )
+        .await
+        .unwrap();
         assert_eq!(status["samples"]["total"], 1);
 
         // 含敏感承诺的改稿只进入待核对，不计入 approved
         let draft4 = record_draft(
-            &store, &ws, "acct", "stable-1", "客户甲", "能退吗？",
+            &store,
+            &ws,
+            "acct",
+            "stable-1",
+            "客户甲",
+            "能退吗？",
             vec![("回复 1".into(), "我帮您核实一下退货流程。".into())],
-        ).await.unwrap().unwrap();
-        record_fill(&store, &draft4, "我帮您核实一下退货流程。").await.unwrap();
-        let _ = observe_sent(&store, &draft4, "保证今天全额退款，您放心。").await.unwrap();
-        let status = handle_action(&store, &ws, "acct", Some("role-1"), "brain-learning-status", &json!({})).await.unwrap();
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        record_fill(&store, &draft4, "我帮您核实一下退货流程。")
+            .await
+            .unwrap();
+        let _ = observe_sent(&store, &draft4, "保证今天全额退款，您放心。")
+            .await
+            .unwrap();
+        let status = handle_action(
+            &store,
+            &ws,
+            "acct",
+            Some("role-1"),
+            "brain-learning-status",
+            &json!({}),
+        )
+        .await
+        .unwrap();
         assert_eq!(status["samples"]["total"], 2);
         assert_eq!(status["samples"]["needs_review"], 1);
         assert_eq!(status["samples"]["approved"], 1);
@@ -2756,9 +3141,7 @@ mod tests {
     #[tokio::test]
     async fn learning_profile_is_injected_into_notes_only_when_published_and_confirmed() {
         use crate::foundation::{
-            ExecutionMode, ToolContext,
-            plugin::PluginHost,
-            rag_plugin::KnowledgeRagPlugin,
+            ExecutionMode, ToolContext, plugin::PluginHost, rag_plugin::KnowledgeRagPlugin,
             tools::ToolRegistry,
         };
         let store = Store::memory();
@@ -2785,7 +3168,10 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(learning_note(&store, "ws1").await.unwrap().is_none(), "未确认使用人不得注入画像");
+        assert!(
+            learning_note(&store, "ws1").await.unwrap().is_none(),
+            "未确认使用人不得注入画像"
+        );
 
         let _ = handle_action(
             &store,
@@ -2801,28 +3187,50 @@ mod tests {
 
         // 暂停学习：停止采集但已启用规则继续可用
         let _ = handle_action(
-            &store, "ws1", "acct", Some("role-1"), "brain-learning-set", &json!({"paused": true}),
+            &store,
+            "ws1",
+            "acct",
+            Some("role-1"),
+            "brain-learning-set",
+            &json!({"paused": true}),
         )
         .await
         .unwrap();
-        assert!(learning_note(&store, "ws1").await.unwrap().is_some(), "暂停学习不应停用已批准画像");
+        assert!(
+            learning_note(&store, "ws1").await.unwrap().is_some(),
+            "暂停学习不应停用已批准画像"
+        );
 
         // 停用风格：立即移除运行时注入
         let _ = handle_action(
-            &store, "ws1", "acct", Some("role-1"), "brain-learning-set", &json!({"style_enabled": false}),
+            &store,
+            "ws1",
+            "acct",
+            Some("role-1"),
+            "brain-learning-set",
+            &json!({"style_enabled": false}),
         )
         .await
         .unwrap();
         assert!(learning_note(&store, "ws1").await.unwrap().is_none());
         let _ = handle_action(
-            &store, "ws1", "acct", Some("role-1"), "brain-learning-set", &json!({"style_enabled": true, "paused": false}),
+            &store,
+            "ws1",
+            "acct",
+            Some("role-1"),
+            "brain-learning-set",
+            &json!({"style_enabled": true, "paused": false}),
         )
         .await
         .unwrap();
 
         let mut tools = ToolRegistry::default();
         let mut host = PluginHost::default();
-        host.register(std::sync::Arc::new(KnowledgeRagPlugin::new(store.clone())), &mut tools).unwrap();
+        host.register(
+            std::sync::Arc::new(KnowledgeRagPlugin::new(store.clone())),
+            &mut tools,
+        )
+        .unwrap();
         let ctx = ToolContext {
             mode: ExecutionMode::Copilot,
             workspace_id: "ws1".into(),
@@ -2855,7 +3263,12 @@ mod tests {
             .find(|note| note["kind"] == "learning_profile")
             .expect("模型上下文应包含已发布学习画像");
         assert_eq!(learning["profile_version"], 1);
-        assert!(learning["contract"].as_str().unwrap().contains("不得改变业务事实"));
+        assert!(
+            learning["contract"]
+                .as_str()
+                .unwrap()
+                .contains("不得改变业务事实")
+        );
     }
 
     #[tokio::test]
@@ -2871,7 +3284,8 @@ mod tests {
         assert_eq!(parsed.samples.len(), 1);
         assert_eq!(parsed.samples[0].scene, "price_objection");
 
-        let txt = "# thread=会话3\n# date=2027-01-03\n客户：多少钱？\n我：100个13.8元，您需要多少个？\n";
+        let txt =
+            "# thread=会话3\n# date=2027-01-03\n客户：多少钱？\n我：100个13.8元，您需要多少个？\n";
         let parsed = parse_import("txt", txt, "c.txt", None).unwrap();
         assert_eq!(parsed.samples.len(), 1);
         assert_eq!(parsed.samples[0].contact_key, "会话3");

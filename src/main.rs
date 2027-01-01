@@ -215,7 +215,9 @@ async fn async_main() -> Result<()> {
                     std::process::exit(2);
                 };
                 let resolved_db = db_path
-                    .or_else(|| std::env::var_os("MESSAGE_GATEWAY_DB").map(std::path::PathBuf::from))
+                    .or_else(|| {
+                        std::env::var_os("MESSAGE_GATEWAY_DB").map(std::path::PathBuf::from)
+                    })
                     .unwrap_or_else(|| {
                         std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
                             .join("Library/Application Support/message-gateway/service.sqlite3")
@@ -252,7 +254,9 @@ async fn async_main() -> Result<()> {
                     }
                 }
                 let resolved_db = db_path
-                    .or_else(|| std::env::var_os("MESSAGE_GATEWAY_DB").map(std::path::PathBuf::from))
+                    .or_else(|| {
+                        std::env::var_os("MESSAGE_GATEWAY_DB").map(std::path::PathBuf::from)
+                    })
                     .unwrap_or_else(|| {
                         std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
                             .join("Library/Application Support/message-gateway/service.sqlite3")
@@ -320,14 +324,16 @@ async fn async_main() -> Result<()> {
                     }
                 }
                 let cfg_path = config_path.unwrap_or_else(|| core::control::locations().1);
-                let config = core::config::BotConfig::load(&cfg_path).with_context(|| {
-                    format!("configuration error in {}", cfg_path.display())
-                })?;
+                let config = core::config::BotConfig::load(&cfg_path)
+                    .with_context(|| format!("configuration error in {}", cfg_path.display()))?;
                 let gateway_db = db_path
-                    .or_else(|| std::env::var_os("MESSAGE_GATEWAY_DB").map(std::path::PathBuf::from))
+                    .or_else(|| {
+                        std::env::var_os("MESSAGE_GATEWAY_DB").map(std::path::PathBuf::from)
+                    })
                     .unwrap_or_else(foundation::bridge::resolve_gateway_db);
                 let runtime = foundation::bridge::build_copilot_runtime(&config, &gateway_db)?;
-                let synced = foundation::bridge::sync_agent_knowledge(&config, &runtime.store).await;
+                let synced =
+                    foundation::bridge::sync_agent_knowledge(&config, &runtime.store).await;
                 eprintln!("knowledge_roots_synced={}", synced.len());
                 let key = accounts::AccountKey {
                     platform: "wechat".into(),

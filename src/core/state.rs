@@ -19,7 +19,9 @@ pub(crate) fn handoff_marker(dir: &Path) -> Option<bool> {
 pub(crate) fn safe_session_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
-        && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

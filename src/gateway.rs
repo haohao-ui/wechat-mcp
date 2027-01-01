@@ -285,12 +285,18 @@ impl Gateway {
             let key = adapter.account().key.clone();
             let group_send = if request_key.starts_with("bot-group-") {
                 Some(true)
-            } else if request_key.starts_with("bot-service-") || request_key.starts_with("bot-quote-") {
+            } else if request_key.starts_with("bot-service-")
+                || request_key.starts_with("bot-quote-")
+            {
                 Some(false)
-            } else { None };
-            let quote_tag = request_key.strip_prefix("bot-quote-")
+            } else {
+                None
+            };
+            let quote_tag = request_key
+                .strip_prefix("bot-quote-")
                 .or_else(|| request_key.strip_prefix("bot-group-quote-"))
-                .and_then(|s| s.split_once('-')).map(|(tag,_)|tag.to_owned());
+                .and_then(|s| s.split_once('-'))
+                .map(|(tag, _)| tag.to_owned());
             let (dispatch, mut receipt) = self
                 .store
                 .begin_send(
@@ -309,8 +315,13 @@ impl Gateway {
                 .as_str()
                 .context("发送记录缺少 send_id")?
                 .to_owned();
-            match crate::wechat::GROUP_SEND.scope(group_send,
-                crate::wechat::QUOTE_TAG.scope(quote_tag, adapter.execute(operation))).await {
+            match crate::wechat::GROUP_SEND
+                .scope(
+                    group_send,
+                    crate::wechat::QUOTE_TAG.scope(quote_tag, adapter.execute(operation)),
+                )
+                .await
+            {
                 Ok(output) => {
                     if output["account"] != json!(key) {
                         self.store
@@ -1433,7 +1444,11 @@ mod tests {
         let session_dir = td.join("sessions").join("session_1");
         std::fs::create_dir_all(&session_dir).unwrap();
         let handoff_file = session_dir.join("handoff.json");
-        std::fs::write(&handoff_file, json!({"recipient": "示例联系人甲"}).to_string()).unwrap();
+        std::fs::write(
+            &handoff_file,
+            json!({"recipient": "示例联系人甲"}).to_string(),
+        )
+        .unwrap();
         assert!(handoff_file.exists());
 
         let resume_req = json!({

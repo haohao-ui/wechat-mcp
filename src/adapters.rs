@@ -72,11 +72,11 @@ impl Operation {
             Self::Focus => format!(
                 "聚焦微信超时（{seconds} 秒），桌面锁已释放；请检查辅助功能/自动化权限或系统弹窗"
             ),
-            Self::ListConversations
-            | Self::ReadMessages { .. }
-            | Self::InspectActiveChat => format!(
-                "读取微信界面超时（{seconds} 秒），桌面锁已释放；请检查微信是否被弹窗或权限对话框阻塞"
-            ),
+            Self::ListConversations | Self::ReadMessages { .. } | Self::InspectActiveChat => {
+                format!(
+                    "读取微信界面超时（{seconds} 秒），桌面锁已释放；请检查微信是否被弹窗或权限对话框阻塞"
+                )
+            }
         }
     }
 }
@@ -254,7 +254,6 @@ impl MessageAdapter for WechatDesktop {
         })
     }
 }
-
 
 impl Connector for WechatDesktop {
     fn descriptor(&self) -> &ConnectorDescriptor {

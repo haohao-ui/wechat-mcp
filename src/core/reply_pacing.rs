@@ -64,7 +64,13 @@ impl BotService {
 
     pub(crate) fn next_turn_in(&self) -> Option<f64> {
         let turn = self.turn.as_ref()?;
-        if self.paused || self.upload_pending || self.generation.as_ref().is_some_and(|g| !g.task.is_finished()) {
+        if self.paused
+            || self.upload_pending
+            || self
+                .generation
+                .as_ref()
+                .is_some_and(|g| !g.task.is_finished())
+        {
             return None;
         }
         let at = (turn.last_inbound_at + self.quiet_seconds(turn))
@@ -147,9 +153,18 @@ impl BotService {
             .filter(|e| e.expires > now && e.next > now)
             .map(|e| e.next - now)
             .chain(self.next_turn_in())
-            .chain((!self.paused && self.generation.as_ref().is_some_and(|g| g.task.is_finished())
-                && self.turn.as_ref().is_some_and(|t| t.retry_at <= now && t.frame.window_id.is_some()))
-                .then_some(0.05))
+            .chain(
+                (!self.paused
+                    && self
+                        .generation
+                        .as_ref()
+                        .is_some_and(|g| g.task.is_finished())
+                    && self
+                        .turn
+                        .as_ref()
+                        .is_some_and(|t| t.retry_at <= now && t.frame.window_id.is_some()))
+                .then_some(0.05),
+            )
             .reduce(f64::min)
     }
 
@@ -169,8 +184,12 @@ impl BotService {
         let now = (self.clock)();
         if !self.echo_checks.iter().any(|e| {
             (0.0..=DEPARTURE_CHECK_SECONDS).contains(&(now - (e.expires - ECHO_WINDOW_SECONDS)))
-        }) || self.group || self.paused || self.gap.is_some() || !self.target_allowed()
-            || self.admin_paused() || self.handoff_active()
+        }) || self.group
+            || self.paused
+            || self.gap.is_some()
+            || !self.target_allowed()
+            || self.admin_paused()
+            || self.handoff_active()
         {
             return Ok(false);
         }
@@ -178,7 +197,8 @@ impl BotService {
             return Ok(false);
         };
         let frame = capture.frame().await?;
-        if frame.window_id != old.window_id || frame.profile != old.profile
+        if frame.window_id != old.window_id
+            || frame.profile != old.profile
             || self.policy.check_frame(&frame).is_err()
         {
             return Ok(false);
@@ -189,8 +209,10 @@ impl BotService {
         if fresh.iter().any(|b| b.direction == "inbound_visual") {
             return Ok(true);
         }
-        if !fresh.is_empty() && fresh.iter().all(|b| b.direction == "outbound_visual"
-            && b.kind.as_deref().unwrap_or("text") == "text")
+        if !fresh.is_empty()
+            && fresh.iter().all(|b| {
+                b.direction == "outbound_visual" && b.kind.as_deref().unwrap_or("text") == "text"
+            })
             && self.record(&frame, capture).await?
         {
             self.observe_echoes(&frame)?;

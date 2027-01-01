@@ -146,9 +146,13 @@ async fn group_restored_separator_only_replies_to_new_addressed_instance() {
     let mut svc = BotService::new(cfg, None, None, None, None, None).unwrap();
     svc.sleep = Arc::new(|_| Box::pin(async {}));
     svc.brain = Some(default_brain("收到"));
-    write_private(svc.root.join("group-member.json"), &json!({
-        "account_id":svc.account,"contact_id":svc.contact_id,"name":"示例甲"
-    })).unwrap();
+    write_private(
+        svc.root.join("group-member.json"),
+        &json!({
+            "account_id":svc.account,"contact_id":svc.contact_id,"name":"示例甲"
+        }),
+    )
+    .unwrap();
     let mut old = test_bubble("@示例甲你好", "inbound_visual");
     old.sender = Some("甲成员".into());
     let mut scene = test_frame(vec![old], "示例联系人甲 (3)");
@@ -159,7 +163,9 @@ async fn group_restored_separator_only_replies_to_new_addressed_instance() {
     let client = MockToolClient::new_default();
     for text in ["普通发言", "@示例甲乙 你好", "@所有人 你好"] {
         scene.bubbles.push(test_bubble(text, "inbound_visual"));
-        svc.cycle(&client, &mut MockCapture::new(vec![scene.clone(); 3])).await.unwrap();
+        svc.cycle(&client, &mut MockCapture::new(vec![scene.clone(); 3]))
+            .await
+            .unwrap();
     }
     assert!(client.calls.lock().unwrap().is_empty());
     let mut new = test_bubble("@示例甲 你好", "inbound_visual");
@@ -172,10 +178,18 @@ async fn group_restored_separator_only_replies_to_new_addressed_instance() {
         svc.cycle(&client, &mut frames).await.unwrap();
     }
     let calls = client.calls.lock().unwrap();
-    let sent: Vec<_> = calls.iter().filter(|(name,_)| name == "send_message").collect();
+    let sent: Vec<_> = calls
+        .iter()
+        .filter(|(name, _)| name == "send_message")
+        .collect();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].1["recipient"], "示例联系人甲");
-    assert!(sent[0].1["idempotency_key"].as_str().unwrap().starts_with("bot-group-"));
+    assert!(
+        sent[0].1["idempotency_key"]
+            .as_str()
+            .unwrap()
+            .starts_with("bot-group-")
+    );
 }
 
 #[test]

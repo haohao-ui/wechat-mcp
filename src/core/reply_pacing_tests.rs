@@ -36,13 +36,28 @@ async fn departing_echo_checks_once_and_keeps_interleaved_inbound() {
         frame.window_id = Some(42);
     }
     let client = MockToolClient::new_default();
-    svc.cycle(&client, &mut MockCapture::new(vec![old])).await.unwrap();
-    svc.cycle(&client, &mut MockCapture::new(vec![new.clone(); 2])).await.unwrap();
+    svc.cycle(&client, &mut MockCapture::new(vec![old]))
+        .await
+        .unwrap();
+    svc.cycle(&client, &mut MockCapture::new(vec![new.clone(); 2]))
+        .await
+        .unwrap();
     wait_generation(&svc).await;
-    svc.cycle(&client, &mut MockCapture::new(vec![new; 2])).await.unwrap();
+    svc.cycle(&client, &mut MockCapture::new(vec![new; 2]))
+        .await
+        .unwrap();
     assert_eq!(svc.echo_checks.len(), 1);
-    let key = client.calls.lock().unwrap().iter().find(|(n,_)| n=="send_message")
-        .unwrap().1["idempotency_key"].as_str().unwrap().to_owned();
+    let key = client
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(n, _)| n == "send_message")
+        .unwrap()
+        .1["idempotency_key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let mut wrong = echo.clone();
     wrong.title_lines = vec!["示例联系人乙".into()];
     let mut moved = echo.clone();
@@ -60,7 +75,16 @@ async fn departing_echo_checks_once_and_keeps_interleaved_inbound() {
     assert_eq!(history.send(&key).unwrap().unwrap()["echo_observed"], true);
     assert!(!svc.check_departing_echo(&mut cap).await.unwrap());
     assert_eq!(cap.frame_idx, 4);
-    assert_eq!(client.calls.lock().unwrap().iter().filter(|(n,_)| n=="send_message").count(), 1);
+    assert_eq!(
+        client
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(n, _)| n == "send_message")
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -204,7 +228,12 @@ async fn pacing_search_retry_survives_restart_reuses_draft_once_and_yields_deskt
     let key = calls[2].1["idempotency_key"].as_str().unwrap();
     let journal: Value = read_json(svc.root.join(format!("send-{key}.json"))).unwrap();
     assert!(journal.get("error").is_none());
-    assert!(journal["previous_error"].as_str().unwrap().contains("搜索框"));
+    assert!(
+        journal["previous_error"]
+            .as_str()
+            .unwrap()
+            .contains("搜索框")
+    );
     assert_eq!(history.send(key).unwrap().unwrap()["echo_observed"], true);
 }
 

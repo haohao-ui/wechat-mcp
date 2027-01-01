@@ -42,7 +42,11 @@ pub struct CopilotBrainStep {
 }
 
 pub type CopilotBrainFn = Arc<
-    dyn Fn(Turn, Vec<ToolSpec>, Vec<Value>) -> Pin<Box<dyn Future<Output = Result<CopilotBrainStep>> + Send>>
+    dyn Fn(
+            Turn,
+            Vec<ToolSpec>,
+            Vec<Value>,
+        ) -> Pin<Box<dyn Future<Output = Result<CopilotBrainStep>> + Send>>
         + Send
         + Sync,
 >;
@@ -79,7 +83,8 @@ impl ExportOrderTableTool {
             resolver: None,
             spec: ToolSpec {
                 name: "export_order_table".into(),
-                description: "将客户订单或报价信息导出为本地 CSV 表格文件（可用 Excel 打开）".into(),
+                description: "将客户订单或报价信息导出为本地 CSV 表格文件（可用 Excel 打开）"
+                    .into(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
@@ -102,7 +107,8 @@ impl ExportOrderTableTool {
             resolver: Some(resolver),
             spec: ToolSpec {
                 name: "export_order_table".into(),
-                description: "将客户订单或报价信息导出为本地 CSV 表格文件（可用 Excel 打开）".into(),
+                description: "将客户订单或报价信息导出为本地 CSV 表格文件（可用 Excel 打开）"
+                    .into(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
@@ -133,14 +139,16 @@ fn sanitize_csv_filename(raw: &str) -> Result<String> {
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .trim();
-    if name.is_empty() || name.contains('/') || name.contains('\\') || name == "." || name == ".."
-    {
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name == "." || name == ".." {
         bail!("非法导出文件名");
     }
     let clean: String = name
         .chars()
         .map(|c| {
-            if c.is_alphanumeric() || matches!(c, '_' | '-' | '.') || ('\u{4E00}'..='\u{9FFF}').contains(&c) {
+            if c.is_alphanumeric()
+                || matches!(c, '_' | '-' | '.')
+                || ('\u{4E00}'..='\u{9FFF}').contains(&c)
+            {
                 c
             } else {
                 '_'
@@ -284,7 +292,9 @@ impl CopilotRuntime {
             account_id: ctx.account_id.clone(),
         };
         let connector = self.connectors.get(&key)?;
-        let active = connector.perform(ConnectorAction::InspectActiveChat).await?;
+        let active = connector
+            .perform(ConnectorAction::InspectActiveChat)
+            .await?;
         let data = active.get("data").cloned().unwrap_or(active);
         let recipient = data
             .get("recipient")
@@ -293,7 +303,9 @@ impl CopilotRuntime {
             .trim()
             .to_string();
         if recipient.is_empty() {
-            bail!("当前微信会话标题缺失，无法确认收件人，已中止本次操作并清空旧建议；请重新打开聊天窗口后再试。");
+            bail!(
+                "当前微信会话标题缺失，无法确认收件人，已中止本次操作并清空旧建议；请重新打开聊天窗口后再试。"
+            );
         }
         let lines: Vec<String> = data
             .get("text_lines")
@@ -339,7 +351,11 @@ impl CopilotRuntime {
         let prompt_text = if user_directive.trim().is_empty() {
             visible_lines.join("\n")
         } else {
-            format!("{}\n[助手指令] {}", visible_lines.join("\n"), user_directive)
+            format!(
+                "{}\n[助手指令] {}",
+                visible_lines.join("\n"),
+                user_directive
+            )
         };
 
         let mut turn = Turn {
@@ -373,7 +389,8 @@ impl CopilotRuntime {
         let mut final_outcome: Option<AgentOutcome> = None;
 
         for _round in 0..MAX_TOOL_ROUNDS {
-            let step = (self.brain)(turn.clone(), available_tools.clone(), tool_history.clone()).await?;
+            let step =
+                (self.brain)(turn.clone(), available_tools.clone(), tool_history.clone()).await?;
             total_in += step.input_tokens.max(0);
             total_out += step.output_tokens.max(0);
 
@@ -398,7 +415,8 @@ impl CopilotRuntime {
             }
         }
 
-        let outcome = final_outcome.ok_or_else(|| anyhow::anyhow!("销售助手未在限定步数内产出结构化结果"))?;
+        let outcome =
+            final_outcome.ok_or_else(|| anyhow::anyhow!("销售助手未在限定步数内产出结构化结果"))?;
         // 渲染前再次核对同一账号与会话：生成期间会话切换或正文变化时，丢弃过期结果，避免旧建议出现在新会话。
         let after = self.inspect_active(ctx).await?;
         if after.recipient != snapshot.recipient {
@@ -414,7 +432,14 @@ impl CopilotRuntime {
             bail!("当前微信会话内容在生成期间发生变化，原建议已过期并已丢弃；请重新点击生成。");
         }
         let checked = self.plugins.run_after_outcome(ctx, outcome).await?;
-        let usage = record_token_usage(&self.store, &ctx.workspace_id, usage_date, total_in, total_out).await?;
+        let usage = record_token_usage(
+            &self.store,
+            &ctx.workspace_id,
+            usage_date,
+            total_in,
+            total_out,
+        )
+        .await?;
         Ok((checked, usage, snapshot))
     }
 
@@ -473,7 +498,9 @@ impl CopilotRuntime {
                     let prompt_text = normalize_chat_text(&customer_prompt);
                     let active_text = normalize_chat_text(&active.lines.join("\n"));
                     if prompt_text != active_text {
-                        bail!("当前微信会话内容已变化，原建议已过期；已中止填入并保留原输入框，请重新生成建议后再试。");
+                        bail!(
+                            "当前微信会话内容已变化，原建议已过期；已中止填入并保留原输入框，请重新生成建议后再试。"
+                        );
                     }
                 }
                 let res = connector
@@ -510,7 +537,8 @@ impl CopilotRuntime {
                     "extract_order" => "请从对话中提取订单/报价要素",
                     _ => "请结合知识库与历史风格给出最佳回复建议",
                 };
-                let (outcome, usage, snapshot) = self.run_turn(&sub_ctx, directive, usage_date).await?;
+                let (outcome, usage, snapshot) =
+                    self.run_turn(&sub_ctx, directive, usage_date).await?;
                 Ok(json!({
                     "outcome": outcome,
                     "usage": usage,
@@ -518,10 +546,7 @@ impl CopilotRuntime {
                     "active_lines": snapshot.lines,
                 }))
             }
-            PanelInboundEvent::CustomTask {
-                recipient: _,
-                text,
-            } => {
+            PanelInboundEvent::CustomTask { recipient: _, text } => {
                 let mut sub_ctx = ctx.clone();
                 sub_ctx.active_recipient = Some(active.recipient.clone());
                 let (outcome, usage, snapshot) = self.run_turn(&sub_ctx, &text, usage_date).await?;

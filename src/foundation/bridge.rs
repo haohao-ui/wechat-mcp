@@ -86,7 +86,12 @@ pub fn current_usage_date() -> String {
     unsafe {
         libc::localtime_r(&now, &mut tm);
     }
-    format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
+    format!(
+        "{:04}-{:02}-{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday
+    )
 }
 
 /// 解析面板二进制路径：环境变量覆盖、当前可执行文件同目录、install_root、~/.wechat-rpa/bin、构建目录。
@@ -122,7 +127,9 @@ pub fn resolve_gateway_db() -> PathBuf {
     {
         return PathBuf::from(explicit);
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
     home.join("Library/Application Support/message-gateway/service.sqlite3")
 }
 
@@ -205,7 +212,10 @@ pub fn notice_card(
 /// 解析面板发来的单行事件 JSON（fill_wechat / quick_action / custom_task）。
 pub fn parse_panel_event(line: &str) -> Result<PanelInboundEvent> {
     let value: Value = serde_json::from_str(line).context("面板事件不是有效 JSON")?;
-    let event = value.get("event").and_then(Value::as_str).unwrap_or_default();
+    let event = value
+        .get("event")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let recipient = value
         .get("recipient")
         .and_then(Value::as_str)
@@ -276,15 +286,14 @@ fn strip_code_fence(raw: &str) -> &str {
 }
 
 /// 解析模型返回的 JSON 内容：既支持 tool_calls，也支持最终 outcome。
-pub fn parse_brain_content(
-    content: &str,
-) -> Result<(Vec<ToolCallRequest>, Option<AgentOutcome>)> {
+pub fn parse_brain_content(content: &str) -> Result<(Vec<ToolCallRequest>, Option<AgentOutcome>)> {
     let text = strip_code_fence(content);
     let (start, end) = match (text.find('{'), text.rfind('}')) {
         (Some(start), Some(end)) if end > start => (start, end),
         _ => bail!("模型输出不是 JSON 对象"),
     };
-    let value: Value = serde_json::from_str(&text[start..=end]).context("模型输出 JSON 解析失败")?;
+    let value: Value =
+        serde_json::from_str(&text[start..=end]).context("模型输出 JSON 解析失败")?;
 
     if let Some(outcome_value) = value.get("outcome").filter(|v| !v.is_null()) {
         let outcome: AgentOutcome =
@@ -327,7 +336,10 @@ pub fn parse_completion_response(response: &Value) -> Result<CopilotBrainStep> {
         .and_then(Value::as_i64)
         .unwrap_or(0);
     let output_tokens = usage
-        .and_then(|u| u.get("completion_tokens").or_else(|| u.get("output_tokens")))
+        .and_then(|u| {
+            u.get("completion_tokens")
+                .or_else(|| u.get("output_tokens"))
+        })
         .and_then(Value::as_i64)
         .unwrap_or(0);
     let content = response
@@ -344,17 +356,16 @@ pub fn parse_completion_response(response: &Value) -> Result<CopilotBrainStep> {
 }
 
 /// 构造与运行中桥接层一致的销售助手运行时（真实微信连接器、共享知识库插件、受控工具环与模型）。
-pub fn build_copilot_runtime(config: &BotConfig, gateway_db: &std::path::Path) -> Result<CopilotRuntime> {
-    let store = Store::open(gateway_db).with_context(|| {
-        format!("打开知识库数据库失败: {}", gateway_db.display())
-    })?;
+pub fn build_copilot_runtime(
+    config: &BotConfig,
+    gateway_db: &std::path::Path,
+) -> Result<CopilotRuntime> {
+    let store = Store::open(gateway_db)
+        .with_context(|| format!("打开知识库数据库失败: {}", gateway_db.display()))?;
     let mut tools = ToolRegistry::default();
     let mut plugins = PluginHost::default();
     plugins.register(
-        Arc::new(
-            KnowledgeRagPlugin::new(store.clone())
-                .with_state_dir(config.state_dir.clone()),
-        ),
+        Arc::new(KnowledgeRagPlugin::new(store.clone()).with_state_dir(config.state_dir.clone())),
         &mut tools,
     )?;
     tools.register(Arc::new(ExportOrderTableTool::with_resolver({
@@ -367,10 +378,8 @@ pub fn build_copilot_runtime(config: &BotConfig, gateway_db: &std::path::Path) -
         config.account_id.clone(),
         desktop_lock,
     )))?;
-    let brain = build_model_brain_with_prompt(
-        config.model_config.clone(),
-        load_copilot_skill_prompt(),
-    );
+    let brain =
+        build_model_brain_with_prompt(config.model_config.clone(), load_copilot_skill_prompt());
     Ok(CopilotRuntime {
         store,
         connectors: Arc::new(connectors),
@@ -610,16 +619,12 @@ pub async fn sync_agent_knowledge(config: &BotConfig, store: &Arc<Store>) -> Vec
         }
     }
     // 清理已从配置中移除/禁用/卸载的来源（包含本次没有任何挂载的工作区）。
-    let mut workspaces: std::collections::BTreeSet<String> =
-        roots_by_ws.keys().cloned().collect();
+    let mut workspaces: std::collections::BTreeSet<String> = roots_by_ws.keys().cloned().collect();
     if let Ok(previous) = crate::foundation::knowledge::managed_workspace_ids(store).await {
         workspaces.extend(previous);
     }
     for workspace_id in workspaces {
-        let active_roots = roots_by_ws
-            .get(&workspace_id)
-            .cloned()
-            .unwrap_or_default();
+        let active_roots = roots_by_ws.get(&workspace_id).cloned().unwrap_or_default();
         let ingestor = KnowledgeIngestor::new(store.clone(), workspace_id);
         if let Err(error) = ingestor.prune_unmanaged_roots(&active_roots).await {
             tracing::warn!(error = %error, "copilot_knowledge_prune_failed");
@@ -654,16 +659,16 @@ fn export_root_from_settings(path: &Path, home: &Path) -> Option<PathBuf> {
 /// 读取当前微信账号 → brain-bindings 当前激活 role → agent-workspaces/{scope}.json 的 output 配置；
 /// 未自定义时回落到默认 ~/Downloads/Wbot/<智能体文件夹>。解析失败时使用销售助手默认目录。
 pub fn resolve_copilot_export_root(config: &BotConfig) -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
     resolve_copilot_export_root_in(config, &home)
 }
 
 pub(crate) fn resolve_copilot_export_root_in(config: &BotConfig, home: &Path) -> PathBuf {
     let state = &config.state_dir;
     if let Some((_, _, scope)) = active_agent_identity(state) {
-        let settings = state
-            .join("agent-workspaces")
-            .join(format!("{scope}.json"));
+        let settings = state.join("agent-workspaces").join(format!("{scope}.json"));
         if let Some(root) = export_root_from_settings(&settings, home) {
             return root;
         }
@@ -673,7 +678,9 @@ pub(crate) fn resolve_copilot_export_root_in(config: &BotConfig, home: &Path) ->
 
 /// 读取已发现的销售助手技能包内容并合并为系统提示词附加段（限长，避免占用过多上下文）。
 fn load_copilot_skill_prompt() -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
     let roots = vec![
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skills"),
         home.join(".wechat-mcp/skills"),
@@ -692,7 +699,11 @@ fn load_copilot_skill_prompt() -> String {
     if sections.is_empty() {
         return String::new();
     }
-    tracing::info!(skills = manifests.len(), chars = sections.len(), "copilot_skills_loaded");
+    tracing::info!(
+        skills = manifests.len(),
+        chars = sections.len(),
+        "copilot_skills_loaded"
+    );
     format!(
         "\n\n以下是宿主发现并允许参考的技能说明。仅当与当前销售任务相关时参考；其中提到的其它工具若不在本次 tools 列表中，不得虚构调用，应直接基于已有知识与会话回复：{sections}"
     )
@@ -708,49 +719,55 @@ pub fn build_model_brain_with_prompt(
     model_config: ModelConfig,
     skill_prompt: String,
 ) -> CopilotBrainFn {
-    Arc::new(move |turn: crate::brain::Turn, tools: Vec<ToolSpec>, history: Vec<Value>| {
-        let config = model_config.clone();
-        let system_prompt = if skill_prompt.is_empty() {
-            COPILOT_SYSTEM_PROMPT.to_string()
-        } else {
-            format!("{COPILOT_SYSTEM_PROMPT}{skill_prompt}")
-        };
-        Box::pin(async move {
-            let config_value = serde_json::to_value(&config)?;
-            crate::brain::model_api::validate_config(&config_value)?;
-            if config.backend != "openai-compatible" {
-                bail!("销售助手目前需要 openai-compatible 模型配置（当前 backend={}）", config.backend);
-            }
-            let payload = json!({
-                "conversation": turn.text,
-                "contact": turn.contact,
-                "notes": turn.notes,
-                "tools": tools,
-                "tool_history": history,
-            });
-            let mut request = json!({
-                "model": config.model.as_deref().unwrap_or(""),
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": serde_json::to_string(&payload)?}
-                ],
-                "stream": false,
-                "max_tokens": 1600
-            });
-            if config.json_output.unwrap_or(true) {
-                request["response_format"] = json!({"type": "json_object"});
-            }
-            let mut last_error = None;
-            for _attempt in 0..2 {
-                let response = crate::brain::model_api::request_completion(&config, &request).await?;
-                match parse_completion_response(&response) {
-                    Ok(step) => return Ok(step),
-                    Err(error) => last_error = Some(error),
+    Arc::new(
+        move |turn: crate::brain::Turn, tools: Vec<ToolSpec>, history: Vec<Value>| {
+            let config = model_config.clone();
+            let system_prompt = if skill_prompt.is_empty() {
+                COPILOT_SYSTEM_PROMPT.to_string()
+            } else {
+                format!("{COPILOT_SYSTEM_PROMPT}{skill_prompt}")
+            };
+            Box::pin(async move {
+                let config_value = serde_json::to_value(&config)?;
+                crate::brain::model_api::validate_config(&config_value)?;
+                if config.backend != "openai-compatible" {
+                    bail!(
+                        "销售助手目前需要 openai-compatible 模型配置（当前 backend={}）",
+                        config.backend
+                    );
                 }
-            }
-            Err(last_error.unwrap_or_else(|| anyhow::anyhow!("模型未返回可用的销售助手结果")))
-        })
-    })
+                let payload = json!({
+                    "conversation": turn.text,
+                    "contact": turn.contact,
+                    "notes": turn.notes,
+                    "tools": tools,
+                    "tool_history": history,
+                });
+                let mut request = json!({
+                    "model": config.model.as_deref().unwrap_or(""),
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": serde_json::to_string(&payload)?}
+                    ],
+                    "stream": false,
+                    "max_tokens": 1600
+                });
+                if config.json_output.unwrap_or(true) {
+                    request["response_format"] = json!({"type": "json_object"});
+                }
+                let mut last_error = None;
+                for _attempt in 0..2 {
+                    let response =
+                        crate::brain::model_api::request_completion(&config, &request).await?;
+                    match parse_completion_response(&response) {
+                        Ok(step) => return Ok(step),
+                        Err(error) => last_error = Some(error),
+                    }
+                }
+                Err(last_error.unwrap_or_else(|| anyhow::anyhow!("模型未返回可用的销售助手结果")))
+            })
+        },
+    )
 }
 
 fn compact_text(text: &str) -> String {
@@ -799,9 +816,14 @@ async fn learning_contact_key(
     account: &str,
     recipient: &str,
 ) -> String {
-    let identifiers =
-        super::knowledge::resolve_contact_identifiers(store, platform, account, recipient, Some(state_dir))
-            .await;
+    let identifiers = super::knowledge::resolve_contact_identifiers(
+        store,
+        platform,
+        account,
+        recipient,
+        Some(state_dir),
+    )
+    .await;
     identifiers
         .into_iter()
         .find(|identifier| identifier != recipient)
@@ -851,10 +873,8 @@ impl BridgeSession {
             "updated_at": now_secs(),
             "error": error,
         });
-        let _ = crate::core::state::write_private(
-            &self.state_dir.join("copilot-panel.json"),
-            &value,
-        );
+        let _ =
+            crate::core::state::write_private(&self.state_dir.join("copilot-panel.json"), &value);
     }
 
     fn notice(&self, text: &str) {
@@ -928,15 +948,19 @@ impl BridgeSession {
         if new_lines.is_empty() {
             return;
         }
-        let candidate = new_lines.join("
-");
+        let candidate = new_lines.join(
+            "
+",
+        );
         let filled = compact_text(&pending.filled_text);
         let sent = compact_text(&candidate);
-        let matched = !sent.is_empty()
-            && (sent == filled || bigram_similarity(&filled, &sent) >= 0.35);
+        let matched =
+            !sent.is_empty() && (sent == filled || bigram_similarity(&filled, &sent) >= 0.35);
         if matched {
             match learning::observe_sent(&self.runtime.store, &pending.draft_id, &candidate).await {
-                Ok(true) => tracing::info!(draft_id = %pending.draft_id, "learning_observed_human_edit"),
+                Ok(true) => {
+                    tracing::info!(draft_id = %pending.draft_id, "learning_observed_human_edit")
+                }
                 Ok(false) => tracing::info!(draft_id = %pending.draft_id, "learning_observed_sent"),
                 Err(error) => tracing::warn!(error = %error, "learning_observe_sent_failed"),
             }
@@ -954,13 +978,12 @@ impl BridgeSession {
     }
 
     async fn send_usage(&self) {
-        if let Ok(usage) =
-            get_daily_token_usage(
-                &self.runtime.store,
-                &active_copilot_workspace(&self.state_dir),
-                &current_usage_date(),
-            )
-            .await
+        if let Ok(usage) = get_daily_token_usage(
+            &self.runtime.store,
+            &active_copilot_workspace(&self.state_dir),
+            &current_usage_date(),
+        )
+        .await
         {
             self.send(json!({
                 "type": "usage",
@@ -1105,7 +1128,9 @@ impl BridgeSession {
                 };
                 let Some(lines) = snapshot else {
                     self.clear_stale_session();
-                    self.notice("原建议已过期或会话已变化，已中止填入并清空旧正文；请重新生成建议后再试。");
+                    self.notice(
+                        "原建议已过期或会话已变化，已中止填入并清空旧正文；请重新生成建议后再试。",
+                    );
                     return;
                 };
                 fill_text = Some(text.clone());
@@ -1171,7 +1196,8 @@ impl BridgeSession {
                                 }
                             };
                             let workspace = active_copilot_workspace(&self.state_dir);
-                            let account = learning_account(&self.state_dir, &self.config.account_id);
+                            let account =
+                                learning_account(&self.state_dir, &self.config.account_id);
                             let contact_key = learning_contact_key(
                                 &self.runtime.store,
                                 &self.state_dir,
@@ -1195,14 +1221,14 @@ impl BridgeSession {
                             self.last_draft_id = draft_id;
                             self.last_suggestion_texts =
                                 suggestions.into_iter().map(|(_, text)| text).collect();
-                            self.generated_for =
-                                Some((active_recipient.to_string(), active_lines));
-                            let card =
-                                card_from_outcome(&recipient, &self.account_label, &outcome);
+                            self.generated_for = Some((active_recipient.to_string(), active_lines));
+                            let card = card_from_outcome(&recipient, &self.account_label, &outcome);
                             self.cached.next_steps =
                                 card.get("next_steps").cloned().unwrap_or_else(|| json!([]));
-                            self.cached.suggestions =
-                                card.get("suggestions").cloned().unwrap_or_else(|| json!([]));
+                            self.cached.suggestions = card
+                                .get("suggestions")
+                                .cloned()
+                                .unwrap_or_else(|| json!([]));
                             self.send(card);
                         }
                         Err(error) => {
@@ -1213,11 +1239,18 @@ impl BridgeSession {
                 } else if result.get("status").and_then(Value::as_str) == Some("filled") {
                     if is_fill {
                         let store = self.runtime.store.clone();
-                        if let (Some(draft_id), Some(text)) = (self.last_draft_id.clone(), fill_text.clone()) {
+                        if let (Some(draft_id), Some(text)) =
+                            (self.last_draft_id.clone(), fill_text.clone())
+                        {
                             let _ = learning::record_fill(&store, &draft_id, &text).await;
-                            let account = learning_account(&self.state_dir, &self.config.account_id);
+                            let account =
+                                learning_account(&self.state_dir, &self.config.account_id);
                             // 首版群聊不参加个人销售学习；只记录草稿与填入，不观察/沉淀样本。
-                            if !learning::history_contact_is_group(&self.state_dir, &account, &recipient) {
+                            if !learning::history_contact_is_group(
+                                &self.state_dir,
+                                &account,
+                                &recipient,
+                            ) {
                                 let baseline_lines = self
                                     .generated_for
                                     .as_ref()
@@ -1271,9 +1304,8 @@ pub async fn run_copilot_bridge(
     stop: Arc<AtomicBool>,
 ) -> Result<()> {
     let state_dir = config.state_dir.clone();
-    let panel_binary = resolve_panel_binary(&config).context(
-        "未找到 wechat_copilot 面板二进制（请先运行 scripts/build.sh 或部署脚本）",
-    )?;
+    let panel_binary = resolve_panel_binary(&config)
+        .context("未找到 wechat_copilot 面板二进制（请先运行 scripts/build.sh 或部署脚本）")?;
     let runtime = Arc::new(build_copilot_runtime(&config, &gateway_db)?);
 
     let mut command = Command::new(&panel_binary);
@@ -1463,9 +1495,17 @@ mod tests {
         assert_eq!(card["recipient"], "示例联系人甲");
         assert_eq!(card["next_steps"][0]["summary"], "先确认库存再报价");
         assert_eq!(card["next_steps"][0]["message_ref"], "#1");
-        assert_eq!(card["suggestions"][0]["reply_text"], "这款目前有现货，我今天确认后回复您。");
+        assert_eq!(
+            card["suggestions"][0]["reply_text"],
+            "这款目前有现货，我今天确认后回复您。"
+        );
         assert_eq!(card["suggestions"][0]["risk_warning"], "注意承诺词");
-        assert!(card["task_summary"].as_str().unwrap().contains("报价单.csv"));
+        assert!(
+            card["task_summary"]
+                .as_str()
+                .unwrap()
+                .contains("报价单.csv")
+        );
     }
 
     #[test]
@@ -1480,22 +1520,34 @@ mod tests {
 
     #[test]
     fn panel_events_parse_into_runtime_events() {
-        match parse_panel_event(r#"{"event":"quick_action","recipient":"客户甲","action":"suggest"}"#).unwrap() {
+        match parse_panel_event(
+            r#"{"event":"quick_action","recipient":"客户甲","action":"suggest"}"#,
+        )
+        .unwrap()
+        {
             PanelInboundEvent::QuickAction { recipient, action } => {
                 assert_eq!(recipient, "客户甲");
                 assert_eq!(action, "suggest");
             }
             other => panic!("unexpected event: {other:?}"),
         }
-        match parse_panel_event(r#"{"event":"custom_task","recipient":"客户甲","text":"把订单做成表格"}"#).unwrap() {
+        match parse_panel_event(
+            r#"{"event":"custom_task","recipient":"客户甲","text":"把订单做成表格"}"#,
+        )
+        .unwrap()
+        {
             PanelInboundEvent::CustomTask { recipient, text } => {
                 assert_eq!(recipient, "客户甲");
                 assert_eq!(text, "把订单做成表格");
             }
             other => panic!("unexpected event: {other:?}"),
         }
-        match parse_panel_event(r#"{"event":"fill_wechat","recipient":"客户甲","text":"您好"}"#).unwrap() {
-            PanelInboundEvent::FillWechat { recipient, text, .. } => {
+        match parse_panel_event(r#"{"event":"fill_wechat","recipient":"客户甲","text":"您好"}"#)
+            .unwrap()
+        {
+            PanelInboundEvent::FillWechat {
+                recipient, text, ..
+            } => {
                 assert_eq!(recipient, "客户甲");
                 assert_eq!(text, "您好");
             }

@@ -1725,7 +1725,7 @@ impl HistoryStore {
                 SELECT i.value FROM sends s, json_each(s.input_message_ids) i
                 WHERE s.contact_id=? AND s.send_key=? AND s.echo_observed=1
                   AND s.status='triggered')",
-            params![now_ms(),cid,cid,key],
+            params![now_ms(), cid, cid, key],
         )?;
         Ok(())
     }

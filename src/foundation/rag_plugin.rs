@@ -88,24 +88,21 @@ impl AgentPlugin for KnowledgeRagPlugin {
                 .unwrap_or(&turn.contact.name);
             // 首版群聊不读取个人销售画像与好友案例；已有群聊仍按原有 @ 等规则处理。
             let is_group = recipient.trim().is_empty()
-                || self
-                    .state_dir
-                    .as_deref()
-                    .is_some_and(|state_dir| {
-                        super::learning::history_contact_is_group(
-                            state_dir,
-                            &ctx.account_id,
-                            recipient,
-                        )
-                    });
+                || self.state_dir.as_deref().is_some_and(|state_dir| {
+                    super::learning::history_contact_is_group(state_dir, &ctx.account_id, recipient)
+                });
 
             // 已发布、人工确认的销售学习画像；未确认/停用/无发布版本/群聊不注入。
             if !is_group
-                && let Some(note) = super::learning::learning_note(&self.store, &ctx.workspace_id).await?
+                && let Some(note) =
+                    super::learning::learning_note(&self.store, &ctx.workspace_id).await?
             {
                 tracing::info!(
                     profile_version = note["profile_version"].as_i64().unwrap_or(0),
-                    items = note["items"].as_array().map(|items| items.len()).unwrap_or(0),
+                    items = note["items"]
+                        .as_array()
+                        .map(|items| items.len())
+                        .unwrap_or(0),
                     "copilot_learning_profile_injected"
                 );
                 turn.notes.push(note);

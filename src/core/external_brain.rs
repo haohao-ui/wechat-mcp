@@ -402,9 +402,12 @@ impl ExternalBrain {
                 state.mode,
                 state.timeout_seconds,
                 state.timeout_action,
-                crate::core::config::snapshot_model(&state.model_providers, turn.snapshot.as_ref())?
-                    .map(|profile| profile.model_config)
-                    .unwrap_or_else(|| state.model_config.clone()),
+                crate::core::config::snapshot_model(
+                    &state.model_providers,
+                    turn.snapshot.as_ref(),
+                )?
+                .map(|profile| profile.model_config)
+                .unwrap_or_else(|| state.model_config.clone()),
             )
         };
 

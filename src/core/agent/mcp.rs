@@ -5,7 +5,11 @@
 use super::connector::{AuthMode, Connection, read_keychain_optional};
 use super::*;
 use crate::core::brain_profiles::{canonical, require, sha256};
-use reqwest::{Client, header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE}, redirect::Policy};
+use reqwest::{
+    Client,
+    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE},
+    redirect::Policy,
+};
 use std::time::Duration;
 
 const PROTOCOL_VERSION: &str = "2025-11-25";
@@ -92,28 +96,44 @@ fn tool_digest(
     Ok(sha256(&canonical_value))
 }
 
-fn validate_tool(raw: &Value, seen: &mut std::collections::HashSet<String>) -> Result<DiscoveredTool> {
-    let name = raw["name"].as_str().ok_or(Error("response_invalid"))?.trim().to_string();
+fn validate_tool(
+    raw: &Value,
+    seen: &mut std::collections::HashSet<String>,
+) -> Result<DiscoveredTool> {
+    let name = raw["name"]
+        .as_str()
+        .ok_or(Error("response_invalid"))?
+        .trim()
+        .to_string();
     require(
         !name.is_empty()
             && name.len() <= MAX_TOOL_NAME
             && name
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')),
-        "response_invalid"
+        "response_invalid",
     )?;
     require(seen.insert(name.clone()), "response_invalid")?;
     let title = raw["title"].as_str().unwrap_or("").trim().to_string();
     require(title.chars().count() <= MAX_TITLE, "response_invalid")?;
     let description = raw["description"].as_str().unwrap_or("").trim().to_string();
-    require(description.chars().count() <= MAX_DESCRIPTION, "response_invalid")?;
-    let schema = raw.get("inputSchema").cloned().unwrap_or_else(|| json!({"type":"object"}));
+    require(
+        description.chars().count() <= MAX_DESCRIPTION,
+        "response_invalid",
+    )?;
+    let schema = raw
+        .get("inputSchema")
+        .cloned()
+        .unwrap_or_else(|| json!({"type":"object"}));
     require(schema.is_object(), "response_invalid")?;
     if let Some(kind) = schema.get("type") {
         require(kind.as_str() == Some("object"), "response_invalid")?;
     }
     require(
-        serde_json::to_vec(&schema).map(|v| v.len()).unwrap_or(usize::MAX) <= MAX_SCHEMA,
+        serde_json::to_vec(&schema)
+            .map(|v| v.len())
+            .unwrap_or(usize::MAX)
+            <= MAX_SCHEMA,
         "response_invalid",
     )?;
     let annotations = raw.get("annotations").cloned().unwrap_or_else(|| json!({}));
@@ -336,7 +356,10 @@ impl Session {
             )
             .await?;
         let protocol = result["protocolVersion"].as_str().unwrap_or("");
-        require(SUPPORTED_PROTOCOLS.contains(&protocol), "protocol_unsupported")?;
+        require(
+            SUPPORTED_PROTOCOLS.contains(&protocol),
+            "protocol_unsupported",
+        )?;
         require(
             result.get("capabilities").is_some_and(|v| v.is_object()),
             "response_invalid",
@@ -360,7 +383,9 @@ impl Session {
                 None => json!({}),
             };
             let result = self.request("tools/list", params).await?;
-            let list = result["tools"].as_array().ok_or(Error("response_invalid"))?;
+            let list = result["tools"]
+                .as_array()
+                .ok_or(Error("response_invalid"))?;
             for raw in list {
                 let tool = validate_tool(raw, &mut seen_names)?;
                 tools.push(tool);
@@ -415,7 +440,10 @@ fn rpc_result(value: Value, expected: &Value) -> Result<Value> {
         }
         return Err(Error("mcp_error"));
     }
-    value.get("result").cloned().ok_or(Error("response_invalid"))
+    value
+        .get("result")
+        .cloned()
+        .ok_or(Error("response_invalid"))
 }
 
 fn run_blocking<F, T>(future: F) -> Result<T>
@@ -454,11 +482,20 @@ pub(super) fn probe(conn: &Connection) -> Result<Discovery> {
 
 /// Read-only test call for an explicitly approved tool. Each control invocation
 /// establishes a fresh MCP session (control commands are stateless processes).
-pub(super) fn call_tool(conn: &Connection, tool: &McpTool, arguments: &Value) -> Result<CallResult> {
+pub(super) fn call_tool(
+    conn: &Connection,
+    tool: &McpTool,
+    arguments: &Value,
+) -> Result<CallResult> {
     require(conn.kind == connector::Kind::Mcp, "invalid_kind")?;
-    require(tool.eligible() && tool.status == "approved", "tool_not_approved")?;
+    require(
+        tool.eligible() && tool.status == "approved",
+        "tool_not_approved",
+    )?;
     require(arguments.is_object(), "tool_input_invalid")?;
-    let arg_size = serde_json::to_vec(arguments).map(|v| v.len()).unwrap_or(usize::MAX);
+    let arg_size = serde_json::to_vec(arguments)
+        .map(|v| v.len())
+        .unwrap_or(usize::MAX);
     require(arg_size <= MAX_CALL_ARGS, "tool_input_invalid")?;
     let conn = conn.clone();
     let tool = tool.clone();
@@ -473,7 +510,9 @@ pub(super) fn call_tool(conn: &Connection, tool: &McpTool, arguments: &Value) ->
             )
             .await?;
         let is_error = result["isError"].as_bool().unwrap_or(false);
-        let content = result["content"].as_array().ok_or(Error("response_invalid"))?;
+        let content = result["content"]
+            .as_array()
+            .ok_or(Error("response_invalid"))?;
         let mut text = String::new();
         for item in content {
             if item.get("type").and_then(Value::as_str) != Some("text") {

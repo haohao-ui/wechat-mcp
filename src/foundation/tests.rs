@@ -12,8 +12,8 @@ use super::{
         ConnectorRegistry,
     },
     knowledge::{
-        ExtractedCase, KnowledgeIngestor, StyleProfile, record_human_feedback_case,
-        sanitize_pii, search_dialogue_cases, search_knowledge, upsert_style_profile,
+        ExtractedCase, KnowledgeIngestor, StyleProfile, record_human_feedback_case, sanitize_pii,
+        search_dialogue_cases, search_knowledge, upsert_style_profile,
     },
     plugin::{AgentPlugin, PluginFuture, PluginHost, PluginMetadata},
     rag_plugin::KnowledgeRagPlugin,
@@ -352,16 +352,25 @@ async fn knowledge_search_matches_quote_table_by_model_and_chinese_terms() {
         请确认一个产品型号和采购数量（例如500个），我再为您核实单价和总价。\n\
         数量100 个的话，型号 LX842 的单价是13.80元，合计1380.00元。\n\
         关于为什么比600个的12.47元贵，先按100个确认还是等核实？";
-    let docs = search_knowledge(&store, "default", chat_query, 5).await.unwrap();
+    let docs = search_knowledge(&store, "default", chat_query, 5)
+        .await
+        .unwrap();
     assert!(!docs.is_empty(), "报价文档必须被召回");
     assert!(docs[0].title.contains("追问报价"));
-    assert!(docs.iter().any(|doc| doc.content.contains("LX842") && doc.content.contains("13.8")));
+    assert!(
+        docs.iter()
+            .any(|doc| doc.content.contains("LX842") && doc.content.contains("13.8"))
+    );
 
-    let docs = search_knowledge(&store, "default", "LX843 报价 500个", 5).await.unwrap();
+    let docs = search_knowledge(&store, "default", "LX843 报价 500个", 5)
+        .await
+        .unwrap();
     assert!(docs[0].content.contains("LX843") && docs[0].content.contains("14.5"));
 
     // 仅泛泛问候不应召回业务文档
-    let docs = search_knowledge(&store, "default", "您好", 5).await.unwrap();
+    let docs = search_knowledge(&store, "default", "您好", 5)
+        .await
+        .unwrap();
     assert!(docs.is_empty());
 
     let _ = fs::remove_dir_all(&dir);
@@ -388,8 +397,8 @@ async fn knowledge_ingestor_handles_docs_screenshots_and_incremental_skip() {
     .unwrap();
     fs::write(dir.join("截图/成交1.png"), b"fake-png-bytes").unwrap();
 
-    let ingestor = KnowledgeIngestor::new(store.clone(), "default").with_image_extractor(Arc::new(
-        |_path| {
+    let ingestor =
+        KnowledgeIngestor::new(store.clone(), "default").with_image_extractor(Arc::new(|_path| {
             Box::pin(async move {
                 Ok(vec![ExtractedCase {
                     scene_tag: "截图成交".into(),
@@ -399,8 +408,7 @@ async fn knowledge_ingestor_handles_docs_screenshots_and_incremental_skip() {
                     tone: "专业稳重".into(),
                 }])
             })
-        },
-    ));
+        }));
 
     let first = ingestor.ingest_directory(&dir).await.unwrap();
     assert_eq!(first.scanned_files, 3);
@@ -577,47 +585,50 @@ async fn copilot_runtime_executes_tool_loop_fills_input_and_learns_feedback() {
     let round_counter = Arc::new(AtomicUsize::new(0));
     let brain: super::copilot::CopilotBrainFn = {
         let round_counter = round_counter.clone();
-        Arc::new(move |_turn: Turn, _tools: Vec<ToolSpec>, history: Vec<Value>| {
-            let rc = round_counter.clone();
-            Box::pin(async move {
-                let step_no = rc.fetch_add(1, Ordering::SeqCst);
-                if step_no == 0 {
-                    Ok(CopilotBrainStep {
-                        input_tokens: 1200,
-                        output_tokens: 300,
-                        tool_calls: vec![ToolCallRequest {
-                            name: "export_order_table".into(),
-                            arguments: json!({
-                                "filename": "shelly报价单",
-                                "headers": ["项目", "金额"],
-                                "rows": [["AWB课程", "20000"]]
-                            }),
-                        }],
-                        outcome: None,
-                    })
-                } else {
-                    let exported_path = history[0]["result"]["path"].as_str().unwrap().to_string();
-                    Ok(CopilotBrainStep {
-                        input_tokens: 800,
-                        output_tokens: 250,
-                        tool_calls: vec![],
-                        outcome: Some(AgentOutcome::CopilotCard {
-                            next_steps: vec![],
-                            suggestions: vec![DraftSuggestion {
-                                label: "回复 1".into(),
-                                scenario: Some("发送报价".into()),
-                                reply_text: "报价单已整理好，今天给您发过去。".into(),
-                                risk_warning: None,
+        Arc::new(
+            move |_turn: Turn, _tools: Vec<ToolSpec>, history: Vec<Value>| {
+                let rc = round_counter.clone();
+                Box::pin(async move {
+                    let step_no = rc.fetch_add(1, Ordering::SeqCst);
+                    if step_no == 0 {
+                        Ok(CopilotBrainStep {
+                            input_tokens: 1200,
+                            output_tokens: 300,
+                            tool_calls: vec![ToolCallRequest {
+                                name: "export_order_table".into(),
+                                arguments: json!({
+                                    "filename": "shelly报价单",
+                                    "headers": ["项目", "金额"],
+                                    "rows": [["AWB课程", "20000"]]
+                                }),
                             }],
-                            task_result: Some(super::TaskResult {
-                                summary: "已导出报价单表格".into(),
-                                artifacts: vec![exported_path],
+                            outcome: None,
+                        })
+                    } else {
+                        let exported_path =
+                            history[0]["result"]["path"].as_str().unwrap().to_string();
+                        Ok(CopilotBrainStep {
+                            input_tokens: 800,
+                            output_tokens: 250,
+                            tool_calls: vec![],
+                            outcome: Some(AgentOutcome::CopilotCard {
+                                next_steps: vec![],
+                                suggestions: vec![DraftSuggestion {
+                                    label: "回复 1".into(),
+                                    scenario: Some("发送报价".into()),
+                                    reply_text: "报价单已整理好，今天给您发过去。".into(),
+                                    risk_warning: None,
+                                }],
+                                task_result: Some(super::TaskResult {
+                                    summary: "已导出报价单表格".into(),
+                                    artifacts: vec![exported_path],
+                                }),
                             }),
-                        }),
-                    })
-                }
-            })
-        })
+                        })
+                    }
+                })
+            },
+        )
     };
 
     let runtime = CopilotRuntime {
@@ -735,24 +746,52 @@ async fn copilot_knowledge_sync_enforces_contact_grants_and_revocation() {
     let store = Store::open(&root.join("db.sqlite")).unwrap();
     crate::foundation::bridge::sync_agent_knowledge(&config, &store).await;
     let allowed = super::knowledge::search_knowledge_for_contact(
-        &store, "default", "wechat", "mock", "甲", Some(&config.state_dir), "LX842", 5,
+        &store,
+        "default",
+        "wechat",
+        "mock",
+        "甲",
+        Some(&config.state_dir),
+        "LX842",
+        5,
     )
     .await
     .unwrap();
     assert!(allowed.iter().any(|doc| doc.content.contains("product")));
-    assert!(allowed.iter().all(|doc| !doc.content.contains("PRIVATE_COST")));
+    assert!(
+        allowed
+            .iter()
+            .all(|doc| !doc.content.contains("PRIVATE_COST"))
+    );
     let denied = super::knowledge::search_knowledge_for_contact(
-        &store, "default", "wechat", "mock", "乙", Some(&config.state_dir), "LX842", 5,
+        &store,
+        "default",
+        "wechat",
+        "mock",
+        "乙",
+        Some(&config.state_dir),
+        "LX842",
+        5,
     )
     .await
     .unwrap();
-    assert!(denied.is_empty(), "未授权联系人不应看到授权给其他好友的文件");
+    assert!(
+        denied.is_empty(),
+        "未授权联系人不应看到授权给其他好友的文件"
+    );
 
     // 撤权后再次同步，旧内容必须从模型检索中消失。
     write_settings(json!({}));
     crate::foundation::bridge::sync_agent_knowledge(&config, &store).await;
     let revoked = super::knowledge::search_knowledge_for_contact(
-        &store, "default", "wechat", "mock", "甲", Some(&config.state_dir), "LX842", 5,
+        &store,
+        "default",
+        "wechat",
+        "mock",
+        "甲",
+        Some(&config.state_dir),
+        "LX842",
+        5,
     )
     .await
     .unwrap();
@@ -763,7 +802,8 @@ async fn copilot_knowledge_sync_enforces_contact_grants_and_revocation() {
 #[tokio::test]
 async fn copilot_export_root_follows_active_agent_workspace() {
     use crate::core::brain_profiles::{canonical, sha256};
-    let root = std::env::temp_dir().join(format!("wechat-mcp-export-root-{}", uuid::Uuid::new_v4()));
+    let root =
+        std::env::temp_dir().join(format!("wechat-mcp-export-root-{}", uuid::Uuid::new_v4()));
     let state = root.join("state");
     let home = root.join("home");
     fs::create_dir_all(state.join("agent-workspaces")).unwrap();
@@ -780,9 +820,7 @@ async fn copilot_export_root_follows_active_agent_workspace() {
     )
     .unwrap();
     let scope = sha256(&canonical(&("acct", "role_test")).unwrap());
-    let settings = state
-        .join("agent-workspaces")
-        .join(format!("{scope}.json"));
+    let settings = state.join("agent-workspaces").join(format!("{scope}.json"));
     fs::write(
         &settings,
         json!({
@@ -852,11 +890,17 @@ async fn export_order_table_never_overwrites_existing_file() {
     };
     let args = json!({"filename": "order", "headers": ["sku"], "rows": [["LX842"]]});
     let first = tool.execute(&ctx, args.clone()).await.unwrap();
-    assert_eq!(fs::read_to_string(dir.join("order.csv")).unwrap(), "previous");
+    assert_eq!(
+        fs::read_to_string(dir.join("order.csv")).unwrap(),
+        "previous"
+    );
     assert!(first["path"].as_str().unwrap().ends_with("order-2.csv"));
     let second = tool.execute(&ctx, args).await.unwrap();
     assert!(second["path"].as_str().unwrap().ends_with("order-3.csv"));
-    assert_eq!(fs::read_to_string(dir.join("order.csv")).unwrap(), "previous");
+    assert_eq!(
+        fs::read_to_string(dir.join("order.csv")).unwrap(),
+        "previous"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -868,7 +912,10 @@ async fn copilot_knowledge_is_isolated_between_agent_workspaces() {
     fs::create_dir_all(state.join("agent-workspaces")).unwrap();
     let workspace_a = "a".repeat(64);
     let workspace_b = "b".repeat(64);
-    for (scope, body) in [(&workspace_a, "LX842 alpha 13.80 CNY"), (&workspace_b, "LX842 beta 99.00 CNY")] {
+    for (scope, body) in [
+        (&workspace_a, "LX842 alpha 13.80 CNY"),
+        (&workspace_b, "LX842 beta 99.00 CNY"),
+    ] {
         let library = root.join(scope).join("library");
         fs::create_dir_all(&library).unwrap();
         fs::write(library.join("prices.md"), body).unwrap();
@@ -906,14 +953,28 @@ async fn copilot_knowledge_is_isolated_between_agent_workspaces() {
     let store = Store::open(&root.join("db.sqlite")).unwrap();
     crate::foundation::bridge::sync_agent_knowledge(&config, &store).await;
     let a = super::knowledge::search_knowledge_for_contact(
-        &store, &workspace_a, "wechat", "mock", "甲", Some(&config.state_dir), "LX842", 5,
+        &store,
+        &workspace_a,
+        "wechat",
+        "mock",
+        "甲",
+        Some(&config.state_dir),
+        "LX842",
+        5,
     )
     .await
     .unwrap();
     assert!(a.iter().any(|doc| doc.content.contains("alpha")));
     assert!(a.iter().all(|doc| !doc.content.contains("beta")));
     let b = super::knowledge::search_knowledge_for_contact(
-        &store, &workspace_b, "wechat", "mock", "甲", Some(&config.state_dir), "LX842", 5,
+        &store,
+        &workspace_b,
+        "wechat",
+        "mock",
+        "甲",
+        Some(&config.state_dir),
+        "LX842",
+        5,
     )
     .await
     .unwrap();

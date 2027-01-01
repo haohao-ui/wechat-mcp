@@ -144,7 +144,10 @@ fn current(
     let group = trace["operation"] == "library.read" && trace["group"] == true;
     require(
         access.account_id() == account
-            && access.contact_for_turn(recipient, if group { "group" } else { "private" }).as_deref() == Some(cid),
+            && access
+                .contact_for_turn(recipient, if group { "group" } else { "private" })
+                .as_deref()
+                == Some(cid),
         "revoked",
     )?;
     let access = ControlContactAccess {
@@ -152,7 +155,16 @@ fn current(
         brain_access: Some(access),
         conn: Some(conn),
     };
-    let role = store.resolve(&ctx, cid, if group { &ChatKind::Group } else { &ChatKind::Private }, &access)?;
+    let role = store.resolve(
+        &ctx,
+        cid,
+        if group {
+            &ChatKind::Group
+        } else {
+            &ChatKind::Private
+        },
+        &access,
+    )?;
     require(
         trace["role_id"] == role.role_id && trace["revision"] == role.revision_id,
         "revoked",
@@ -212,9 +224,12 @@ pub(crate) async fn execute(
     if let Some(hit) = turn.snapshot.as_ref().and_then(|snap| snap.get("library")) {
         let trace = &hit["trace"];
         if !still_allowed(root, cfg, &turn.account_id, cid, &turn.contact.name, trace) {
-            return (Some(handoff("library_revoked")), None)
+            return (Some(handoff("library_revoked")), None);
         }
-        let direct = hit["reply"].as_str().map(|reply| BrainReply { reply:reply.into(),metadata:Default::default() });
+        let direct = hit["reply"].as_str().map(|reply| BrainReply {
+            reply: reply.into(),
+            metadata: Default::default(),
+        });
         return (direct, Some(trace.clone()));
     }
     if cfg.brain.mode != BrainMode::Builtin
@@ -269,14 +284,23 @@ async fn run(
     if web::is_web(&skill.operation) {
         // Only pass the explicit argument, never chat history, files, or memory.
         let argument = web::argument(skill, &turn.text).ok_or(Error("invalid_arguments"))?;
-        let reply = if !turn.files.is_empty() || !turn.images.is_empty()
-            || !turn.failed.is_empty() || turn.text.contains(['\r','\n']) {
+        let reply = if !turn.files.is_empty()
+            || !turn.images.is_empty()
+            || !turn.failed.is_empty()
+            || turn.text.contains(['\r', '\n'])
+        {
             "请单独发送一条网页链接或搜索指令。".to_owned()
         } else {
             web::reply(skill, argument, allowed).await?
         };
         require(allowed(), "revoked")?;
-        return Ok((Some(BrainReply { reply, metadata: Default::default() }), Some(trace)));
+        return Ok((
+            Some(BrainReply {
+                reply,
+                metadata: Default::default(),
+            }),
+            Some(trace),
+        ));
     }
     if private_op(&skill.operation) {
         let order = order_number(&turn.text)?;

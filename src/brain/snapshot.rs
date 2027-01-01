@@ -177,9 +177,10 @@ pub fn compile(
     // Project legacy tone/goals/rules into the canonical documents so the model
     // sees one instruction source, even for revisions saved before the merge.
     let docs = role.documents();
-    let document_hashes = crate::core::brain_profiles::FILES.into_iter().map(|file| {
-        (file, sha256(docs.get(file).unwrap_or_default().as_bytes()))
-    }).collect::<std::collections::BTreeMap<_,_>>();
+    let document_hashes = crate::core::brain_profiles::FILES
+        .into_iter()
+        .map(|file| (file, sha256(docs.get(file).unwrap_or_default().as_bytes())))
+        .collect::<std::collections::BTreeMap<_, _>>();
     let mut role_payload = serde_json::to_value(role)?;
     if let Some(obj) = role_payload.as_object_mut() {
         obj.insert("persona".into(), json!(docs.persona()));
@@ -189,7 +190,8 @@ pub fn compile(
     }
     let system_contract = format!(
         "{SYSTEM_CONTRACT} {} {}",
-        crate::core::friend_memory::MEMORY_CONTRACT, super::clock::RULE
+        crate::core::friend_memory::MEMORY_CONTRACT,
+        super::clock::RULE
     );
     let mut payload = json!({"runtime_clock":super::clock::SLOT,"role":role_payload,"input":input,"knowledge":[],"system_contract":system_contract,"group_contract":if input.chat_kind=="group" {GROUP_CONTRACT}else{""}});
     let limit = role.context_budget.max_input_bytes as usize;
@@ -198,7 +200,10 @@ pub fn compile(
     let mut included: Vec<FriendMemoryItem> = Vec::new();
     let mut memory_bytes = 2usize;
     for item in friend_memory {
-        let item_bytes = serde_json::to_vec(&item).map(|b| b.len()).unwrap_or(usize::MAX) + 1;
+        let item_bytes = serde_json::to_vec(&item)
+            .map(|b| b.len())
+            .unwrap_or(usize::MAX)
+            + 1;
         if memory_bytes + item_bytes > MAX_MEMORY_BYTES || included.len() >= MAX_ENTRIES as usize {
             memory_omitted += 1;
             continue;
@@ -278,8 +283,9 @@ pub fn compile(
     let mut selected = history.clone();
     loop {
         payload["input"]["context"] = json!(selected);
-        if (selected.is_empty() || serde_json::to_vec(&payload["input"]["context"])?.len()
-            <= role.context_budget.history_bytes as usize)
+        if (selected.is_empty()
+            || serde_json::to_vec(&payload["input"]["context"])?.len()
+                <= role.context_budget.history_bytes as usize)
             && encode(&payload)?.len() <= limit
         {
             break;
@@ -436,7 +442,13 @@ mod tests {
         assert!(compiled.contains("称呼小满并一次只确认一个问题"));
         assert!(compiled.contains("friend_memory只属于当前私聊好友"));
         let payload: Value = serde_json::from_str(compiled).unwrap();
-        assert_eq!(payload["friend_memory"]["entries"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            payload["friend_memory"]["entries"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
         assert_eq!(payload["role"]["tone"], "");
         assert_eq!(payload["role"]["goals"], json!([]));
         assert_eq!(payload["role"]["business_rules"], json!([]));
@@ -476,8 +488,11 @@ mod tests {
         let result = preview(&role(), &[], "A", i, "assemble_only", false).unwrap();
         let budget = &result["snapshot"]["budget"]["friend_memory"];
         assert!(budget["omitted"].as_u64().unwrap() > 0);
-        assert!(budget["included"].as_u64().unwrap() <= crate::core::friend_memory::MAX_ENTRIES as u64);
-        let payload: Value = serde_json::from_str(result["snapshot"]["compiled"].as_str().unwrap()).unwrap();
+        assert!(
+            budget["included"].as_u64().unwrap() <= crate::core::friend_memory::MAX_ENTRIES as u64
+        );
+        let payload: Value =
+            serde_json::from_str(result["snapshot"]["compiled"].as_str().unwrap()).unwrap();
         assert!(payload["friend_memory"]["omitted_count"].as_u64().unwrap() > 0);
     }
 }

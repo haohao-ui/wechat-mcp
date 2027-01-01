@@ -399,7 +399,7 @@ async fn web_skills_require_publish_and_current_permission() {
     );
 }
 
-#[path = "workspace_tests.rs"]
-mod workspace_tests;
 #[path = "mcp_tests.rs"]
 mod mcp_tests;
+#[path = "workspace_tests.rs"]
+mod workspace_tests;

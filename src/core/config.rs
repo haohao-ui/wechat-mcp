@@ -58,8 +58,12 @@ fn provider_id(value: &str) -> bool {
 
 fn provider_ref(value: &str) -> Option<(&str, &str)> {
     let (id, model) = value.strip_prefix("provider:")?.split_once(':')?;
-    (provider_id(id) && !model.is_empty() && model.trim() == model
-        && model.len() <= 256 && !model.chars().any(char::is_control)).then_some((id, model))
+    (provider_id(id)
+        && !model.is_empty()
+        && model.trim() == model
+        && model.len() <= 256
+        && !model.chars().any(char::is_control))
+    .then_some((id, model))
 }
 
 pub(crate) fn valid_model_ref(value: &str) -> bool {
@@ -69,7 +73,8 @@ pub(crate) fn valid_model_ref(value: &str) -> bool {
 // Only a provider ID and a model name may come from a versioned role. Endpoints,
 // credentials and transport options always come from locally validated config.
 pub(crate) fn resolve_model(
-    providers: &Providers, reference: &str,
+    providers: &Providers,
+    reference: &str,
 ) -> Result<Option<ProviderConfig>> {
     match reference {
         "config.model_config" => Ok(None),
@@ -79,7 +84,10 @@ pub(crate) fn resolve_model(
         })),
         reference => {
             let (id, model) = provider_ref(reference).context("invalid model selection")?;
-            let mut selected = providers.get(id).context("model provider unavailable")?.clone();
+            let mut selected = providers
+                .get(id)
+                .context("model provider unavailable")?
+                .clone();
             selected.model_config.model = Some(model.to_owned());
             Ok(Some(selected))
         }
@@ -87,11 +95,15 @@ pub(crate) fn resolve_model(
 }
 
 pub(crate) fn snapshot_model(
-    providers: &Providers, snapshot: Option<&Value>,
+    providers: &Providers,
+    snapshot: Option<&Value>,
 ) -> Result<Option<ProviderConfig>> {
     match snapshot.and_then(|s| s.get("model_ref")) {
         None => Ok(None),
-        Some(value) => resolve_model(providers, value.as_str().context("invalid model selection")?),
+        Some(value) => resolve_model(
+            providers,
+            value.as_str().context("invalid model selection")?,
+        ),
     }
 }
 
@@ -797,22 +809,33 @@ impl BotConfig {
             let entries = raw.as_object().context("invalid model providers")?;
             for (id, value) in entries {
                 let obj = value.as_object().context("invalid model provider")?;
-                if !provider_id(id) || obj.keys().any(|k| !matches!(k.as_str(), "model_config" | "images_per_model_call")) {
+                if !provider_id(id)
+                    || obj
+                        .keys()
+                        .any(|k| !matches!(k.as_str(), "model_config" | "images_per_model_call"))
+                {
                     bail!("invalid model provider");
                 }
                 let profile = validate_model_config(&value["model_config"])?;
                 if profile.backend != "openai-compatible" {
                     bail!("invalid provider backend");
                 }
-                model_providers.insert(id.clone(), ProviderConfig {
-                    model_config: profile,
-                    images_per_model_call: check_num(obj, "images_per_model_call", 4, 1, 16)?,
-                });
+                model_providers.insert(
+                    id.clone(),
+                    ProviderConfig {
+                        model_config: profile,
+                        images_per_model_call: check_num(obj, "images_per_model_call", 4, 1, 16)?,
+                    },
+                );
             }
         } else if model_config.backend == "openai-compatible" {
-            model_providers.insert("legacy".into(), ProviderConfig {
-                model_config: model_config.clone(), images_per_model_call,
-            });
+            model_providers.insert(
+                "legacy".into(),
+                ProviderConfig {
+                    model_config: model_config.clone(),
+                    images_per_model_call,
+                },
+            );
         }
 
         let brain = validate_brain_config(map.get("brain"))?;
@@ -925,14 +948,39 @@ mod tests {
         fs::write(&path, value.to_string()).unwrap();
         let cfg = BotConfig::load(&path).unwrap();
         let routes = &cfg.model_providers;
-        assert!(resolve_model(routes, "config.model_config").unwrap().is_none());
-        assert_eq!(resolve_model(routes,"provider:legacy:x").unwrap().unwrap().model_config.model.as_deref(), Some("x"));
-        assert_eq!(resolve_model(routes,"codex-exec").unwrap().unwrap().model_config.backend, "codex-exec");
-        for bad in ["provider:legacy:", "provider:bad:id", "provider:legacy:\\n\n", "https://example.com"] {
-            assert!(resolve_model(routes,bad).is_err());
+        assert!(
+            resolve_model(routes, "config.model_config")
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            resolve_model(routes, "provider:legacy:x")
+                .unwrap()
+                .unwrap()
+                .model_config
+                .model
+                .as_deref(),
+            Some("x")
+        );
+        assert_eq!(
+            resolve_model(routes, "codex-exec")
+                .unwrap()
+                .unwrap()
+                .model_config
+                .backend,
+            "codex-exec"
+        );
+        for bad in [
+            "provider:legacy:",
+            "provider:bad:id",
+            "provider:legacy:\\n\n",
+            "https://example.com",
+        ] {
+            assert!(resolve_model(routes, bad).is_err());
         }
         for bad in [
-            json!([]), json!({"legacy":{"model_config":api,"api_key":"plaintext"}}),
+            json!([]),
+            json!({"legacy":{"model_config":api,"api_key":"plaintext"}}),
             json!({"legacy":{"model_config":api,"images_per_model_call":17}}),
             json!({"legacy":{"model_config":{"backend":"codex-exec"}}}),
             json!({"legacy":{"model_config":{"backend":"openai-compatible","base_url":"http://invalid.com","model":"m"}}}),
@@ -1368,13 +1416,19 @@ mod tests {
         let base = base_config(&td);
         fs::write(&path, base.to_string()).unwrap();
         let cfg = BotConfig::load(&path).unwrap();
-        assert_eq!(cfg.execution_mode, crate::foundation::ExecutionMode::Autonomous);
+        assert_eq!(
+            cfg.execution_mode,
+            crate::foundation::ExecutionMode::Autonomous
+        );
 
         let mut copilot = base.clone();
         copilot["execution_mode"] = json!("copilot");
         fs::write(&path, copilot.to_string()).unwrap();
         let cfg = BotConfig::load(&path).unwrap();
-        assert_eq!(cfg.execution_mode, crate::foundation::ExecutionMode::Copilot);
+        assert_eq!(
+            cfg.execution_mode,
+            crate::foundation::ExecutionMode::Copilot
+        );
 
         let mut bad = base.clone();
         bad["execution_mode"] = json!("sales");

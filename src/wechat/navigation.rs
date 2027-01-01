@@ -62,13 +62,20 @@ fn search_row<'a>(items: &'a [OcrItem], recipient: &str, top: f64) -> Result<&'a
     // ("§ 最常使用"). Recover the heading column only when an independent
     // section below it establishes the same panel layout. Never relax the name.
     let glyph_header = ordered.iter().find_map(|item| {
-        if !(0.12..=0.16).contains(&item.x) || item.y > 0.14
-            || !matches!(item.text.trim(), "§ 最常使用" | "§最常使用") {
+        if !(0.12..=0.16).contains(&item.x)
+            || item.y > 0.14
+            || !matches!(item.text.trim(), "§ 最常使用" | "§最常使用")
+        {
             return None;
         }
-        let next = ordered.iter().find(|other| other.y > item.y
-            && (0.18..=0.23).contains(&other.x)
-            && matches!(section(other), Some("contacts" | "groups" | "history" | "other")))?;
+        let next = ordered.iter().find(|other| {
+            other.y > item.y
+                && (0.18..=0.23).contains(&other.x)
+                && matches!(
+                    section(other),
+                    Some("contacts" | "groups" | "history" | "other")
+                )
+        })?;
         Some((item.y, next.x))
     });
     let mut group = "unknown";
@@ -78,14 +85,18 @@ fn search_row<'a>(items: &'a [OcrItem], recipient: &str, top: f64) -> Result<&'a
     let normalized = normalize_chat_name(recipient);
     // The floating panel has an inset heading and a second indent for
     // avatars. Suggestions below the contacts lack the avatar indent.
-    let inset = glyph_header.map(|(_,x)| x).or_else(|| ordered
-        .iter()
-        .find(|i| matches!(section(i), Some("contacts" | "groups" | "frequent")))
-        .filter(|i| (0.18..=0.23).contains(&i.x))
-        .map(|i| i.x));
+    let inset = glyph_header.map(|(_, x)| x).or_else(|| {
+        ordered
+            .iter()
+            .find(|i| matches!(section(i), Some("contacts" | "groups" | "frequent")))
+            .filter(|i| (0.18..=0.23).contains(&i.x))
+            .map(|i| i.x)
+    });
     for line in ordered {
         if let Some((y, column)) = glyph_header
-            && y == line.y && matches!(line.text.trim(),"§ 最常使用" | "§最常使用") {
+            && y == line.y
+            && matches!(line.text.trim(), "§ 最常使用" | "§最常使用")
+        {
             group = "frequent";
             left = column;
             continue;
@@ -328,20 +339,22 @@ impl Frame {
     }
 
     fn idle(&self) -> Result<(f64, f64)> {
-        let mut hints = self
-            .items
-            .iter()
-            .filter(|i| {
-                // Vision occasionally reads the magnifier and centred placeholder
-                // as "Q 搜案" on the 250x55 header. Never admit that spelling as
-                // a query or a contact, or if the field contains additional text.
-                i.x < 0.8 && (search_field_hint(&i.text, "")
+        let mut hints = self.items.iter().filter(|i| {
+            // Vision occasionally reads the magnifier and centred placeholder
+            // as "Q 搜案" on the 250x55 header. Never admit that spelling as
+            // a query or a contact, or if the field contains additional text.
+            i.x < 0.8
+                && (search_field_hint(&i.text, "")
                     || (i.text.trim() == "Q 搜案"
                         && (0.33..=0.39).contains(&i.x)
                         && (0.32..=0.45).contains(&i.y)
-                        && self.items.iter().filter(|line| line.x < 0.8
-                            && !line.text.trim().is_empty()).count() == 1))
-            });
+                        && self
+                            .items
+                            .iter()
+                            .filter(|line| line.x < 0.8 && !line.text.trim().is_empty())
+                            .count()
+                            == 1))
+        });
         let one = hints
             .next()
             .context("搜索框正在使用或无法识别，已停止定位")?;
@@ -670,7 +683,12 @@ mod tests {
     #[test]
     fn centred_search_placeholder_is_not_a_query_or_a_result() {
         let mut header = Frame {
-            rect: WindowRect { x: 65., y: 0., width: 250., height: 55. },
+            rect: WindowRect {
+                x: 65.,
+                y: 0.,
+                width: 250.,
+                height: 55.,
+            },
             items: vec![line("Q 搜案", 0.359, 0.389)],
             sizes: vec![(0.18, 0.25)],
             epoch: None,
@@ -678,8 +696,12 @@ mod tests {
         assert!(header.idle().is_ok());
         assert!(!query_text_matches("Q 搜案", "搜索"));
         assert!(search_row(&header.items, "搜索", 0.).is_err());
-        for (label, x, y) in [("搜案", 0.359, 0.389), ("Q 搜案", 0.06, 0.389),
-            ("Q 搜案", 0.359, 0.08), ("Q 搜案 7", 0.359, 0.389)] {
+        for (label, x, y) in [
+            ("搜案", 0.359, 0.389),
+            ("Q 搜案", 0.06, 0.389),
+            ("Q 搜案", 0.359, 0.08),
+            ("Q 搜案 7", 0.359, 0.389),
+        ] {
             header.items[0] = line(label, x, y);
             assert!(header.idle().is_err());
         }
@@ -733,19 +755,22 @@ mod tests {
     #[test]
     fn merged_heading_glyph_requires_a_second_section_and_unique_avatar() {
         let mut items = vec![
-            line("§ 最常使用",43./315.,49./640.),
-            line("测试甲",111./315.,99./640.),
-            line("群聊",66./315.,149./640.),
-            line("测试甲、测试乙",109./315.,246./640.),
-            line("测试甲",89./315.,526./640.),
+            line("§ 最常使用", 43. / 315., 49. / 640.),
+            line("测试甲", 111. / 315., 99. / 640.),
+            line("群聊", 66. / 315., 149. / 640.),
+            line("测试甲、测试乙", 109. / 315., 246. / 640.),
+            line("测试甲", 89. / 315., 526. / 640.),
         ];
-        assert_eq!(search_row(&items,"测试甲",42./640.).unwrap().y,99./640.);
-        assert!(search_row(&items[..2],"测试甲",42./640.).is_err());
-        items.insert(2,line("测试甲",110./315.,130./640.));
-        assert!(search_row(&items,"测试甲",42./640.).is_err());
+        assert_eq!(
+            search_row(&items, "测试甲", 42. / 640.).unwrap().y,
+            99. / 640.
+        );
+        assert!(search_row(&items[..2], "测试甲", 42. / 640.).is_err());
+        items.insert(2, line("测试甲", 110. / 315., 130. / 640.));
+        assert!(search_row(&items, "测试甲", 42. / 640.).is_err());
         items.remove(2);
-        items[0].text="未知 最常使用".into();
-        assert!(search_row(&items,"测试甲",42./640.).is_err());
+        items[0].text = "未知 最常使用".into();
+        assert!(search_row(&items, "测试甲", 42. / 640.).is_err());
     }
 
     #[test]
@@ -859,7 +884,9 @@ mod tests {
             if let Some(second) = other {
                 for (i, name) in [&second, &target].into_iter().cycle().take(20).enumerate() {
                     let start = std::time::Instant::now();
-                    let opened = client.open_session(name, std::slice::from_ref(name)).await?;
+                    let opened = client
+                        .open_session(name, std::slice::from_ref(name))
+                        .await?;
                     anyhow::ensure!(opened["opened"] == true && opened["clicked"] == true);
                     let elapsed = start.elapsed().as_millis();
                     verify_chat_title(name).await?;
@@ -924,27 +951,32 @@ mod tests {
 
 // Check the visible native composer after the paste. Speaker labels are not
 // fixed: friends can use a different display name for this account.
-pub(super) async fn verify_quote(window:&WechatWindow, tag:&str)->Result<()> {
-    let w=window.rect;
-    let area=WindowRect{x:w.x+315.,y:w.y+w.height-144.,width:w.width-325.,height:144.};
+pub(super) async fn verify_quote(window: &WechatWindow, tag: &str) -> Result<()> {
+    let w = window.rect;
+    let area = WindowRect {
+        x: w.x + 315.,
+        y: w.y + w.height - 144.,
+        width: w.width - 325.,
+        height: 144.,
+    };
     unchanged_window(window).await?;
-    let lines=legacy_region(window.window_id,area,"quote").await?;
-    if !lines.iter().any(|line| quote_line(&line.item.text,tag)) {
+    let lines = legacy_region(window.window_id, area, "quote").await?;
+    if !lines.iter().any(|line| quote_line(&line.item.text, tag)) {
         bail!("引用内容未核实，未触发发送")
     }
     Ok(())
 }
-fn quote_line(line:&str, tag:&str)->bool {
-    line.match_indices(['：',':']).any(|(i,c)| {
-        let text=&line[i+c.len()..];
-        !line[..i].trim().is_empty() && !text.trim().is_empty() && super::quote_tag(text)==tag
+fn quote_line(line: &str, tag: &str) -> bool {
+    line.match_indices(['：', ':']).any(|(i, c)| {
+        let text = &line[i + c.len()..];
+        !line[..i].trim().is_empty() && !text.trim().is_empty() && super::quote_tag(text) == tag
     })
 }
 
 #[test]
 fn quote_requires_speaker_and_expected_source() {
-    let tag=super::quote_tag("号 31");
-    assert!(quote_line("好友：号31",&tag));
-    assert!(!quote_line("好友：号32",&tag));
-    assert!(!quote_line("号31",&tag));
+    let tag = super::quote_tag("号 31");
+    assert!(quote_line("好友：号31", &tag));
+    assert!(!quote_line("好友：号32", &tag));
+    assert!(!quote_line("号31", &tag));
 }

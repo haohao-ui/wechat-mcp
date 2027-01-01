@@ -57,7 +57,10 @@ fn handoff_persists_across_control_processes() {
         let contact = &contacts["contacts"][0];
         assert_eq!(contact["contact_id"], id);
         assert_eq!(contact["handling"], detail["data"]["session"]["handling"]);
-        assert_eq!(contact["handling"], if human { "handoff" } else { "auto_reply" });
+        assert_eq!(
+            contact["handling"],
+            if human { "handoff" } else { "auto_reply" }
+        );
     }
     fs::remove_dir_all(root).unwrap();
 }

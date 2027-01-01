@@ -16,16 +16,40 @@ struct Reply {
 }
 impl Reply {
     fn json(value: &Value) -> Self {
-        Self { status: 200, content_type: "application/json".into(), body: serde_json::to_vec(value).unwrap(), headers: vec![], hold_ms: None }
+        Self {
+            status: 200,
+            content_type: "application/json".into(),
+            body: serde_json::to_vec(value).unwrap(),
+            headers: vec![],
+            hold_ms: None,
+        }
     }
     fn sse(value: &Value) -> Self {
-        Self { status: 200, content_type: "text/event-stream".into(), body: format!("event: message\ndata: {}\n\n", value).into_bytes(), headers: vec![], hold_ms: None }
+        Self {
+            status: 200,
+            content_type: "text/event-stream".into(),
+            body: format!("event: message\ndata: {}\n\n", value).into_bytes(),
+            headers: vec![],
+            hold_ms: None,
+        }
     }
     fn raw(text: &str) -> Self {
-        Self { status: 200, content_type: "application/json".into(), body: text.as_bytes().to_vec(), headers: vec![], hold_ms: None }
+        Self {
+            status: 200,
+            content_type: "application/json".into(),
+            body: text.as_bytes().to_vec(),
+            headers: vec![],
+            hold_ms: None,
+        }
     }
     fn status(status: u16) -> Self {
-        Self { status, content_type: "application/json".into(), body: vec![], headers: vec![], hold_ms: None }
+        Self {
+            status,
+            content_type: "application/json".into(),
+            body: vec![],
+            headers: vec![],
+            hold_ms: None,
+        }
     }
     fn header(mut self, key: &str, value: &str) -> Self {
         self.headers.push((key.into(), value.into()));
@@ -92,7 +116,12 @@ impl MockServer {
                 }
             }
         });
-        Self { url: format!("http://{}", addr), addr, hits, stop }
+        Self {
+            url: format!("http://{}", addr),
+            addr,
+            hits,
+            stop,
+        }
     }
     fn hits(&self) -> Vec<Hit> {
         self.hits.lock().unwrap().clone()
@@ -100,7 +129,9 @@ impl MockServer {
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|window| window == needle)
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
 }
 
 fn read_request(stream: &mut TcpStream) -> Option<(HashMap<String, String>, Value)> {
@@ -176,7 +207,10 @@ fn write_reply(mut stream: TcpStream, reply: Reply) {
     }
     let head = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
-        reply.status, reason, reply.content_type, reply.body.len()
+        reply.status,
+        reason,
+        reply.content_type,
+        reply.body.len()
     );
     let _ = stream.write_all(head.as_bytes());
     for (key, value) in &reply.headers {
@@ -290,8 +324,16 @@ fn mcp_server(state: Arc<Mutex<MockMcp>>) -> MockServer {
                     result["nextCursor"] = json!(format!("p{}", start + 2));
                 }
                 let response = json!({"jsonrpc":"2.0","id":req["id"],"result":result});
-                let reply = if s.sse { Reply::sse(&response) } else { Reply::json(&response) };
-                if s.hold_ms > 0 { reply.held(s.hold_ms) } else { reply }
+                let reply = if s.sse {
+                    Reply::sse(&response)
+                } else {
+                    Reply::json(&response)
+                };
+                if s.hold_ms > 0 {
+                    reply.held(s.hold_ms)
+                } else {
+                    reply
+                }
             }
             "tools/call" => {
                 let name = req["params"]["name"].as_str().unwrap_or("");
@@ -307,8 +349,16 @@ fn mcp_server(state: Arc<Mutex<MockMcp>>) -> MockServer {
                     })
                 };
                 let response = json!({"jsonrpc":"2.0","id":req["id"],"result":result});
-                let reply = if s.sse { Reply::sse(&response) } else { Reply::json(&response) };
-                if s.hold_ms > 0 { reply.held(s.hold_ms) } else { reply }
+                let reply = if s.sse {
+                    Reply::sse(&response)
+                } else {
+                    Reply::json(&response)
+                };
+                if s.hold_ms > 0 {
+                    reply.held(s.hold_ms)
+                } else {
+                    reply
+                }
             }
             _ => Reply::json(&json!({
                 "jsonrpc":"2.0","id":req["id"],
@@ -322,7 +372,10 @@ fn setup_mcp(f: &Fixture, url: &str) -> (String, u64) {
     let c = f
         .cmd(json!({"op":"connect","kind":"mcp","name":"测试 MCP","endpoint":url,"generation":0}))
         .unwrap();
-    let id = c["catalog"]["connections"][0]["id"].as_str().unwrap().to_string();
+    let id = c["catalog"]["connections"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let revision = c["catalog"]["generation"].as_u64().unwrap();
     (id, revision)
 }
@@ -367,17 +420,45 @@ fn mcp_validate_connect_discovery_review_and_readonly_call() {
     assert_eq!(v["normalized"]["endpoint"], url);
     assert_eq!(v["normalized"]["merchant"], Value::Null);
     for (body, field, code) in [
-        (json!({"op":"validate","kind":"mcp","name":"","endpoint":url}), "name", "invalid_name"),
-        (json!({"op":"validate","kind":"mcp","name":"x","endpoint":"http://example.com/mcp"}), "endpoint", "invalid_endpoint"),
-        (json!({"op":"validate","kind":"mcp","name":"x","endpoint":"https://a:b@example.com/mcp"}), "endpoint", "invalid_endpoint"),
-        (json!({"op":"validate","kind":"mcp","name":"x","endpoint":"https://example.com/mcp?x=1"}), "endpoint", "invalid_endpoint"),
-        (json!({"op":"validate","kind":"mcp","name":"x","endpoint":"https://example.com/mcp#f"}), "endpoint", "invalid_endpoint"),
-        (json!({"op":"validate","kind":"checkout","name":"x","endpoint":"https://example.com","merchant":"m"}), "kind", "invalid_kind"),
+        (
+            json!({"op":"validate","kind":"mcp","name":"","endpoint":url}),
+            "name",
+            "invalid_name",
+        ),
+        (
+            json!({"op":"validate","kind":"mcp","name":"x","endpoint":"http://example.com/mcp"}),
+            "endpoint",
+            "invalid_endpoint",
+        ),
+        (
+            json!({"op":"validate","kind":"mcp","name":"x","endpoint":"https://a:b@example.com/mcp"}),
+            "endpoint",
+            "invalid_endpoint",
+        ),
+        (
+            json!({"op":"validate","kind":"mcp","name":"x","endpoint":"https://example.com/mcp?x=1"}),
+            "endpoint",
+            "invalid_endpoint",
+        ),
+        (
+            json!({"op":"validate","kind":"mcp","name":"x","endpoint":"https://example.com/mcp#f"}),
+            "endpoint",
+            "invalid_endpoint",
+        ),
+        (
+            json!({"op":"validate","kind":"checkout","name":"x","endpoint":"https://example.com","merchant":"m"}),
+            "kind",
+            "invalid_kind",
+        ),
     ] {
         let r = f.cmd(body).unwrap();
         assert_eq!(r["valid"], false, "{r}");
         assert!(
-            r["errors"].as_array().unwrap().iter().any(|e| e["field"] == field && e["code"] == code),
+            r["errors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["field"] == field && e["code"] == code),
             "expected {field}/{code} in {r}"
         );
     }
@@ -391,20 +472,39 @@ fn mcp_validate_connect_discovery_review_and_readonly_call() {
     let c = f
         .cmd(json!({"op":"connect","kind":"mcp","name":"库存中心","endpoint":url,"generation":0}))
         .unwrap();
-    let id = c["catalog"]["connections"][0]["id"].as_str().unwrap().to_string();
+    let id = c["catalog"]["connections"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_eq!(c["catalog"]["connections"][0]["kind"], "mcp");
     assert_eq!(c["catalog"]["connections"][0]["auth"], "none");
-    assert_eq!(c["catalog"]["connections"][0]["keychain_service"], "Wbot.MCP");
+    assert_eq!(
+        c["catalog"]["connections"][0]["keychain_service"],
+        "Wbot.MCP"
+    );
     assert_eq!(c["catalog"]["connections"][0]["status"], "unverified");
     assert_eq!(c["catalog"]["connection"]["id"], id);
 
     let revision = gen_of(&f);
-    let p = f.cmd(json!({"op":"probe","id":id,"generation":revision})).unwrap();
+    let p = f
+        .cmd(json!({"op":"probe","id":id,"generation":revision}))
+        .unwrap();
     let conn = p["catalog"]["connections"][0].clone();
     let names: Vec<&str> = conn["tools"]
-        .as_array().unwrap().iter()
-        .map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, vec!["read_order", "delete_order", "track_shipment", "purge_customers"]);
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            "read_order",
+            "delete_order",
+            "track_shipment",
+            "purge_customers"
+        ]
+    );
     assert_eq!(conn["status"], "connected");
     assert_eq!(conn["protocol_version"], "2025-11-25");
     assert_eq!(conn["server_name"], "mock-server");
@@ -414,53 +514,93 @@ fn mcp_validate_connect_discovery_review_and_readonly_call() {
     assert_eq!(find_tool(&conn, "purge_customers")["status"], "unavailable");
 
     let hits = server.hits();
-    let methods: Vec<&str> = hits.iter().map(|h| h.body["method"].as_str().unwrap()).collect();
-    assert_eq!(methods, vec!["initialize", "notifications/initialized", "tools/list", "tools/list"]);
+    let methods: Vec<&str> = hits
+        .iter()
+        .map(|h| h.body["method"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        methods,
+        vec![
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "tools/list"
+        ]
+    );
     let init = &hits[0];
     assert_eq!(init.body["jsonrpc"], "2.0");
     assert_eq!(init.body["params"]["protocolVersion"], "2025-11-25");
     assert_eq!(init.body["params"]["clientInfo"]["name"], "Wbot");
-    assert_eq!(init.headers.get("accept").unwrap(), "application/json, text/event-stream");
-    assert_eq!(init.headers.get("content-type").unwrap(), "application/json");
+    assert_eq!(
+        init.headers.get("accept").unwrap(),
+        "application/json, text/event-stream"
+    );
+    assert_eq!(
+        init.headers.get("content-type").unwrap(),
+        "application/json"
+    );
     assert!(init.headers.get("mcp-protocol-version").is_none());
     assert!(init.headers.get("authorization").is_none());
     let note = &hits[1];
     assert!(note.body.get("id").is_none());
-    assert_eq!(note.headers.get("mcp-protocol-version").unwrap(), "2025-11-25");
+    assert_eq!(
+        note.headers.get("mcp-protocol-version").unwrap(),
+        "2025-11-25"
+    );
     assert_eq!(note.headers.get("mcp-session-id").unwrap(), "sess-1");
     assert_eq!(hits[2].body["params"], json!({}));
     assert_eq!(hits[3].body["params"], json!({"cursor":"p2"}));
-    assert_eq!(hits[3].headers.get("mcp-protocol-version").unwrap(), "2025-11-25");
+    assert_eq!(
+        hits[3].headers.get("mcp-protocol-version").unwrap(),
+        "2025-11-25"
+    );
 
     assert_eq!(
-        f.cmd(json!({"op":"mcp-call","id":id,"tool":"read_order","arguments":{}})).unwrap_err().0,
+        f.cmd(json!({"op":"mcp-call","id":id,"tool":"read_order","arguments":{}}))
+            .unwrap_err()
+            .0,
         "tool_not_approved"
     );
 
     let revision = gen_of(&f);
-    let read_digest = find_tool(&conn, "read_order")["digest"].as_str().unwrap().to_string();
-    let delete_digest = find_tool(&conn, "delete_order")["digest"].as_str().unwrap().to_string();
+    let read_digest = find_tool(&conn, "read_order")["digest"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let delete_digest = find_tool(&conn, "delete_order")["digest"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_eq!(
         f.cmd(json!({"op":"mcp-approve","id":id,"generation":revision,
             "approve":[{"name":"read_order","digest":read_digest},{"name":"delete_order","digest":delete_digest}]}))
             .unwrap_err().0,
         "tool_not_readonly"
     );
-    let purge_digest = find_tool(&conn, "purge_customers")["digest"].as_str().unwrap().to_string();
+    let purge_digest = find_tool(&conn, "purge_customers")["digest"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_eq!(
         f.cmd(json!({"op":"mcp-approve","id":id,"generation":revision,
-            "approve":[{"name":"purge_customers","digest":purge_digest}]})).unwrap_err().0,
+            "approve":[{"name":"purge_customers","digest":purge_digest}]}))
+            .unwrap_err()
+            .0,
         "tool_not_readonly"
     );
     assert_eq!(
         f.cmd(json!({"op":"mcp-approve","id":id,"generation":revision,
-            "approve":[{"name":"read_order","digest":"deadbeef"}]})).unwrap_err().0,
+            "approve":[{"name":"read_order","digest":"deadbeef"}]}))
+            .unwrap_err()
+            .0,
         "stale_tool"
     );
     assert_eq!(get_conn(&f, &id)["tools"][0]["status"], "pending");
     assert_eq!(
         f.cmd(json!({"op":"mcp-approve","id":id,"generation":revision - 1,
-            "approve":[{"name":"read_order","digest":read_digest}]})).unwrap_err().0,
+            "approve":[{"name":"read_order","digest":read_digest}]}))
+            .unwrap_err()
+            .0,
         "revision_conflict"
     );
 
@@ -476,7 +616,10 @@ fn mcp_validate_connect_discovery_review_and_readonly_call() {
     let call = f
         .cmd(json!({"op":"mcp-call","id":id,"tool":"read_order","arguments":{"order":"10286"}}))
         .unwrap();
-    assert_eq!(call, json!({"ok":true,"text":"订单 10286 已发货","is_error":false}));
+    assert_eq!(
+        call,
+        json!({"ok":true,"text":"订单 10286 已发货","is_error":false})
+    );
     let hits = server.hits();
     let last = hits.last().unwrap();
     assert_eq!(last.body["method"], "tools/call");
@@ -484,54 +627,87 @@ fn mcp_validate_connect_discovery_review_and_readonly_call() {
     assert_eq!(last.body["params"]["arguments"], json!({"order":"10286"}));
     assert_eq!(last.headers.get("mcp-session-id").unwrap(), "sess-1");
     assert_eq!(hits[hits.len() - 3].body["method"], "initialize");
-    assert_eq!(hits[hits.len() - 2].body["method"], "notifications/initialized");
+    assert_eq!(
+        hits[hits.len() - 2].body["method"],
+        "notifications/initialized"
+    );
 
     assert_eq!(
-        f.cmd(json!({"op":"mcp-call","id":id,"tool":"delete_order","arguments":{}})).unwrap_err().0,
+        f.cmd(json!({"op":"mcp-call","id":id,"tool":"delete_order","arguments":{}}))
+            .unwrap_err()
+            .0,
         "tool_not_approved"
     );
     assert_eq!(
-        f.cmd(json!({"op":"mcp-call","id":id,"tool":"read_order","arguments":["x"]})).unwrap_err().0,
+        f.cmd(json!({"op":"mcp-call","id":id,"tool":"read_order","arguments":["x"]}))
+            .unwrap_err()
+            .0,
         "tool_input_invalid"
     );
     assert_eq!(
-        f.cmd(json!({"op":"mcp-call","id":id,"tool":"read_order","arguments":{"x":"a".repeat(9000)}})).unwrap_err().0,
+        f.cmd(
+            json!({"op":"mcp-call","id":id,"tool":"read_order","arguments":{"x":"a".repeat(9000)}})
+        )
+        .unwrap_err()
+        .0,
         "tool_input_invalid"
     );
 
     let revision = gen_of(&f);
-    let track_digest = find_tool(&get_conn(&f, &id), "track_shipment")["digest"].as_str().unwrap().to_string();
+    let track_digest = find_tool(&get_conn(&f, &id), "track_shipment")["digest"]
+        .as_str()
+        .unwrap()
+        .to_string();
     f.cmd(json!({"op":"mcp-approve","id":id,"generation":revision,
         "approve":[{"name":"read_order","digest":read_digest},{"name":"track_shipment","digest":track_digest}]}))
         .unwrap();
     let track = f
         .cmd(json!({"op":"mcp-call","id":id,"tool":"track_shipment","arguments":{}}))
         .unwrap();
-    assert_eq!(track, json!({"ok":true,"text":"下游返回错误","is_error":true}));
+    assert_eq!(
+        track,
+        json!({"ok":true,"text":"下游返回错误","is_error":true})
+    );
 
     let revision = gen_of(&f);
-    let d = f.cmd(json!({"op":"disconnect","id":id,"generation":revision})).unwrap();
+    let d = f
+        .cmd(json!({"op":"disconnect","id":id,"generation":revision}))
+        .unwrap();
     assert_eq!(d["catalog"]["connections"].as_array().unwrap().len(), 0);
     assert_eq!(d["catalog"]["connection"], Value::Null);
     assert_eq!(
-        f.cmd(json!({"op":"mcp-call","id":id,"tool":"read_order"})).unwrap_err().0,
+        f.cmd(json!({"op":"mcp-call","id":id,"tool":"read_order"}))
+            .unwrap_err()
+            .0,
         "not_found"
     );
 }
 #[test]
 fn mcp_sse_stream_returns_before_connection_closes() {
-    let state = Arc::new(Mutex::new(MockMcp { sse: true, hold_ms: 6000, ..MockMcp::default() }));
+    let state = Arc::new(Mutex::new(MockMcp {
+        sse: true,
+        hold_ms: 6000,
+        ..MockMcp::default()
+    }));
     let server = mcp_server(state);
     let f = Fixture::new();
     let started = Instant::now();
     let (id, revision) = setup_mcp(&f, &format!("{}/mcp", server.url));
-    let p = f.cmd(json!({"op":"probe","id":id,"generation":revision})).unwrap();
+    let p = f
+        .cmd(json!({"op":"probe","id":id,"generation":revision}))
+        .unwrap();
     let conn = p["catalog"]["connections"][0].clone();
     assert_eq!(conn["status"], "connected");
     assert_eq!(conn["tools"].as_array().unwrap().len(), 4);
-    let digest = find_tool(&conn, "read_order")["digest"].as_str().unwrap().to_string();
-    f.cmd(json!({"op":"mcp-approve","id":id,"generation":p["catalog"]["generation"],
-        "approve":[{"name":"read_order","digest":digest}]})).unwrap();
+    let digest = find_tool(&conn, "read_order")["digest"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    f.cmd(
+        json!({"op":"mcp-approve","id":id,"generation":p["catalog"]["generation"],
+        "approve":[{"name":"read_order","digest":digest}]}),
+    )
+    .unwrap();
     let call = f
         .cmd(json!({"op":"mcp-call","id":id,"tool":"read_order","arguments":{}}))
         .unwrap();
@@ -549,11 +725,19 @@ fn mcp_tool_changes_require_reapproval_and_removed_tools_drop() {
     let server = mcp_server(state.clone());
     let f = Fixture::new();
     let (id, revision) = setup_mcp(&f, &format!("{}/mcp", server.url));
-    let p = f.cmd(json!({"op":"probe","id":id,"generation":revision})).unwrap();
+    let p = f
+        .cmd(json!({"op":"probe","id":id,"generation":revision}))
+        .unwrap();
     let conn = p["catalog"]["connections"][0].clone();
-    let digest = find_tool(&conn, "read_order")["digest"].as_str().unwrap().to_string();
-    f.cmd(json!({"op":"mcp-approve","id":id,"generation":p["catalog"]["generation"],
-        "approve":[{"name":"read_order","digest":digest}]})).unwrap();
+    let digest = find_tool(&conn, "read_order")["digest"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    f.cmd(
+        json!({"op":"mcp-approve","id":id,"generation":p["catalog"]["generation"],
+        "approve":[{"name":"read_order","digest":digest}]}),
+    )
+    .unwrap();
     assert_eq!(get_conn(&f, &id)["tools"][0]["status"], "approved");
     let old_digest = digest.clone();
 
@@ -567,13 +751,27 @@ fn mcp_tool_changes_require_reapproval_and_removed_tools_drop() {
         s.tools = tools;
     }
     let revision = gen_of(&f);
-    let p = f.cmd(json!({"op":"probe","id":id,"generation":revision})).unwrap();
+    let p = f
+        .cmd(json!({"op":"probe","id":id,"generation":revision}))
+        .unwrap();
     let conn = p["catalog"]["connections"][0].clone();
     assert_eq!(conn["status"], "connected");
     let names: Vec<&str> = conn["tools"]
-        .as_array().unwrap().iter()
-        .map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, vec!["read_order", "track_shipment", "purge_customers", "new_tool", "sneaky"]);
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            "read_order",
+            "track_shipment",
+            "purge_customers",
+            "new_tool",
+            "sneaky"
+        ]
+    );
     let changed = find_tool(&conn, "read_order");
     assert_eq!(changed["status"], "pending");
     assert_ne!(changed["digest"], old_digest.as_str());
@@ -583,26 +781,46 @@ fn mcp_tool_changes_require_reapproval_and_removed_tools_drop() {
     assert_eq!(find_tool(&conn, "purge_customers")["status"], "unavailable");
     assert_eq!(find_tool(&conn, "sneaky")["status"], "unavailable");
     assert_eq!(
-        f.cmd(json!({"op":"mcp-approve","id":id,"generation":p["catalog"]["generation"],
-            "approve":[{"name":"read_order","digest":old_digest}]})).unwrap_err().0,
+        f.cmd(
+            json!({"op":"mcp-approve","id":id,"generation":p["catalog"]["generation"],
+            "approve":[{"name":"read_order","digest":old_digest}]})
+        )
+        .unwrap_err()
+        .0,
         "stale_tool"
     );
     assert_eq!(
-        f.cmd(json!({"op":"mcp-call","id":id,"tool":"read_order","arguments":{}})).unwrap_err().0,
+        f.cmd(json!({"op":"mcp-call","id":id,"tool":"read_order","arguments":{}}))
+            .unwrap_err()
+            .0,
         "tool_not_approved"
     );
 
-    let new_digest = find_tool(&conn, "read_order")["digest"].as_str().unwrap().to_string();
+    let new_digest = find_tool(&conn, "read_order")["digest"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let a = f
-        .cmd(json!({"op":"mcp-approve","id":id,"generation":p["catalog"]["generation"],
-            "approve":[{"name":"read_order","digest":new_digest}]}))
+        .cmd(
+            json!({"op":"mcp-approve","id":id,"generation":p["catalog"]["generation"],
+            "approve":[{"name":"read_order","digest":new_digest}]}),
+        )
         .unwrap();
-    assert_eq!(a["catalog"]["connections"][0]["tools"][0]["status"], "approved");
-    let revision = gen_of(&f);
-    let p = f.cmd(json!({"op":"probe","id":id,"generation":revision})).unwrap();
-    assert_eq!(find_tool(&p["catalog"]["connections"][0], "read_order")["status"], "approved");
     assert_eq!(
-        f.cmd(json!({"op":"mcp-call","id":id,"tool":"read_order","arguments":{}})).unwrap()["text"],
+        a["catalog"]["connections"][0]["tools"][0]["status"],
+        "approved"
+    );
+    let revision = gen_of(&f);
+    let p = f
+        .cmd(json!({"op":"probe","id":id,"generation":revision}))
+        .unwrap();
+    assert_eq!(
+        find_tool(&p["catalog"]["connections"][0], "read_order")["status"],
+        "approved"
+    );
+    assert_eq!(
+        f.cmd(json!({"op":"mcp-call","id":id,"tool":"read_order","arguments":{}}))
+            .unwrap()["text"],
         "订单 10286 已发货"
     );
 
@@ -610,26 +828,38 @@ fn mcp_tool_changes_require_reapproval_and_removed_tools_drop() {
     let revoked = f
         .cmd(json!({"op":"mcp-approve","id":id,"generation":revision,"approve":[]}))
         .unwrap();
-    assert_eq!(revoked["catalog"]["connections"][0]["tools"][0]["status"], "pending");
     assert_eq!(
-        f.cmd(json!({"op":"mcp-call","id":id,"tool":"read_order","arguments":{}})).unwrap_err().0,
+        revoked["catalog"]["connections"][0]["tools"][0]["status"],
+        "pending"
+    );
+    assert_eq!(
+        f.cmd(json!({"op":"mcp-call","id":id,"tool":"read_order","arguments":{}}))
+            .unwrap_err()
+            .0,
         "tool_not_approved"
     );
 
     let renamed = f
-        .cmd(json!({"op":"update","id":id,"name":"x","generation":revoked["catalog"]["generation"]}))
+        .cmd(
+            json!({"op":"update","id":id,"name":"x","generation":revoked["catalog"]["generation"]}),
+        )
         .unwrap();
     assert_eq!(renamed["catalog"]["connections"][0]["name"], "x");
 }
 #[test]
 fn mcp_authorization_redirect_protocol_and_response_failures() {
     for code in [401u16, 403] {
-        let state = Arc::new(Mutex::new(MockMcp { force_status: code, ..MockMcp::default() }));
+        let state = Arc::new(Mutex::new(MockMcp {
+            force_status: code,
+            ..MockMcp::default()
+        }));
         let server = mcp_server(state);
         let f = Fixture::new();
         let (id, revision) = setup_mcp(&f, &format!("{}/mcp", server.url));
         assert_eq!(
-            f.cmd(json!({"op":"probe","id":id,"generation":revision})).unwrap_err().0,
+            f.cmd(json!({"op":"probe","id":id,"generation":revision}))
+                .unwrap_err()
+                .0,
             "authorization_required"
         );
         let conn = get_conn(&f, &id);
@@ -644,9 +874,14 @@ fn mcp_authorization_redirect_protocol_and_response_failures() {
         let cleared = f
             .cmd(json!({"op":"set-credential-status","id":id,"configured":false,"generation":revision}))
             .unwrap();
-        assert_eq!(cleared["catalog"]["connections"][0]["status"], "needs_authorization");
         assert_eq!(
-            f.cmd(json!({"op":"mcp-call","id":id,"tool":"read_order"})).unwrap_err().0,
+            cleared["catalog"]["connections"][0]["status"],
+            "needs_authorization"
+        );
+        assert_eq!(
+            f.cmd(json!({"op":"mcp-call","id":id,"tool":"read_order"}))
+                .unwrap_err()
+                .0,
             "authorization_required"
         );
     }
@@ -657,63 +892,101 @@ fn mcp_authorization_redirect_protocol_and_response_failures() {
     let f = Fixture::new();
     let (id, revision) = setup_mcp(&f, &format!("{}/mcp", server.url));
     assert_eq!(
-        f.cmd(json!({"op":"probe","id":id,"generation":revision})).unwrap_err().0,
+        f.cmd(json!({"op":"probe","id":id,"generation":revision}))
+            .unwrap_err()
+            .0,
         "connection_denied"
     );
     assert!(target.hits().is_empty());
     assert_eq!(get_conn(&f, &id)["status"], "failed");
 
-    let state = Arc::new(Mutex::new(MockMcp { protocol: "2024-01-01".into(), ..MockMcp::default() }));
+    let state = Arc::new(Mutex::new(MockMcp {
+        protocol: "2024-01-01".into(),
+        ..MockMcp::default()
+    }));
     let server = mcp_server(state);
     let f = Fixture::new();
     let (id, revision) = setup_mcp(&f, &format!("{}/mcp", server.url));
     assert_eq!(
-        f.cmd(json!({"op":"probe","id":id,"generation":revision})).unwrap_err().0,
+        f.cmd(json!({"op":"probe","id":id,"generation":revision}))
+            .unwrap_err()
+            .0,
         "protocol_unsupported"
     );
 
-    let state = Arc::new(Mutex::new(MockMcp { protocol: "2025-06-18".into(), ..MockMcp::default() }));
+    let state = Arc::new(Mutex::new(MockMcp {
+        protocol: "2025-06-18".into(),
+        ..MockMcp::default()
+    }));
     let server = mcp_server(state);
     let f = Fixture::new();
     let (id, revision) = setup_mcp(&f, &format!("{}/mcp", server.url));
-    let p = f.cmd(json!({"op":"probe","id":id,"generation":revision})).unwrap();
-    assert_eq!(p["catalog"]["connections"][0]["protocol_version"], "2025-06-18");
+    let p = f
+        .cmd(json!({"op":"probe","id":id,"generation":revision}))
+        .unwrap();
+    assert_eq!(
+        p["catalog"]["connections"][0]["protocol_version"],
+        "2025-06-18"
+    );
     let hits = server.hits();
-    assert_eq!(hits[1].headers.get("mcp-protocol-version").unwrap(), "2025-06-18");
+    assert_eq!(
+        hits[1].headers.get("mcp-protocol-version").unwrap(),
+        "2025-06-18"
+    );
 
-    let state = Arc::new(Mutex::new(MockMcp { rpc_error: Some(("tools/list".into(), -32601)), ..MockMcp::default() }));
+    let state = Arc::new(Mutex::new(MockMcp {
+        rpc_error: Some(("tools/list".into(), -32601)),
+        ..MockMcp::default()
+    }));
     let server = mcp_server(state);
     let f = Fixture::new();
     let (id, revision) = setup_mcp(&f, &format!("{}/mcp", server.url));
     assert_eq!(
-        f.cmd(json!({"op":"probe","id":id,"generation":revision})).unwrap_err().0,
+        f.cmd(json!({"op":"probe","id":id,"generation":revision}))
+            .unwrap_err()
+            .0,
         "protocol_unsupported"
     );
 
-    let state = Arc::new(Mutex::new(MockMcp { raw_initialize: Some("not json".into()), ..MockMcp::default() }));
+    let state = Arc::new(Mutex::new(MockMcp {
+        raw_initialize: Some("not json".into()),
+        ..MockMcp::default()
+    }));
     let server = mcp_server(state);
     let f = Fixture::new();
     let (id, revision) = setup_mcp(&f, &format!("{}/mcp", server.url));
     assert_eq!(
-        f.cmd(json!({"op":"probe","id":id,"generation":revision})).unwrap_err().0,
+        f.cmd(json!({"op":"probe","id":id,"generation":revision}))
+            .unwrap_err()
+            .0,
         "response_invalid"
     );
 
-    let state = Arc::new(Mutex::new(MockMcp { oversized: true, ..MockMcp::default() }));
+    let state = Arc::new(Mutex::new(MockMcp {
+        oversized: true,
+        ..MockMcp::default()
+    }));
     let server = mcp_server(state);
     let f = Fixture::new();
     let (id, revision) = setup_mcp(&f, &format!("{}/mcp", server.url));
     assert_eq!(
-        f.cmd(json!({"op":"probe","id":id,"generation":revision})).unwrap_err().0,
+        f.cmd(json!({"op":"probe","id":id,"generation":revision}))
+            .unwrap_err()
+            .0,
         "response_invalid"
     );
 
-    let state = Arc::new(Mutex::new(MockMcp { cursor_loop: true, ..MockMcp::default() }));
+    let state = Arc::new(Mutex::new(MockMcp {
+        cursor_loop: true,
+        ..MockMcp::default()
+    }));
     let server = mcp_server(state);
     let f = Fixture::new();
     let (id, revision) = setup_mcp(&f, &format!("{}/mcp", server.url));
     assert_eq!(
-        f.cmd(json!({"op":"probe","id":id,"generation":revision})).unwrap_err().0,
+        f.cmd(json!({"op":"probe","id":id,"generation":revision}))
+            .unwrap_err()
+            .0,
         "response_invalid"
     );
 
@@ -725,7 +998,9 @@ fn mcp_authorization_redirect_protocol_and_response_failures() {
     let f = Fixture::new();
     let (id, revision) = setup_mcp(&f, &format!("{}/mcp", server.url));
     assert_eq!(
-        f.cmd(json!({"op":"probe","id":id,"generation":revision})).unwrap_err().0,
+        f.cmd(json!({"op":"probe","id":id,"generation":revision}))
+            .unwrap_err()
+            .0,
         "response_invalid"
     );
 
@@ -734,22 +1009,32 @@ fn mcp_authorization_redirect_protocol_and_response_failures() {
         json!({"name":"x","inputSchema":{"type":"array"}}),
         json!({"name":"x","inputSchema":{"type":"object","properties":{"p":{"type":"string","description":"x".repeat(5000)}}}}),
     ] {
-        let state = Arc::new(Mutex::new(MockMcp { tools: vec![bad], ..MockMcp::default() }));
+        let state = Arc::new(Mutex::new(MockMcp {
+            tools: vec![bad],
+            ..MockMcp::default()
+        }));
         let server = mcp_server(state);
         let f = Fixture::new();
         let (id, revision) = setup_mcp(&f, &format!("{}/mcp", server.url));
         assert_eq!(
-            f.cmd(json!({"op":"probe","id":id,"generation":revision})).unwrap_err().0,
+            f.cmd(json!({"op":"probe","id":id,"generation":revision}))
+                .unwrap_err()
+                .0,
             "response_invalid"
         );
     }
 
-    let state = Arc::new(Mutex::new(MockMcp { delay_ms: 6000, ..MockMcp::default() }));
+    let state = Arc::new(Mutex::new(MockMcp {
+        delay_ms: 6000,
+        ..MockMcp::default()
+    }));
     let server = mcp_server(state);
     let f = Fixture::new();
     let (id, revision) = setup_mcp(&f, &format!("{}/mcp", server.url));
     assert_eq!(
-        f.cmd(json!({"op":"probe","id":id,"generation":revision})).unwrap_err().0,
+        f.cmd(json!({"op":"probe","id":id,"generation":revision}))
+            .unwrap_err()
+            .0,
         "connection_timeout"
     );
 }
@@ -758,8 +1043,15 @@ fn legacy_catalog_migrates_and_multi_connection_pins_are_isolated() {
     let f = Fixture::new();
     let mut old = serde_json::to_value(Catalog::stored(&f.store, "shop").unwrap()).unwrap();
     old["generation"] = json!(3);
-    old["connection"] = json!({"id": "conn-legacy", "endpoint": "https://root.example.com", "merchant": "east"});
-    f.store.persist(&Catalog::path("shop"), &serde_json::to_vec(&old).unwrap(), true).unwrap();
+    old["connection"] =
+        json!({"id": "conn-legacy", "endpoint": "https://root.example.com", "merchant": "east"});
+    f.store
+        .persist(
+            &Catalog::path("shop"),
+            &serde_json::to_vec(&old).unwrap(),
+            true,
+        )
+        .unwrap();
 
     let migrated = list(&f);
     let conns = migrated["catalog"]["connections"].as_array().unwrap();
@@ -772,22 +1064,37 @@ fn legacy_catalog_migrates_and_multi_connection_pins_are_isolated() {
     assert_eq!(conns[0]["keychain_service"], "Wbot.ReadOnly");
     assert_eq!(conns[0]["status"], "unverified");
     assert_eq!(migrated["catalog"]["connection"]["id"], "conn-legacy");
-    let order_digest = migrated["catalog"]["skills"][0]["digest"].as_str().unwrap().to_string();
+    let order_digest = migrated["catalog"]["skills"][0]["digest"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     let c = f
         .cmd(json!({"op":"connect","endpoint":"https://west.example.com","merchant":"west","name":"西店","generation":3}))
         .unwrap();
-    let west = c["catalog"]["connections"][1]["id"].as_str().unwrap().to_string();
-    assert_eq!(c["catalog"]["connections"][1]["endpoint"], "https://west.example.com/");
+    let west = c["catalog"]["connections"][1]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        c["catalog"]["connections"][1]["endpoint"],
+        "https://west.example.com/"
+    );
     assert_eq!(c["catalog"]["connections"][1]["merchant"], "west");
     assert_eq!(c["catalog"]["connections"].as_array().unwrap().len(), 2);
     let revision = c["catalog"]["generation"].as_u64().unwrap();
     let c = f
         .cmd(json!({"op":"connect","kind":"mcp","name":"远端 MCP","endpoint":"https://mcp.example.com/mcp","generation":revision}))
         .unwrap();
-    let mcp_id = c["catalog"]["connections"][2]["id"].as_str().unwrap().to_string();
+    let mcp_id = c["catalog"]["connections"][2]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_eq!(c["catalog"]["connections"][2]["auth"], "bearer");
-    assert_eq!(c["catalog"]["connections"][2]["keychain_service"], "Wbot.MCP");
+    assert_eq!(
+        c["catalog"]["connections"][2]["keychain_service"],
+        "Wbot.MCP"
+    );
     assert_eq!(c["catalog"]["connections"][2]["merchant"], Value::Null);
     let revision = c["catalog"]["generation"].as_u64().unwrap();
 
@@ -796,7 +1103,9 @@ fn legacy_catalog_migrates_and_multi_connection_pins_are_isolated() {
         "immutable_endpoint"
     );
     assert_eq!(
-        f.cmd(json!({"op":"update","id":west,"name":"x","merchant":"other","generation":revision})).unwrap_err().0,
+        f.cmd(json!({"op":"update","id":west,"name":"x","merchant":"other","generation":revision}))
+            .unwrap_err()
+            .0,
         "immutable_endpoint"
     );
     let renamed = f
@@ -808,12 +1117,24 @@ fn legacy_catalog_migrates_and_multi_connection_pins_are_isolated() {
     assert_eq!(w["merchant"], "west");
     let revision = renamed["catalog"]["generation"].as_u64().unwrap();
     assert_eq!(
-        f.cmd(json!({"op":"update","id":"missing","name":"x","generation":revision})).unwrap_err().0,
+        f.cmd(json!({"op":"update","id":"missing","name":"x","generation":revision}))
+            .unwrap_err()
+            .0,
         "not_found"
     );
 
-    assert_eq!(f.cmd(json!({"op":"probe","generation":revision})).unwrap_err().0, "invalid_arguments");
-    assert_eq!(f.cmd(json!({"op":"disconnect","generation":revision})).unwrap_err().0, "invalid_arguments");
+    assert_eq!(
+        f.cmd(json!({"op":"probe","generation":revision}))
+            .unwrap_err()
+            .0,
+        "invalid_arguments"
+    );
+    assert_eq!(
+        f.cmd(json!({"op":"disconnect","generation":revision}))
+            .unwrap_err()
+            .0,
+        "invalid_arguments"
+    );
 
     let selection = json!({"skills":[order_digest],"connection":west});
     let r = f.stage(selection.clone());
@@ -827,31 +1148,61 @@ fn legacy_catalog_migrates_and_multi_connection_pins_are_isolated() {
     // An MCP instance cannot satisfy a gateway skill pin at publish check.
     let cat = Catalog::load(&f.store, "shop").unwrap();
     assert_eq!(
-        cat.check(&Pins { skills: vec![order_digest.clone()], connection: Some(mcp_id.clone()) }, false)
-            .unwrap_err().0,
+        cat.check(
+            &Pins {
+                skills: vec![order_digest.clone()],
+                connection: Some(mcp_id.clone())
+            },
+            false
+        )
+        .unwrap_err()
+        .0,
         "connection_required"
     );
-    assert!(cat.check(&Pins { skills: vec![order_digest.clone()], connection: Some(west.clone()) }, false).is_ok());
+    assert!(
+        cat.check(
+            &Pins {
+                skills: vec![order_digest.clone()],
+                connection: Some(west.clone())
+            },
+            false
+        )
+        .is_ok()
+    );
 
     let revision = gen_of(&f);
     let d = f
         .cmd(json!({"op":"disconnect","id":"conn-legacy","generation":revision}))
         .unwrap();
     assert_eq!(d["catalog"]["connections"].as_array().unwrap().len(), 2);
-    assert!(d["catalog"]["connections"].as_array().unwrap().iter().all(|c| c["id"] != "conn-legacy"));
+    assert!(
+        d["catalog"]["connections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["id"] != "conn-legacy")
+    );
     assert_eq!(d["catalog"]["connection"]["id"], west);
     f.write(Mutation::Activate).unwrap();
 
     let revision = gen_of(&f);
     assert_eq!(
-        f.cmd(json!({"op":"disconnect","id":west,"generation":revision - 1})).unwrap_err().0,
+        f.cmd(json!({"op":"disconnect","id":west,"generation":revision - 1}))
+            .unwrap_err()
+            .0,
         "revision_conflict"
     );
-    f.cmd(json!({"op":"disconnect","id":west,"generation":revision})).unwrap();
-    assert_eq!(f.write(Mutation::Activate).unwrap_err().0, "connection_required");
+    f.cmd(json!({"op":"disconnect","id":west,"generation":revision}))
+        .unwrap();
+    assert_eq!(
+        f.write(Mutation::Activate).unwrap_err().0,
+        "connection_required"
+    );
     let revision = gen_of(&f);
     assert_eq!(
-        f.cmd(json!({"op":"disconnect","id":"missing","generation":revision})).unwrap_err().0,
+        f.cmd(json!({"op":"disconnect","id":"missing","generation":revision}))
+            .unwrap_err()
+            .0,
         "not_found"
     );
 }
@@ -869,14 +1220,25 @@ fn connection_limit_is_enforced() {
     }
     assert_eq!(
         f.cmd(json!({"op":"connect","kind":"mcp","name":"m8",
-            "endpoint":"https://m8.example.com/mcp","generation":revision})).unwrap_err().0,
+            "endpoint":"https://m8.example.com/mcp","generation":revision}))
+            .unwrap_err()
+            .0,
         "limit_reached"
     );
     let list = list(&f);
-    let first = list["catalog"]["connections"][0]["id"].as_str().unwrap().to_string();
+    let first = list["catalog"]["connections"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let r = f
         .cmd(json!({"op":"disconnect","id":first,"generation":revision}))
         .unwrap();
     assert_eq!(r["catalog"]["connections"].as_array().unwrap().len(), 7);
-    assert!(r["catalog"]["connections"].as_array().unwrap().iter().all(|c| c["id"] != first));
+    assert!(
+        r["catalog"]["connections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["id"] != first)
+    );
 }

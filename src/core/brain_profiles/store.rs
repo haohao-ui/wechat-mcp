@@ -868,11 +868,16 @@ impl Store {
         // normalized documents together before publishing a new packed revision.
         if r.persona == r.documents().persona() {
             let docs = r.documents();
-            let files = super::FILES.into_iter().map(|name| (name, docs.get(name).unwrap_or_default()))
-                .collect::<std::collections::BTreeMap<_,_>>();
-            self.object(ctx, &Self::object_path("agent-documents", &r.role_id, &r.revision_id)?,
+            let files = super::FILES
+                .into_iter()
+                .map(|name| (name, docs.get(name).unwrap_or_default()))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            self.object(
+                ctx,
+                &Self::object_path("agent-documents", &r.role_id, &r.revision_id)?,
                 &serde_json::json!({"owner_account_id":ctx.account_id(), "role_id":r.role_id,
-                    "revision_id":r.revision_id, "files":files}))?;
+                    "revision_id":r.revision_id, "files":files}),
+            )?;
         }
         self.object(ctx, &path, r)?;
         if let Some(e) = root.roles.iter_mut().find(|e| e.role_id == r.role_id) {
@@ -1049,9 +1054,19 @@ impl Store {
                     Self::ensure_account(&mut root, ctx)?.draft.clone()
                 };
                 let mut checked = HashSet::new();
-                for r in b.default.iter().cloned().chain(b.overrides.iter().map(|o|RoleRef{role_id:o.role_id.clone(),revision_id:o.revision_id.clone()})){
-                    if r.revision_id.starts_with("ag2_") && checked.insert((r.role_id.clone(),r.revision_id.clone())){
-                        crate::core::agent::check_publish(self,&self.role_from(&root,ctx,&r)?)?;
+                for r in b
+                    .default
+                    .iter()
+                    .cloned()
+                    .chain(b.overrides.iter().map(|o| RoleRef {
+                        role_id: o.role_id.clone(),
+                        revision_id: o.revision_id.clone(),
+                    }))
+                {
+                    if r.revision_id.starts_with("ag2_")
+                        && checked.insert((r.role_id.clone(), r.revision_id.clone()))
+                    {
+                        crate::core::agent::check_publish(self, &self.role_from(&root, ctx, &r)?)?;
                     }
                 }
                 let account = Self::ensure_account(&mut root, ctx)?;

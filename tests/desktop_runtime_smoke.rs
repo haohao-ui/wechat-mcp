@@ -45,7 +45,7 @@ fn desktop_selftest_bin() -> Option<&'static PathBuf> {
             .join("main.swift");
 
         let mut cmd = Command::new("swiftc");
-        cmd.args(["-parse-as-library","-O"]);
+        cmd.args(["-parse-as-library", "-O"]);
         cmd.arg(&main_swift);
         cmd.arg("-o").arg(&bin_path);
 
@@ -495,7 +495,7 @@ fi
             let events: Vec<&str> = events_str.lines().filter(|l| !l.is_empty()).collect();
             let move_count = events.iter().filter(|&&e| e == "move").count();
             let click_count = events.iter().filter(|&&e| e == "click").count();
-            let refused = usize::from(matches!(mode,"legacy_panel_shift" | "search_moving"));
+            let refused = usize::from(matches!(mode, "legacy_panel_shift" | "search_moving"));
             assert_eq!(move_count, clicks + refused, "{:?}", events);
             assert_eq!(click_count, clicks, "{:?}", events);
         }
@@ -629,7 +629,6 @@ fn test_desktop_runtime_legacy_query_mismatch() {
 fn test_desktop_runtime_legacy_duplicate() {
     run_case("legacy_duplicate");
 }
-
 
 #[test]
 fn navigation_refuses_to_press_a_moving_row() {

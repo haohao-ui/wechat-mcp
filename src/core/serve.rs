@@ -756,7 +756,8 @@ async fn run_core_for_account(
             let account = index_cfg.account_id.clone();
             let _ = tokio::task::spawn_blocking(move || {
                 crate::core::agent::workspace::library::sweep(&root, &account)
-            }).await;
+            })
+            .await;
             tokio::time::sleep(Duration::from_secs(10)).await;
         }
     });
@@ -891,7 +892,9 @@ async fn run_core_for_account(
         }
 
         // 等待下一轮轮询，同时响应退出信号（细粒度 100ms 检查，最多 poll_seconds 秒）
-        let wait = coordinator.sessions.values()
+        let wait = coordinator
+            .sessions
+            .values()
             .filter_map(|child| child.next_check_in())
             .fold(poll_seconds as f64, f64::min);
         let deadline = tokio::time::Instant::now() + Duration::from_secs_f64(wait.max(0.025));
@@ -917,7 +920,10 @@ async fn run_core_for_account(
                 }
                 continue;
             }
-            let wake_at = probe_at.unwrap_or(deadline).min(deadline).min(now + Duration::from_millis(100));
+            let wake_at = probe_at
+                .unwrap_or(deadline)
+                .min(deadline)
+                .min(now + Duration::from_millis(100));
             tokio::select! {
                 _ = pool.ready.notified() => break,
                 _ = tokio::time::sleep_until(wake_at) => {}

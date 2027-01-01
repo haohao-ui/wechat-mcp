@@ -64,14 +64,21 @@ impl ConnectorRegistry {
         let desc = connector.descriptor();
         desc.key.validate()?;
         if self.connectors.contains_key(&desc.key) {
-            bail!("连接器账号重复: {}/{}", desc.key.platform, desc.key.account_id);
+            bail!(
+                "连接器账号重复: {}/{}",
+                desc.key.platform,
+                desc.key.account_id
+            );
         }
         if self
             .connectors
             .values()
             .any(|existing| existing.descriptor().binding_id == desc.binding_id)
         {
-            bail!("物理绑定 {} 已被占用，禁止重复包装同一会话", desc.binding_id);
+            bail!(
+                "物理绑定 {} 已被占用，禁止重复包装同一会话",
+                desc.binding_id
+            );
         }
         self.connectors.insert(desc.key.clone(), connector);
         Ok(())

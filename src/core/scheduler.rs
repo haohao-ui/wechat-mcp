@@ -71,9 +71,18 @@ impl ToolClient for Arc<dyn DynToolClient> {
 }
 
 pub fn is_window_unavailable(err_msg: &str) -> bool {
-    if err_msg.starts_with("MCP tool failed: get_messages:") && [
-        "未点击", "会话列表重名", "搜索框正在使用", "搜索输入框不唯一", "点击助手未就绪", "微信点击取消",
-    ].iter().any(|reason| err_msg.contains(reason)) {
+    if err_msg.starts_with("MCP tool failed: get_messages:")
+        && [
+            "未点击",
+            "会话列表重名",
+            "搜索框正在使用",
+            "搜索输入框不唯一",
+            "点击助手未就绪",
+            "微信点击取消",
+        ]
+        .iter()
+        .any(|reason| err_msg.contains(reason))
+    {
         return true;
     }
     // focus_wechat reports a plain error marker while the login window is up.
@@ -385,8 +394,8 @@ impl<'a> CaptureAdapter<'a> {
 #[allow(refining_impl_trait)]
 impl<'a> Capture for CaptureAdapter<'a> {
     async fn prepare_quote(&mut self, request: Value) -> Result<()> {
-        let result=self.inner.call("prepare_quote", request).await?;
-        anyhow::ensure!(result["verified"]==true,"quote not verified");
+        let result = self.inner.call("prepare_quote", request).await?;
+        anyhow::ensure!(result["verified"] == true, "quote not verified");
         Ok(())
     }
 
@@ -804,7 +813,10 @@ impl BotCoordinator {
         value.insert("groups_enabled".to_string(), json!(groups_enabled));
         let model_backend = self.config.model_config.backend.clone();
         value.insert("model_backend".to_string(), json!(model_backend));
-        value.insert("execution_mode".to_string(), json!(self.config.execution_mode));
+        value.insert(
+            "execution_mode".to_string(),
+            json!(self.config.execution_mode),
+        );
         if let Ok(panel) = read_json::<Value>(&self.root.join("copilot-panel.json")) {
             value.insert("copilot_panel".to_string(), panel);
         }
@@ -833,7 +845,8 @@ impl BotCoordinator {
                 .filter(Value::is_object)
                 .unwrap_or_else(|| json!({"state":"pending"}));
             // The last capture state and the current owner of replies are independent.
-            status["handoff"] = json!(crate::core::state::handoff_marker(&child.root).unwrap_or(true));
+            status["handoff"] =
+                json!(crate::core::state::handoff_marker(&child.root).unwrap_or(true));
             sessions_map.insert(name.clone(), status);
         }
         value.insert("sessions".to_string(), Value::Object(sessions_map));
@@ -921,7 +934,8 @@ impl BotCoordinator {
 
     pub async fn connect(&mut self, recipient: &str) -> Result<()> {
         if self.active_name.as_deref() == Some(recipient)
-            && self.capture.as_ref().is_some_and(|cap| cap.is_connected()) {
+            && self.capture.as_ref().is_some_and(|cap| cap.is_connected())
+        {
             return Ok(());
         }
         if !self.sessions.contains_key(recipient) {
@@ -1254,7 +1268,8 @@ impl BotCoordinator {
                                 if needs_update {
                                     let echo_opt = record
                                         .get("client_echo_observed")
-                                        .and_then(|v| v.as_bool()).filter(|v| *v);
+                                        .and_then(|v| v.as_bool())
+                                        .filter(|v| *v);
                                     self.history.update_send(key, status, echo_opt)?;
                                 }
                             }
@@ -1388,7 +1403,12 @@ impl BotCoordinator {
                         // Do not strand other contacts behind a paused first row.
                         keep.retain(|n| !self.sessions.get(n).is_some_and(|s| s.paused));
                         if keep.is_empty() {
-                            keep.extend(names.iter().find(|n| !self.sessions.get(*n).is_some_and(|s| s.paused)).cloned());
+                            keep.extend(
+                                names
+                                    .iter()
+                                    .find(|n| !self.sessions.get(*n).is_some_and(|s| s.paused))
+                                    .cloned(),
+                            );
                         }
                         return Ok(keep);
                     }
@@ -1428,7 +1448,11 @@ impl BotCoordinator {
                 reason = Some("active");
             } else if self.sessions.get(name).is_some_and(|s| s.gap_due()) {
                 reason = Some("gap_retry");
-            } else if self.sessions.get(name).is_some_and(|s| s.turn.is_some() && !s.waiting_offscreen()) {
+            } else if self
+                .sessions
+                .get(name)
+                .is_some_and(|s| s.turn.is_some() && !s.waiting_offscreen())
+            {
                 reason = Some("turn_open");
             } else if !self.has_baseline(name, &entries)? {
                 // Once per chat ever: the persisted cursor survives restarts.
@@ -1437,7 +1461,8 @@ impl BotCoordinator {
                 // New-message listening is badge-driven only. Text/time/preview
                 // changes never click a conversation without a visible new badge.
                 let fresh_badge = match prior_opt.as_ref() {
-                    Some(p) => r.red_pixels >= p.min_red.saturating_add(BADGE_PIXELS)
+                    Some(p) => {
+                        r.red_pixels >= p.min_red.saturating_add(BADGE_PIXELS)
                         // Two rapid switches can miss the cleared-badge frame.
                         // A still-red row must also have a changed, unseen preview.
                         || (r.red_pixels >= BADGE_PIXELS && p.min_red >= BADGE_PIXELS
@@ -1445,7 +1470,8 @@ impl BotCoordinator {
                             && self.sessions.get(name).is_some_and(|s| !s.group
                                 && s.cursor.as_ref().is_some_and(|frame|
                                     r.preview_key.as_deref().is_some_and(|key| !key.is_empty()
-                                        && !shows_last_seen(key,&frame.bubbles))))),
+                                        && !shows_last_seen(key,&frame.bubbles)))))
+                    }
                     // First list sighting after a restart: only a visible badge counts.
                     None => r.red_pixels >= BADGE_PIXELS,
                 };
@@ -1461,7 +1487,8 @@ impl BotCoordinator {
                 && let Some(child) = self.sessions.get_mut(name)
                 && !child.group
                 && !child.root.join("routing-disabled.json").exists()
-                && (reason == Some("initial") || reason == Some("unread_badge")
+                && (reason == Some("initial")
+                    || reason == Some("unread_badge")
                     || (reason == Some("active") && child.cursor.is_none()))
             {
                 child.note_unread(now, r.preview_key.clone(), r.preview_time.clone());
@@ -1500,7 +1527,10 @@ impl BotCoordinator {
                 }
             }
 
-            if reason.is_none() && row.is_some() && self.sessions.get(name).is_some_and(|s| s.echo_due()) {
+            if reason.is_none()
+                && row.is_some()
+                && self.sessions.get(name).is_some_and(|s| s.echo_due())
+            {
                 reason = Some("echo_check");
             }
             if reason.is_none() && self.pending.contains_key(name) {
@@ -1552,7 +1582,9 @@ impl BotCoordinator {
                     && self.sessions.get(*n).is_some_and(|s| {
                         !s.paused
                             && !s.waiting_for_gap()
-                            && ((s.turn.is_some() && !s.waiting_offscreen()) || s.gap_due() || self.pending.contains_key(*n))
+                            && ((s.turn.is_some() && !s.waiting_offscreen())
+                                || s.gap_due()
+                                || self.pending.contains_key(*n))
                     })
                     && self.last_visit.get(*n).is_none_or(|t| now - *t >= 3.0)
             })
@@ -1714,10 +1746,11 @@ impl BotCoordinator {
         Ok(())
     }
 
-    async fn start_ready_text(&mut self, active:&[String]) {
+    async fn start_ready_text(&mut self, active: &[String]) {
         for name in active {
             if let Some(s) = self.sessions.get_mut(name)
-                && let Err(err) = s.start_ready_text().await {
+                && let Err(err) = s.start_ready_text().await
+            {
                 tracing::warn!(error=%err,"background_text_deferred");
             }
         }
@@ -1741,11 +1774,16 @@ impl BotCoordinator {
                 return b_is_active.cmp(&a_is_active);
             }
             let echo_only = |name: &str| {
-                !self.pending.contains_key(name) && self.sessions.get(name)
-                    .is_some_and(|s| s.turn.is_none() && s.echo_due())
+                !self.pending.contains_key(name)
+                    && self
+                        .sessions
+                        .get(name)
+                        .is_some_and(|s| s.turn.is_none() && s.echo_due())
             };
             let priority = echo_only(&a.recipient).cmp(&echo_only(&b.recipient));
-            if !priority.is_eq() { return priority; }
+            if !priority.is_eq() {
+                return priority;
+            }
             let a_pen = self
                 .pending
                 .get(&a.recipient)
@@ -1933,10 +1971,14 @@ impl BotCoordinator {
                 && let Some(child) = self.sessions.get_mut(leaving)
                 && let Some(cap) = self.capture.as_mut().filter(|c| c.is_connected())
             {
-                let mut adapter = CaptureAdapter { inner: cap.as_mut() };
+                let mut adapter = CaptureAdapter {
+                    inner: cap.as_mut(),
+                };
                 match child.check_departing_echo(&mut adapter).await {
                     Ok(true) => {
-                        self.pending.entry(leaving.clone()).or_insert(((self.clock)(), 0));
+                        self.pending
+                            .entry(leaving.clone())
+                            .or_insert(((self.clock)(), 0));
                     }
                     Ok(false) => {}
                     Err(_) => tracing::debug!("departing_echo_deferred"),
@@ -4557,10 +4599,14 @@ mod tests {
     #[test]
     fn check_visible_echo_before_switch_without_promoting_offscreen_echoes() {
         let td = TestDir::new();
-        let mut order: Vec<_> = ["other", "new", "visible"].into_iter()
+        let mut order: Vec<_> = ["other", "new", "visible"]
+            .into_iter()
             .map(|name| AllowlistEntry {
-                recipient: name.into(), kind: "private".into(), aliases: None,
-            }).collect();
+                recipient: name.into(),
+                kind: "private".into(),
+                aliases: None,
+            })
+            .collect();
         let cfg = create_test_config(td.path(), order.clone());
         let mut coord = BotCoordinator::new(&cfg).unwrap();
         coord.active_name = Some("visible".into());
@@ -4572,8 +4618,13 @@ mod tests {
             assert!(child.echo_due());
         }
         coord.order_visits(&mut order);
-        assert_eq!(order.iter().map(|e| e.recipient.as_str()).collect::<Vec<_>>(),
-                   ["visible", "new", "other"]);
+        assert_eq!(
+            order
+                .iter()
+                .map(|e| e.recipient.as_str())
+                .collect::<Vec<_>>(),
+            ["visible", "new", "other"]
+        );
         assert!(coord.pending.contains_key("new"));
         assert!(coord.sessions["other"].echo_due());
     }
@@ -4877,8 +4928,12 @@ mod tests {
 
     #[test]
     fn test_user_input_detected_is_retryable() {
-        assert!(is_window_unavailable("MCP tool failed: get_messages: 搜索结果无法唯一确认联系人，未点击搜索结果"));
-        assert!(!is_window_unavailable("MCP tool failed: send_message: 未点击"));
+        assert!(is_window_unavailable(
+            "MCP tool failed: get_messages: 搜索结果无法唯一确认联系人，未点击搜索结果"
+        ));
+        assert!(!is_window_unavailable(
+            "MCP tool failed: send_message: 未点击"
+        ));
         let td = TestDir::new();
         let allow = vec![AllowlistEntry {
             recipient: "a".to_string(),
@@ -5204,9 +5259,14 @@ mod tests {
             child.root.clone()
         };
 
-        let entries = HashMap::from([("a".to_owned(), AllowlistEntry {
-            recipient: "a".to_owned(), kind: "private".to_owned(), aliases: None,
-        })]);
+        let entries = HashMap::from([(
+            "a".to_owned(),
+            AllowlistEntry {
+                recipient: "a".to_owned(),
+                kind: "private".to_owned(),
+                aliases: None,
+            },
+        )]);
         assert!(!coord.has_baseline("a", &entries).unwrap());
         let rt = tokio::runtime::Runtime::new().unwrap();
         let cap = MockCoordinatorCapture::new();
@@ -5345,9 +5405,14 @@ mod tests {
     #[test]
     fn cached_chat_reconnects_when_transport_closed() {
         let td = TestDir::new();
-        let path = create_test_config(td.path(), vec![AllowlistEntry {
-            recipient:"a".into(), kind:"private".into(), aliases:None,
-        }]);
+        let path = create_test_config(
+            td.path(),
+            vec![AllowlistEntry {
+                recipient: "a".into(),
+                kind: "private".into(),
+                aliases: None,
+            }],
+        );
         let mut coord = BotCoordinator::new(&path).unwrap();
         let mut cap = MockCoordinatorCapture::new();
         cap.connected = false;
@@ -5355,7 +5420,10 @@ mod tests {
         let attempts = cap.start_attempts.clone();
         coord.active_name = Some("a".into());
         coord.capture = Some(Box::new(cap));
-        tokio::runtime::Runtime::new().unwrap().block_on(coord.connect("a")).unwrap();
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(coord.connect("a"))
+            .unwrap();
         assert_eq!(*attempts.lock().unwrap(), 1);
         assert!(coord.capture.as_ref().unwrap().is_connected());
     }

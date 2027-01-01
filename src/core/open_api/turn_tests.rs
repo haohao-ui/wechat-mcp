@@ -513,7 +513,10 @@ async fn claim_filters_account_and_ambiguous_or_forbidden_contacts() {
         BrainAccess::for_test(
             "test-acc",
             &["c1", "c2"],
-            &[("示例联系人甲", "private", "c1"), ("示例联系人甲", "private", "c2")],
+            &[
+                ("示例联系人甲", "private", "c1"),
+                ("示例联系人甲", "private", "c2"),
+            ],
         ),
     ] {
         assert!(
