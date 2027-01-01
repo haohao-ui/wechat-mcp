@@ -1,5 +1,6 @@
 //! Account-local skills. The existing activation root remains the only publish point.
 //! A content-addressed companion is written BEFORE a role revision can reference it.
+mod basic;
 mod connector;
 mod mcp;
 mod runtime;
@@ -103,7 +104,15 @@ impl Skill {
                 && name
                     .bytes()
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
-                && !["order-status", "track-shipment", "return-guide"].contains(&name)
+                && ![
+                    "order-status",
+                    "track-shipment",
+                    "return-guide",
+                    "calculator",
+                    "datetime",
+                    "human-handoff",
+                ]
+                .contains(&name)
                 && version.len() <= 32
                 && version.split('.').count() == 3
                 && version.split('.').all(|n| n.parse::<u32>().is_ok())
@@ -161,8 +170,19 @@ impl Catalog {
                 connection.normalize();
             }
         }
-        // Catalogs created before web tools keep their existing pins and opt-in state.
-        for tool in web::skills() {
+        // Retired connector/knowledge defaults are not built-in basics; they are removed
+        // from existing catalogs so the catalog only offers skills that work out of the box.
+        cat.skills.retain(|s| {
+            !matches!(
+                s.name.as_str(),
+                "order-status" | "track-shipment" | "return-guide"
+            )
+        });
+        for name in ["order-status", "track-shipment", "return-guide"] {
+            cat.disabled.remove(name);
+        }
+        // Built-in basics are seeded on load so old catalogs pick them up without a migration.
+        for tool in web::skills().into_iter().chain(basic::skills()) {
             if !cat.skills.iter().any(|s| s.digest == tool.digest) {
                 cat.skills.push(tool);
             }
@@ -182,35 +202,7 @@ impl Catalog {
             )?;
             return Ok(cat);
         }
-        Ok(Self {
-            skills: vec![
-                Skill::builtin(
-                    "order-status",
-                    "orders.read",
-                    &["订单", "发货", "order status"],
-                ),
-                Skill::builtin(
-                    "track-shipment",
-                    "shipments.read",
-                    &[
-                        "到哪", "物流", "快递", "包裹", "运单", "tracking", "shipment", "送达",
-                    ],
-                ),
-                Skill::builtin(
-                    "return-guide",
-                    "knowledge.read",
-                    &[
-                        "退货",
-                        "退换",
-                        "换货",
-                        "退回",
-                        "return policy",
-                        "exchange policy",
-                    ],
-                ),
-            ],
-            ..Self::default()
-        })
+        Ok(Self::default())
     }
     fn skill(&self, digest: &str) -> Result<&Skill> {
         self.skills
@@ -241,6 +233,9 @@ impl Catalog {
                 "knowledge.read" => require(knowledge, "knowledge_required")?,
                 "instructions" => {}
                 "web.search" | "browser.read" => require(web::builtin(s), "invalid_operation")?,
+                "calc" | "datetime" | "handoff" => {
+                    require(basic::builtin(s), "invalid_operation")?
+                }
                 "orders.read" | "shipments.read" => require(
                     self.connections.iter().any(|connection| {
                         Some(&connection.id) == p.connection.as_ref()
@@ -703,6 +698,27 @@ pub(crate) fn check_publish(store: &Store, role: &RoleRevision) -> Result<()> {
             .check(&pins(store, role)?, !role.knowledge_refs.is_empty())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn install_test_skill(
+    store: &Store,
+    account: &str,
+    name: &str,
+    operation: &str,
+    triggers: &[&str],
+) -> Result<String> {
+    let mut cat = Catalog::load(store, account)?;
+    let skill = Skill::builtin(name, operation, triggers);
+    let digest = skill.digest.clone();
+    cat.skills.retain(|s| s.name != name);
+    cat.skills.push(skill);
+    store.persist(
+        &Catalog::path(account),
+        &serde_json::to_vec(&cat)?,
+        true,
+    )?;
+    Ok(digest)
 }
 
 #[cfg(test)]

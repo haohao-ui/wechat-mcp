@@ -1064,10 +1064,7 @@ fn legacy_catalog_migrates_and_multi_connection_pins_are_isolated() {
     assert_eq!(conns[0]["keychain_service"], "Wbot.ReadOnly");
     assert_eq!(conns[0]["status"], "unverified");
     assert_eq!(migrated["catalog"]["connection"]["id"], "conn-legacy");
-    let order_digest = migrated["catalog"]["skills"][0]["digest"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let order_digest = f.install_skill("legacy-orders", "orders.read", &["订单"]);
 
     let c = f
         .cmd(json!({"op":"connect","endpoint":"https://west.example.com","merchant":"west","name":"西店","generation":3}))

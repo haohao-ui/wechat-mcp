@@ -12,6 +12,9 @@ struct AgentSkill: Decodable {
         case "orders.read": return L10n.t(.agentOrder)
         case "shipments.read": return L10n.t(.agentShip)
         case "knowledge.read": return L10n.t(.agentReturns)
+        case "calc": return L10n.t(.agentCalculator)
+        case "datetime": return L10n.t(.agentDateTime)
+        case "handoff": return L10n.t(.agentHandoff)
         default: return name
         }
     }
@@ -23,6 +26,9 @@ struct AgentSkill: Decodable {
         case "orders.read": return "shippingbox"
         case "shipments.read": return "location"
         case "knowledge.read": return "book"
+        case "calc": return "plus.forwardslash.minus"
+        case "datetime": return "clock"
+        case "handoff": return "person.crop.circle.badge.exclamationmark"
         default: return "doc.text"
         }
     }
@@ -32,6 +38,9 @@ struct AgentSkill: Decodable {
         switch operation {
         case "browser.read": return L10n.t(.agentBrowserHint)
         case "web.search": return L10n.t(.agentSearchHint)
+        case "calc": return L10n.t(.agentCalculatorHint)
+        case "datetime": return L10n.t(.agentDateTimeHint)
+        case "handoff": return L10n.t(.agentHandoffHint)
         default: return requiresStore ? L10n.t(.agentOnly) : (description.isEmpty ? L10n.t(.agentKB) : description)
         }
     }
@@ -382,7 +391,9 @@ final class AgentPanel: NSObject {
             }
             test.agentRow(ThemePageStyle.caption(L10n.t(.agentNoSend)))
             test.agentRow(trace)
-            skills.agentBox(connectionSection(cat))
+            if cat.skills.contains(where: { $0.requiresStore }) {
+                skills.agentBox(connectionSection(cat))
+            }
         }
         let list = agentColumn()
         list.spacing = 15
@@ -404,7 +415,15 @@ final class AgentPanel: NSObject {
             caption.lineBreakMode = .byTruncatingTail
             if off { caption.textColor = .systemOrange }
             info.agentRow(caption)
-            let color: NSColor = s.operation == "orders.read" ? .systemBlue : (s.operation == "shipments.read" ? Theme.Colors.brand : .systemPurple)
+            let color: NSColor
+            switch s.operation {
+            case "orders.read": color = .systemBlue
+            case "shipments.read": color = Theme.Colors.brand
+            case "calc": color = .systemBlue
+            case "datetime": color = .systemTeal
+            case "handoff": color = .systemOrange
+            default: color = .systemPurple
+            }
             let icon = agentIcon(s.symbol, color: color, size: 34)
             let detail = NSButton(image: NSImage(systemSymbolName: "chevron.right", accessibilityDescription: s.title) ?? NSImage(), target: self, action: #selector(details(_:)))
             detail.toolTip = s.title + " · v" + s.version

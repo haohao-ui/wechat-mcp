@@ -78,6 +78,23 @@ impl Fixture {
         .unwrap();
         r
     }
+    /// Test-only helper: add an explicit skill (e.g. legacy connector/knowledge ops)
+    /// to the account catalog. Built-in defaults no longer ship these operations.
+    fn install_skill(&self, name: &str, operation: &str, triggers: &[&str]) -> String {
+        let mut cat = Catalog::load(&self.store, "shop").unwrap();
+        let skill = Skill::builtin(name, operation, triggers);
+        let digest = skill.digest.clone();
+        cat.skills.retain(|s| s.name != name);
+        cat.skills.push(skill);
+        self.store
+            .persist(
+                &Catalog::path("shop"),
+                &serde_json::to_vec(&cat).unwrap(),
+                true,
+            )
+            .unwrap();
+        digest
+    }
     fn turn(&self, r: &RoleRevision, text: &str) -> Turn {
         let input = snapshot::SyntheticInput {
             text: text.into(),
@@ -141,8 +158,8 @@ fn restricted_import_and_account_catalog() {
 #[test]
 fn missing_dependency_blocks_activation_and_preserves_draft() {
     let f = Fixture::new();
-    let c = Catalog::load(&f.store, "shop").unwrap();
-    let r = f.stage(json!({"skills":[c.skills[2].digest]}));
+    let returns = f.install_skill("returns-test", "knowledge.read", &["退货"]);
+    let r = f.stage(json!({"skills":[returns]}));
     assert!(r.revision_id.starts_with("ag2_"));
     assert_eq!(
         f.write(Mutation::Activate).unwrap_err().0,
@@ -257,10 +274,11 @@ async fn exercise(valid: bool, lag: bool) {
         lag,
         sha256(&canonical(&("shop", "buyer", "east")).unwrap()),
     );
+    let shipment = f.install_skill("shipment-test", "shipments.read", &["订单", "到哪", "物流"]);
     let c = f
         .cmd(json!({"op":"connect","endpoint":url,"merchant":"east","generation":0}))
         .unwrap();
-    let selection = json!({"skills":[c["catalog"]["skills"][1]["digest"]],"connection":c["catalog"]["connection"]["id"]});
+    let selection = json!({"skills":[shipment],"connection":c["catalog"]["connection"]["id"]});
     let r = f.stage(selection.clone());
     f.write(Mutation::Activate).unwrap();
     let text = "订单 10286 到哪了";
@@ -397,6 +415,102 @@ async fn web_skills_require_publish_and_current_permission() {
             .len(),
         5
     );
+}
+
+#[tokio::test]
+async fn builtin_basic_skills_work_without_connectors_or_knowledge() {
+    let f = Fixture::new();
+    let lib = f.cmd(json!({"op":"list"})).unwrap();
+    let skills = lib["catalog"]["skills"].as_array().unwrap().clone();
+    let mut names: Vec<String> = skills
+        .iter()
+        .map(|s| s["name"].as_str().unwrap().to_string())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        vec![
+            "browser.read".to_string(),
+            "calculator".to_string(),
+            "datetime".to_string(),
+            "human-handoff".to_string(),
+            "web.search".to_string(),
+        ]
+    );
+    for old in ["order-status", "track-shipment", "return-guide"] {
+        assert!(!names.iter().any(|n| n == old));
+    }
+    let digest = |op: &str| {
+        skills
+            .iter()
+            .find(|s| s["operation"] == op)
+            .unwrap()["digest"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let selection = json!({
+        "skills": [digest("calc"), digest("datetime"), digest("handoff")]
+    });
+    let r = f.stage(selection.clone());
+    f.write(Mutation::Activate).unwrap();
+    // Preview evaluates the local calculator without side effects.
+    let p = f
+        .cmd(json!({"op":"preview","selection":selection,"text":"计算 13.8*100-12.47*100"}))
+        .unwrap();
+    assert_eq!(p["state"], "matched");
+    assert_eq!(p["reply"], "计算结果：13.8*100-12.47*100 = 133");
+
+    let (answer, trace) = execute(&f.store.root, &f.cfg, "buyer", &mut f.turn(&r, "计算 (1+2)*3")).await;
+    assert_eq!(answer.unwrap().reply, "计算结果：(1+2)*3 = 9");
+    assert_eq!(trace.unwrap()["operation"], "calc");
+
+    let (answer, trace) = execute(&f.store.root, &f.cfg, "buyer", &mut f.turn(&r, "现在几点")).await;
+    let reply = answer.unwrap().reply;
+    assert!(reply.contains("现在时间") && reply.contains("星期"), "{reply}");
+    assert_eq!(trace.unwrap()["operation"], "datetime");
+
+    let (answer, trace) = execute(&f.store.root, &f.cfg, "buyer", &mut f.turn(&r, "转人工")).await;
+    let reply = answer.unwrap();
+    assert_eq!(reply.metadata["action"], "handoff");
+    assert!(reply.reply.is_empty());
+    assert_eq!(trace.unwrap()["operation"], "handoff");
+
+    let (answer, _) = execute(&f.store.root, &f.cfg, "buyer", &mut f.turn(&r, "计算 1/0")).await;
+    assert!(answer.unwrap().reply.contains("除数不能为 0"));
+
+    // Skills only act in private chats.
+    let mut group = f.turn(&r, "计算 1+1");
+    group.chat_kind = "group".into();
+    let (answer, _) = execute(&f.store.root, &f.cfg, "buyer", &mut group).await;
+    assert_eq!(answer.unwrap().metadata["agent_error"], "private_only");
+}
+
+#[test]
+fn legacy_builtin_skills_are_pruned_and_basics_seeded() {
+    let f = Fixture::new();
+    let mut old = Catalog::default();
+    old.skills = vec![
+        Skill::builtin("order-status", "orders.read", &["订单"]),
+        Skill::builtin("track-shipment", "shipments.read", &["物流"]),
+        Skill::builtin("return-guide", "knowledge.read", &["退货"]),
+    ];
+    f.store
+        .persist(
+            &Catalog::path("shop"),
+            &serde_json::to_vec(&old).unwrap(),
+            true,
+        )
+        .unwrap();
+    let cat = Catalog::load(&f.store, "shop").unwrap();
+    let names: Vec<&str> = cat.skills.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(cat.skills.len(), 5);
+    for expected in ["browser.read", "web.search", "calculator", "datetime", "human-handoff"] {
+        assert!(names.contains(&expected), "missing {expected}");
+    }
+    for removed in ["order-status", "track-shipment", "return-guide"] {
+        assert!(!names.contains(&removed), "still has {removed}");
+    }
 }
 
 #[path = "mcp_tests.rs"]

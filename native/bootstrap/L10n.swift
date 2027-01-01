@@ -109,6 +109,7 @@ public enum L10nKey: String, CaseIterable {
     case wsGenerate, wsHint, wsPlaceholder, wsReveal, wsError, wsOverlap
     case wsFormat, wsFields, wsTable, wsStale, wsLimit, wsNeedOutput
     case agentSkills, agentLinks, agentShop, agentOrder, agentShip, agentReturns, agentKB, agentOnly, agentExternal, agentImport, agentImportHint, agentInvalid, agentManage, agentAdd, agentHost, agentMerchant, agentCheck, agentOff, agentOn, agentDrop, agentImpact, agentNone, agentUnbound, agentGrant, agentGranted, agentKey, agentKeyHelp, agentLocal, agentVerified, agentDone, agentFail, agentProbe, agentSample, agentNoSend, agentNoMatch, agentMissing, agentUnverified, agentManual, agentNeedKB, agentFound, agentPins, agentGroup, agentEmpty, agentReady, agentConfirm, agentEndpointHelp
+    case agentCalculator, agentDateTime, agentHandoff, agentCalculatorHint, agentDateTimeHint, agentHandoffHint
     case termPersona, replyModeBuiltin, replyModeExternal, termSent, termAutoReply
     case sentToday, sentNotDelivered, deliveryUnknown
     // 导航
@@ -2388,6 +2389,18 @@ public enum L10n {
             return e("运行", "Run", "Exécuter", "Esegui", "Uruchom")
         case .agentStoreHint:
             return e("需核验订单归属", "Own orders only", "Ses commandes uniquement", "Solo ordini propri", "Tylko własne zamówienia")
+        case .agentCalculator:
+            return e("计算器", "Calculator", "Calculatrice", "Calcolatrice", "Kalkulator")
+        case .agentDateTime:
+            return e("日期时间", "Date & time", "Date et heure", "Data e ora", "Data i godzina")
+        case .agentHandoff:
+            return e("人工转接", "Human handoff", "Transfert à un conseiller", "Passaggio a operatore", "Przekazanie do konsultanta")
+        case .agentCalculatorHint:
+            return e("发送「计算 算式」· 本地精确计算，不联网", "Send 计算 expression · Local math, no network", "Envoyez 计算 expression · Calcul local, sans réseau", "Invia 计算 espressione · Calcolo locale, senza rete", "Wyślij 计算 wyrażenie · Lokalne obliczenia, bez sieci")
+        case .agentDateTimeHint:
+            return e("发送「今天几号 / 现在几点」· 读取本机时间", "Send 今天几号 / 现在几点 · Local clock", "Envoyez 今天几号 / 现在几点 · Horloge locale", "Invia 今天几号 / 现在几点 · Ora locale", "Wyślij 今天几号 / 现在几点 · Zegar lokalny")
+        case .agentHandoffHint:
+            return e("发送「转人工 / 人工客服」· 立即转交人工", "Send 转人工 / 人工客服 · Hand off to a person", "Envoyez 转人工 / 人工客服 · Transfert à un conseiller", "Invia 转人工 / 人工客服 · Passa a un operatore", "Wyślij 转人工 / 人工客服 · Przekaż konsultantowi")
         case .agentBrowser:
             return e("网页读取", "Read page", "Lire une page", "Leggi pagina", "Czytaj stronę")
         case .agentSearch:

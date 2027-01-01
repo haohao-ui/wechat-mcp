@@ -1808,11 +1808,16 @@ func runTests() -> Int32 {
             let library = try realClient.agent(["op":"list"], as: AgentLibrary.self)
             check("agent_catalog_account", library.account_id == account && library.catalog.skills.count == 5)
             check("agent_catalog_operations", Set(library.catalog.skills.map { $0.operation }) ==
-                Set(["orders.read", "shipments.read", "knowledge.read", "web.search", "browser.read"]))
+                Set(["calc", "datetime", "handoff", "web.search", "browser.read"]))
             check("web_opt_in", library.selection.skills.isEmpty && library.catalog.skills.filter {
                 $0.operation == "web.search" || $0.operation == "browser.read"
             }.allSatisfy { !$0.requiresStore && $0.title != $0.name && !$0.subtitle.isEmpty })
-            let skill = library.catalog.skills.first(where: { $0.operation == "knowledge.read" })!
+            check("builtin_basic_skills_metadata", library.catalog.skills.filter {
+                ["calc", "datetime", "handoff"].contains($0.operation)
+            }.count == 3 && library.catalog.skills.filter {
+                ["calc", "datetime", "handoff"].contains($0.operation)
+            }.allSatisfy { !$0.requiresStore && $0.title != $0.name && !$0.subtitle.isEmpty })
+            let skill = library.catalog.skills.first(where: { $0.operation == "calc" })!
             let selection = AgentPins(skills: [skill.digest]).request
             role.parentRevisionId = "rev_c2"
             role.revisionId = "rev_c3"
@@ -2055,8 +2060,8 @@ func runTests() -> Int32 {
             let ref = ["role_id": role.roleId, "revision_id": agent.revisionId]
             let reread = try realClient.agent(["account_id":account, "role":ref], as: AgentLibrary.self)
             check("agent_selection_roundtrip", agent.revisionId.hasPrefix("ag2_") && reread.selection.skills == [skill.digest])
-            let trace = try realClient.agent(["op":"preview","account_id":account,"role":ref,"selection":selection,"text":"如何退货"], as: [String:String].self)
-            check("agent_returns_simulation", trace["state"] == "matched" && trace["operation"] == "knowledge.read")
+            let trace = try realClient.agent(["op":"preview","account_id":account,"role":ref,"selection":selection,"text":"计算 1+1"], as: [String:String].self)
+            check("agent_calc_simulation", trace["state"] == "matched" && trace["operation"] == "calc" && trace["reply"] == "计算结果：1+1 = 2")
             let bindings = BrainPageLogic.activationBindings(role: agent, bindings: realBindings)
             let bound = try realClient.saveBindings(draft: bindings, expectedGeneration: saved)
             _ = try realClient.activate(expectedGeneration: bound)

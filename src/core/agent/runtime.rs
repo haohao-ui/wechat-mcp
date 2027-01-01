@@ -22,6 +22,9 @@ fn choose<'a>(
         if web::is_web(&s.operation) {
             return web::argument(s, &text).is_some();
         }
+        if s.operation == "calc" {
+            return basic::argument(s, &text).is_some();
+        }
         s.triggers.iter().any(|t| text.contains(t))
     };
     if ["退款", "改地址", "改收件", "删单", "cancel order", "refund"]
@@ -30,7 +33,7 @@ fn choose<'a>(
     {
         return Err(Error("manual_only"));
     }
-    let builtin = ["track-shipment", "return-guide", "order-status"]
+    let builtin = ["human-handoff", "track-shipment", "return-guide", "order-status"]
         .into_iter()
         .find_map(|name| cat.skills.iter().find(|s| s.name == name && matches(s)));
     let selected = if let Some(s) = builtin {
@@ -105,6 +108,10 @@ pub(super) fn preview(
         }
     } else if s.operation == "instructions" {
         result["instructions"] = json!(s.body);
+    } else if s.operation == "calc" {
+        result["reply"] = json!(basic::calculator_reply(s, text));
+    } else if s.operation == "datetime" {
+        result["reply"] = json!(basic::datetime_reply());
     }
     Ok(result)
 }
@@ -292,6 +299,24 @@ async fn run(
             "请单独发送一条网页链接或搜索指令。".to_owned()
         } else {
             web::reply(skill, argument, allowed).await?
+        };
+        require(allowed(), "revoked")?;
+        return Ok((
+            Some(BrainReply {
+                reply,
+                metadata: Default::default(),
+            }),
+            Some(trace),
+        ));
+    }
+    if skill.operation == "handoff" {
+        return Ok((Some(handoff("human_requested")), Some(trace)));
+    }
+    if skill.operation == "calc" || skill.operation == "datetime" {
+        let reply = if skill.operation == "calc" {
+            basic::calculator_reply(skill, &turn.text)
+        } else {
+            basic::datetime_reply()
         };
         require(allowed(), "revoked")?;
         return Ok((

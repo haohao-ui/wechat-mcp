@@ -11302,9 +11302,17 @@ mod tests {
         let (url, task) = agent::tests::gateway(true, false, subject);
         let store = bp::Store::open(&root).unwrap();
         let ctx = bp::AccountContext::new("fixture".into()).unwrap();
+        let shipment = agent::install_test_skill(
+            &store,
+            "fixture",
+            "shipment-test",
+            "shipments.read",
+            &["订单", "到哪", "物流"],
+        )
+        .unwrap();
         let lib=agent::control(&store,&ctx,&json!({"op":"connect","generation":0,"account_id":"fixture","merchant":"east","endpoint":url})).unwrap();
         let mut role = bp::legacy_seed(&ctx, true, 1).unwrap();
-        agent::prepare(&store,&ctx,&mut role,Some(&json!({"skills":[lib["catalog"]["skills"][1]["digest"]],"connection":lib["catalog"]["connection"]["id"]}))).unwrap();
+        agent::prepare(&store,&ctx,&mut role,Some(&json!({"skills":[shipment],"connection":lib["catalog"]["connection"]["id"]}))).unwrap();
         let reference = role.reference();
         let access = crate::core::control::ControlContactAccess {
             account_id: "fixture".into(),
