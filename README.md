@@ -201,3 +201,7 @@ cargo test --locked service_tests
 ## 白名单 AI 客服 Bot
 
 个人微信可接入本机常驻模型客服。当前受控版本支持多个明确授权的私聊白名单及多群/私聊排除列表，排除优先、会话状态隔离、桌面操作串行；可使用 Codex 或 OpenAI 兼容模型接口，启动前历史不自动回复；群聊自动回复和好友操作关闭。配置、运行状态及停止命令见[Bot运行说明](docs/allowlist-bot.md)，验证证据见[实机记录](research/bot-acceptance-2026-11-04.md)。视觉配置当前仅适配已标定的暗色880×640单倍像素，不是通用生产验收。
+
+## Wbot 发布
+
+[专机发布、版本检查与安装验收](docs/wbot-release.md)

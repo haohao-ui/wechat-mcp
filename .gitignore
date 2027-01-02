@@ -33,3 +33,5 @@ docs/business/*.py
 
 # Local WeChat screenshots and their fixture metadata are private.
 /tests/fixtures/frames/
+
+/dist/

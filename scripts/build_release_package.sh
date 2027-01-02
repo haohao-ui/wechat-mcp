@@ -3,9 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="${1:-0.2.0-test}"
-OUT_DIR="${2:-dist/releases/$VERSION}"
-SEQUENCE="${3:-1002}"
+VERSION=${1:?需要显式版本号、输出目录和构建号}
+SEQUENCE=${3:?需要显式构建号}
+OUTPUT="${2:-dist/releases/$VERSION-$SEQUENCE}"
 CHANNEL="${4:-test}"
 GENERATE_TEST_SIGN="${5:-false}"
 
@@ -36,31 +36,70 @@ case "$ARCH" in
   *) echo "ERROR: unsupported architecture: $ARCH" >&2; exit 2 ;;
 esac
 
-echo "==> 启动新鲜构建 (Fresh Build)..."
-export MACOSX_DEPLOYMENT_TARGET=12.0
-
-# 真实 fresh 构建 Rust 二进制（Cargo 内部处理正确增量缓存，绝不通过外部仅判断文件存在而跳过）
-cargo build --release --locked --target "$RUST_TARGET" --bin wechat-mcp --bin wechat-updater --bin wechat-test-signer
-
-# Respect Cargo configuration and CARGO_TARGET_DIR for both languages.
-CARGO_OUTPUT_ROOT="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
-BUILD_DIR="$CARGO_OUTPUT_ROOT/$RUST_TARGET/release"
-mkdir -p "$BUILD_DIR"
-
-# 编译全套 Swift 辅助组件与宿主外壳二进制
-swiftc -O -target "${ARCH}-apple-macos12" native/wechat_ocr.swift -o "$BUILD_DIR/wechat_ocr"
-swiftc -O -target "${ARCH}-apple-macos12" native/click/*.swift native/common/*.swift native/action/*.swift -o "$BUILD_DIR/wechat_click"
-swiftc -O -target "${ARCH}-apple-macos12" native/interaction/*.swift native/common/Geometry.swift native/action/*.swift -o "$BUILD_DIR/desktop_helper"
-swiftc -O -target "${ARCH}-apple-macos12" native/wechat_window.swift -o "$BUILD_DIR/wechat_window"
-swiftc -O -target "${ARCH}-apple-macos12" -parse-as-library native/wechat_bubbles.swift native/common/*.swift native/eyes/*.swift -o "$BUILD_DIR/wechat_bubbles"
-swiftc -O -target "${ARCH}-apple-macos12" -parse-as-library native/macos/*.swift -o "$BUILD_DIR/wechat_runtime"
-swiftc -O -target "${ARCH}-apple-macos12" native/overlay/main.swift -o "$BUILD_DIR/wechat_overlay"
-swiftc -O -target "${ARCH}-apple-macos12" native/copilot/main.swift -o "$BUILD_DIR/wechat_copilot"
-swiftc -O -target "${ARCH}-apple-macos12" -parse-as-library -D BOT_WORKER native/wechat_bubbles.swift native/common/*.swift native/eyes/*.swift native/action/*.swift native/bot/*.swift -o "$BUILD_DIR/wechat_bot_worker"
-swiftc -O -target "${ARCH}-apple-macos12" native/bootstrap/*.swift native/eyes/Screens.swift -o "$BUILD_DIR/wechat-cs-host"
-
-echo "==> 组装产物目录: $OUT_DIR"
-rm -rf "$OUT_DIR"
+# shellcheck source=scripts/release_gate.sh
+source scripts/release_gate.sh
+if [[ $CHANNEL == stable ]]; then
+  release_version "$VERSION" "$SEQUENCE" 0.2.3 2004
+  [[ $GENERATE_TEST_SIGN == false ]] || release_error "稳定版不能使用测试签名"
+fi
+REV=$(git rev-parse HEAD)
+release_source "$REV"
+release_lock
+tmp=
+stage=
+cleanup() {
+  if [[ -n $tmp ]]; then rm -rf "$tmp"; fi
+  if [[ -n $stage ]]; then rm -rf "$stage"; fi
+  rmdir "$WBOT_LOCK"
+}
+trap cleanup EXIT
+[[ $OUTPUT == /* ]] || OUTPUT="$PWD/$OUTPUT"
+[[ ! -e $OUTPUT && ! -L $OUTPUT ]] || release_error "不覆盖已有产物 $OUTPUT"
+tmp=$(mktemp -d)
+tmp=$(cd "$tmp" && pwd)
+mkdir "$tmp/src"
+git archive "$REV" | tar xf - -C "$tmp/src"
+export MACOSX_DEPLOYMENT_TARGET=12.0 WBOT_RELEASE_COMMIT="$REV"
+export CARGO_TARGET_DIR="$tmp/cargo"
+BUILD_DIR="$CARGO_TARGET_DIR/$RUST_TARGET/release"
+OUT_DIR="$tmp/package"
+root=$PWD
+cd "$tmp/src"
+release_tests
+cd "$root"
+release_source "$REV"
+cd "$tmp/src"
+cargo build --release --locked --target "$RUST_TARGET" --bin wechat-mcp --bin wechat-updater
+if [[ $GENERATE_TEST_SIGN == true || $GENERATE_TEST_SIGN == 1 ]]; then
+  cargo build --release --locked --bin wechat-test-signer
+elif [[ -n ${WBOT_SIGNING_KEY:-} ]]; then
+  cargo build --release --locked --bin wechat-release-signer
+fi
+if [[ -n ${WBOT_INTEL_HOST:-} ]]; then
+  [[ $CANON_ARCH == x86_64 && $WBOT_INTEL_HOST =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.@-]*$ ]] || release_error "非法构建主机"
+  # A unique remote build directory. Only Swift outputs return to the local staging area.
+  mkdir "$tmp/remote"
+  cp "$BUILD_DIR/wechat-mcp" "$tmp/remote/"
+  cp scripts/release_native.sh "$tmp/remote/"
+  COPYFILE_DISABLE=1 tar czf - native -C "$tmp/remote" wechat-mcp release_native.sh |
+    ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$WBOT_INTEL_HOST" 'set -eu
+      d=$(mktemp -d); trap "rm -rf \"$d\"" EXIT
+      cd "$d"; tar xzf -
+      test "$(uname -m)" = x86_64
+      ./wechat-mcp --build-revision > revision
+      bash release_native.sh x86_64 swift >&2
+      swift/wechat_copilot --self-test >&2
+      COPYFILE_DISABLE=1 tar czf - revision swift' > "$tmp/native.tar.gz"
+  tar xzf "$tmp/native.tar.gz" -C "$tmp/remote"
+  [[ $(cat "$tmp/remote/revision") == "$REV" ]] || release_error "专机核心版本不符"
+  for name in wechat_ocr wechat_click desktop_helper wechat_window wechat_bubbles wechat_runtime wechat_overlay wechat_copilot wechat_bot_worker wechat-cs-host; do
+    cp "$tmp/remote/swift/$name" "$BUILD_DIR/$name"
+  done
+else
+  bash scripts/release_native.sh "$CANON_ARCH" "$BUILD_DIR"
+  [[ $("$BUILD_DIR/wechat-mcp" --build-revision) == "$REV" ]] || release_error "核心版本不符"
+  "$BUILD_DIR/wechat_copilot" --self-test
+fi
 mkdir -p "$OUT_DIR/bin" "$OUT_DIR/Apps/Wbot.app/Contents/MacOS" "$OUT_DIR/Apps/Wbot.app/Contents/Resources" "$OUT_DIR/resources"
 
 # 复制二进制组件
@@ -91,6 +130,7 @@ cp native/bootstrap/brain-default-role.json "$OUT_DIR/Apps/Wbot.app/Contents/Res
 cp -R native/bootstrap/ProviderLogos native/bootstrap/AgentDefaults "$OUT_DIR/Apps/Wbot.app/Contents/Resources/"
 
 cp native/bootstrap/Info.plist "$OUT_DIR/Apps/Wbot.app/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :WbotSourceRevision string $REV" "$OUT_DIR/Apps/Wbot.app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$OUT_DIR/Apps/Wbot.app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $SEQUENCE" "$OUT_DIR/Apps/Wbot.app/Contents/Info.plist"
 chmod 0644 "$OUT_DIR/Apps/Wbot.app/Contents/Info.plist"
@@ -208,13 +248,13 @@ $COMPONENTS_JSON
     "min_updater_version": 1,
     "in_place_rollback_supported": true
   },
-  "release_notes": "WeChat MCP full application release package ($VERSION)"
+  "release_notes": "Wbot $VERSION ($SEQUENCE) main@$REV"
 }
 EOF
 
 if [ "$GENERATE_TEST_SIGN" = "true" ] || [ "$GENERATE_TEST_SIGN" = "1" ]; then
   echo "==> 使用隔离测试密钥生成真实可核验的测试签名封套..."
-  "$BUILD_DIR/wechat-test-signer" \
+  "$CARGO_TARGET_DIR/release/wechat-test-signer" \
     --manifest "$OUT_DIR/manifest.json" \
     --out "$OUT_DIR/envelope.json" \
     --key-id "test-root-v1" \
@@ -232,7 +272,20 @@ else
 EOF
 fi
 
-echo "==> 发布包生成成功: $OUT_DIR"
-echo "    - 制品归档: $OUT_DIR/$TAR_NAME ($TAR_SIZE bytes, SHA: $TAR_SHA)"
-echo "    - 组件总数: $TOTAL_FILE_COUNT (展开总计: $TOTAL_UNPACKED_BYTES bytes)"
-echo "    - 发布清单: $OUT_DIR/manifest.json"
+echo "$REV" > "$OUT_DIR/source-commit.txt"
+if [[ -n ${WBOT_SIGNING_KEY:-} ]]; then
+  [[ $GENERATE_TEST_SIGN == false ]] || release_error "不能同时使用两个签名源"
+  (cd "$root" && release_source "$REV")
+  "$CARGO_TARGET_DIR/release/wechat-release-signer" --manifest "$OUT_DIR/manifest.json" \
+    --key-file "$WBOT_SIGNING_KEY" --key-id "${WBOT_KEY_ID:?需指定已信任的签名标识}" --out "$OUT_DIR/envelope.json"
+  rm "$OUT_DIR/envelope.unsigned.json"
+fi
+ruby scripts/verify_release.rb "$OUT_DIR" "$REV" "$VERSION" "$SEQUENCE" "$CHANNEL" "$CANON_ARCH"
+cd "$root"
+release_source "$REV"
+mkdir -p "$(dirname "$OUTPUT")"
+stage=$(mktemp -d "$(dirname "$OUTPUT")/.wbot-stage.XXXXXX")
+cp -R "$OUT_DIR" "$stage/artifacts"
+[[ ! -e $OUTPUT && ! -L $OUTPUT ]] || release_error "输出已存在"
+mv "$stage/artifacts" "$OUTPUT"
+echo "完成 $OUTPUT ($REV) SHA256 $TAR_SHA"

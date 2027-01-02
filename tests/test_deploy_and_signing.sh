@@ -105,7 +105,7 @@ echo "=== Task 5 deploy & signing tests passed! ==="
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/scripts" "$tmp/bin"
-cp scripts/deploy_host.sh "$tmp/scripts/"
+cp scripts/{release_gate,deploy_host}.sh "$tmp/scripts/"
 printf '%s\n' '#!/bin/sh' 'touch "$CONTACT_MARKER"; exit 99' > "$tmp/bin/ssh"
 chmod +x "$tmp/bin/ssh"
 export CONTACT_MARKER="$tmp/contacted"
@@ -120,7 +120,11 @@ expect_blocked() {
   test ! -f "$CONTACT_MARKER"
   rm .git/check.log
 }
+git init -q --bare .git/origin.git
+git remote add origin "$PWD/.git/origin.git"
+git push -q origin main
 git switch -qc old
+
 expect_blocked
 git switch -q main
 touch untracked
@@ -133,7 +137,10 @@ grep -Fq 'CARGO_TARGET_DIR="$TARGET_DIR"' scripts/deploy_host.sh
 grep -Fq -- '--build-revision' scripts/deploy_host.sh
 check_rev=$(grep -n -- '--build-revision' <<<"$DRY_RUN_OUTPUT" | head -1 | cut -d: -f1)
 test "$check_rev" -lt "$switch_line"
-# On a clean main the first call should reach only the local fake SSH.
-./scripts/deploy_host.sh fake-host --app --yes >/dev/null 2>&1 && exit 1
-test -f "$CONTACT_MARKER"
+# No build toolchain in the fixture. A clean main must reach the functional gate before SSH.
+printf '%s\n' '#!/bin/sh' 'echo functional_gate; exit 9' > "$tmp/bin/cargo"
+chmod +x "$tmp/bin/cargo"
+./scripts/deploy_host.sh fake-host --app --yes >.git/check.log 2>&1 && exit 1
+grep -q functional_gate .git/check.log
+test ! -f "$CONTACT_MARKER"
 echo "Deploy source checks passed"

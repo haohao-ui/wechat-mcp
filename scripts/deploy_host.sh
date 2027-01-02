@@ -22,55 +22,42 @@ for arg in "$@"; do
 done
 if [ $((APP+WORKER+MCP)) -eq 0 ]; then APP=1; WORKER=1; MCP=1; fi
 case "$HOST" in -*|*" "*) usage ;; esac
-# Validate before even the first SSH call. Dry runs remain available on any branch.
-if [ "$YES" -eq 1 ]; then
-  if [ "$(git branch --show-current)" != main ]; then
-    echo "拒绝部署：请从 main 工作树运行。可用 git worktree list 查看路径。" >&2
-    exit 1
-  fi
-  changes=$(git status --porcelain --untracked-files=normal)
-  if [ -n "$changes" ]; then
-    echo "拒绝部署：main 有未提交文件，请先核对并提交。" >&2
-    exit 1
-  fi
-  if git show-ref --verify --quiet refs/remotes/origin/main && ! git merge-base --is-ancestor origin/main HEAD; then
-    echo "拒绝部署：本地 main 尚未包含已获取的 origin/main。" >&2
-    exit 1
-  fi
-fi
+# shellcheck source=scripts/release_gate.sh
+source scripts/release_gate.sh
 TS=$(date +%s)
-GIT_REV=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
-# One release per repository, including invocations from linked worktrees.
-if [ "$YES" -eq 1 ]; then
-  deploy_lock="$(git rev-parse --git-common-dir)/wbot-host-deploy.lock"
-  if ! mkdir "$deploy_lock" 2>/dev/null; then
-    echo "拒绝部署：已有部署任务，或上次异常退出留下锁 ${deploy_lock}。请先核实部署进程。" >&2
-    exit 1
-  fi
-  trap 'rmdir "$deploy_lock"' EXIT
-fi
+GIT_REV=$(git rev-parse HEAD)
 verify_source() {
-  [ "$YES" -eq 1 ] || return 0
-  if [ "$(git rev-parse --short HEAD)" != "$GIT_REV" ] || [ "$(git branch --show-current)" != main ] || [ -n "$(git status --porcelain)" ]; then
-    echo "拒绝部署：构建期间 main 或文件已变化。" >&2
-    exit 1
-  fi
+  if [ "$YES" -eq 1 ]; then release_source "$GIT_REV"; fi
 }
+if [ "$YES" -eq 1 ]; then
+  verify_source
+  release_lock
+  trap 'rmdir "$WBOT_LOCK"' EXIT
+  release_tests
+  verify_source
+fi
 VERSION_DATE=$(date +%Y%m%d%H%M%S)
 APP_VERSION="${GIT_REV}-${VERSION_DATE}"
 CERT_NAME="WeChat CS Local Signing"
 # Remote helper: unlocks the dedicated signing keychain (created by scripts/setup_signing.sh) and signs by the
 # certificate's SHA-1, so every build carries the same designated requirement and TCC grants survive upgrades.
 SIGN_FN='SIGN_KC="$HOME/.wechat-rpa/signing/wechat-cs-signing.keychain-db"; SIGN_PASS="$HOME/.wechat-rpa/signing/keychain.pass"; sign_file() { security unlock-keychain -p "$(cat "$SIGN_PASS")" "$SIGN_KC"; local id; id=$(security find-identity -p codesigning "$SIGN_KC" | grep "\"$CERT_NAME\"" | grep -oE "[0-9A-F]{40}" | head -1); [ -n "$id" ] || { echo "ERROR: signing identity $CERT_NAME missing; run scripts/setup_signing.sh" >&2; exit 1; }; codesign --force --sign "$id" --keychain "$SIGN_KC" "$@"; };'
-# Manual deploys replace files that a signed update installed. Archive the old
-# update baseline so the core startup guard does not compare the new files
-# against the previous release layout; the next in-app update re-baselines.
-RESET_BASELINE_FN='reset_update_baseline() { local state archive f; state="$HOME/Library/Application Support/WeChatRPABot/state"; [ -d "$state" ] || state="$HOME/.wechat-rpa/state"; if [ -d "$state" ]; then archive="$state/manual-deploy-$TS"; for f in current_release.json current_deploy_layout.json install-journal.json update-journal.json update-progress.json highest_accepted_sequence core.maintenance core.maintenance.json; do if [ -e "$state/$f" ]; then mkdir -p "$archive"; mv "$state/$f" "$archive/$f"; fi; done; fi; };'
-
+# Signed installations are managed exclusively by the updater.
+CHECK_BASELINE_FN='check_baseline() {
+  local state f
+  for state in "$HOME/Library/Application Support/WeChatRPABot/state" "$HOME/.wechat-rpa/state"; do
+    for f in current_release.json current_deploy_layout.json install-journal.json update-journal.json highest_accepted_sequence core.maintenance core.maintenance.json; do
+      if [ -e "$state/$f" ]; then
+        echo "拒绝部署：该专机已有更新记录，请使用 scripts/publish_wbot.sh。" >&2
+        exit 1
+      fi
+    done
+  done
+}; check_baseline;'
 # remote <description> <script>: the script runs in the remote login shell (remote $HOME, remote $UID).
 remote() {
   echo "--- $1"
-  if [ $YES -eq 1 ]; then ssh -o BatchMode=yes -o LogLevel=ERROR "$HOST" "bash -s" <<<"set -euo pipefail; TS=$TS; APP_VERSION='$APP_VERSION'; CERT_NAME='$CERT_NAME'; $SIGN_FN $RESET_BASELINE_FN $2"
+  if [ $YES -eq 1 ]; then ssh -o BatchMode=yes -o LogLevel=ERROR "$HOST" "bash -s" <<<"set -euo pipefail; TS=$TS; APP_VERSION='$APP_VERSION'; CERT_NAME='$CERT_NAME'; $SIGN_FN $CHECK_BASELINE_FN $2"
   else printf '[dry-run] ssh %s <<EOF\n%s\nEOF\n' "$HOST" "$2"; fi
 }
 # local_step <description> <command...>
@@ -134,7 +121,6 @@ if [ $WORKER -eq 1 ]; then
     sign_file "$HOME/.wechat-rpa/bin/wechat_ocr"
     sign_file "$HOME/.wechat-rpa/bin/wechat_runtime"
     sign_file "$HOME/.wechat-rpa/bin/wechat_copilot"
-    reset_update_baseline
     echo "worker and click installed and signed with $CERT_NAME; a running worker keeps its old binary until its connection ends"'
 fi
 
@@ -201,7 +187,6 @@ if [ $MCP -eq 1 ]; then
   else echo "[dry-run] ssh $HOST 'cat > ~/.wechat-rpa/bin/wechat-updater' < $UPDATER_BIN"; fi
   remote "sign wechat-updater" '
     sign_file "$HOME/.wechat-rpa/bin/wechat-updater"'
-  remote "reset stale update baseline before core restart" 'reset_update_baseline'
   # 正在运行的 serve-core 仍是旧二进制：优雅停止，由宿主 CoreSupervisor 用新二进制拉起。
   remote "restart serve-core on the new binary" '
     old=$(pgrep -f "wechat-rpa/bin/wechat-mcp serve-core" || true)
@@ -257,7 +242,6 @@ if [ $APP -eq 1 ]; then
       [ -n "$orphan" ] && kill -TERM $orphan
       for i in $(seq 1 60); do pgrep -f "wechat-rpa/bin/wechat-mcp serve-core" >/dev/null || break; sleep 1; done
     fi
-    reset_update_baseline
     launchctl bootstrap "gui/$UID" "$PLIST"
     echo "now grant Screen Recording and Accessibility to 微信客服助手 in System Settings, then press 刷新检查"'
   # 启动后自检：宿主如果立刻死掉（例如在没有 GUI 会话的上下文里启动，AppKit 会在

@@ -12,6 +12,8 @@ env:
   CARGO_TERM_COLOR: always
   MACOSX_DEPLOYMENT_TARGET: "12.0"
 
+concurrency: wbot-release
+
 jobs:
   release:
     name: 构建 macOS 通用二进制并发布
@@ -24,6 +26,21 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: 要求版本标签指向最新 main
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$GITHUB_SHA"
+          bash scripts/release_gate.sh check "$GITHUB_SHA"
+          latest=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))')
+          if [[ -n "$latest" ]]; then
+            ruby -rrubygems -e 'abort "version already released or older" unless ARGV[1].split.all? { |tag| Gem::Version.new(ARGV[0][1..]) > Gem::Version.new(tag[1..]) }' "$GITHUB_REF_NAME" "$latest"
+          fi
+          echo "WBOT_RELEASE_COMMIT=$GITHUB_SHA" >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: 敏感信息检查
         run: scripts/check_sensitive.sh
       - uses: dtolnay/rust-toolchain@1.99.0
@@ -32,7 +49,10 @@ jobs:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       - name: 测试
-        run: cargo test --locked
+        run: |
+          cargo test --locked
+          bash tests/test_copilot_ui.sh
+          bash tests/wbot-learning-ui.sh
       - name: 构建 Rust（arm64 + x86_64）
         run: |
           cargo build --release --locked --target aarch64-apple-darwin
@@ -72,11 +92,19 @@ jobs:
           swiftc -O -parse-as-library -target arm64-apple-macos12 native/macos/*.swift -o /tmp/wechat_runtime-arm64
           swiftc -O -parse-as-library -target x86_64-apple-macos12 native/macos/*.swift -o /tmp/wechat_runtime-x86_64
           lipo -create -output "dist/$OUT/wechat_runtime" /tmp/wechat_runtime-arm64 /tmp/wechat_runtime-x86_64
+          for arch in arm64 x86_64; do
+            swiftc -O -target "$arch-apple-macos12" native/copilot/main.swift -o "/tmp/wechat_copilot-$arch"
+          done
+          lipo -create -output "dist/$OUT/wechat_copilot" /tmp/wechat_copilot-{arm64,x86_64}
+          "dist/$OUT/wechat_copilot" --self-test
+          test "$("dist/$OUT/wechat-mcp" --build-revision)" = "$GITHUB_SHA"
           cp README.md gateway.example.json "dist/$OUT/"
           cp -R skills "dist/$OUT/"
           cp -R native/layout "dist/$OUT/"
           tar -C dist -czf "dist/$OUT.tar.gz" "$OUT"
           (cd dist && shasum -a 256 "$OUT.tar.gz" > "$OUT.tar.gz.sha256")
+      - name: 发布前复核远端
+        run: bash scripts/release_gate.sh check "$GITHUB_SHA"
       - name: 发布 GitHub Release
         uses: softprops/action-gh-release@v2
         with:
